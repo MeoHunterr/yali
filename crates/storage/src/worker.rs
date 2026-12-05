@@ -1,5 +1,7 @@
 use tokio::sync::oneshot;
-use yali_core::{ChatMessage, Conversation, ConversationId, ModelDescriptor};
+use yali_core::{
+    ChatMessage, Conversation, ConversationId, DownloadId, DownloadJob, ModelDescriptor,
+};
 
 use crate::StorageResult;
 use crate::db::Database;
@@ -65,6 +67,31 @@ pub(crate) enum WorkerCommand {
     SchemaVersion {
         reply: oneshot::Sender<StorageResult<u32>>,
     },
+    UpsertDownload {
+        job: Box<DownloadJob>,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    GetDownload {
+        id: DownloadId,
+        reply: oneshot::Sender<StorageResult<Option<DownloadJob>>>,
+    },
+    ListDownloads {
+        reply: oneshot::Sender<StorageResult<Vec<DownloadJob>>>,
+    },
+    RecoverDownloads {
+        reply: oneshot::Sender<StorageResult<Vec<DownloadJob>>>,
+    },
+    DeleteDownload {
+        id: DownloadId,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    SaveHfToken {
+        token: Option<String>,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    LoadHfToken {
+        reply: oneshot::Sender<StorageResult<Option<String>>>,
+    },
 }
 
 pub(crate) fn handle_command(db: &mut Database, cmd: WorkerCommand) {
@@ -129,6 +156,33 @@ fn handle_registry_command(db: &mut Database, cmd: WorkerCommand) {
         }
         WorkerCommand::SchemaVersion { reply } => {
             let _ = reply.send(db.schema_version().map_err(Into::into));
+        }
+        other => handle_download_command(db, other),
+    }
+}
+
+fn handle_download_command(db: &mut Database, cmd: WorkerCommand) {
+    match cmd {
+        WorkerCommand::UpsertDownload { job, reply } => {
+            let _ = reply.send(db.upsert_download(&job).map_err(Into::into));
+        }
+        WorkerCommand::GetDownload { id, reply } => {
+            let _ = reply.send(db.get_download(&id).map_err(Into::into));
+        }
+        WorkerCommand::ListDownloads { reply } => {
+            let _ = reply.send(db.list_downloads().map_err(Into::into));
+        }
+        WorkerCommand::RecoverDownloads { reply } => {
+            let _ = reply.send(db.recover_interrupted_downloads().map_err(Into::into));
+        }
+        WorkerCommand::DeleteDownload { id, reply } => {
+            let _ = reply.send(db.delete_download(&id).map_err(Into::into));
+        }
+        WorkerCommand::SaveHfToken { token, reply } => {
+            let _ = reply.send(db.save_hf_token(token.as_deref()).map_err(Into::into));
+        }
+        WorkerCommand::LoadHfToken { reply } => {
+            let _ = reply.send(db.load_hf_token().map_err(Into::into));
         }
         _ => {}
     }

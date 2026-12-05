@@ -20,6 +20,12 @@ pub enum CoreError {
     #[error("hardware error: {0}")]
     Hardware(String),
 
+    #[error("hub error: {0}")]
+    Hub(String),
+
+    #[error("download error: {0}")]
+    Download(String),
+
     #[error("operation cancelled")]
     Cancelled,
 

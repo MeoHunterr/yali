@@ -3,6 +3,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use crate::chat::{ChatMessage, Conversation, ConversationId};
+use crate::download::{DownloadId, DownloadJob};
 use crate::error::CoreError;
 use crate::hardware::{HardwareProfile, OffloadPlan};
 use crate::model::{BackendKind, GgufMetadata, ModelDescriptor};
@@ -22,7 +23,7 @@ pub trait HardwareProbe: Send + Sync {
     ) -> Result<OffloadPlan, CoreError>;
 }
 
-/// Persists conversations, chat messages, and registered model descriptors.
+/// Persists conversations, messages, downloads, settings, and registered model descriptors.
 pub trait StorageRepository: Send + Sync {
     fn save_conversation(&self, conversation: &Conversation) -> Result<(), CoreError>;
     fn load_conversation(&self, id: &ConversationId) -> Result<Option<Conversation>, CoreError>;
@@ -31,6 +32,12 @@ pub trait StorageRepository: Send + Sync {
     fn append_message(&self, message: &ChatMessage) -> Result<(), CoreError>;
     fn upsert_model(&self, model: &ModelDescriptor) -> Result<(), CoreError>;
     fn list_models(&self) -> Result<Vec<ModelDescriptor>, CoreError>;
+    fn upsert_download(&self, job: &DownloadJob) -> Result<(), CoreError>;
+    fn get_download(&self, id: &DownloadId) -> Result<Option<DownloadJob>, CoreError>;
+    fn list_downloads(&self) -> Result<Vec<DownloadJob>, CoreError>;
+    fn delete_download(&self, id: &DownloadId) -> Result<(), CoreError>;
+    fn save_hf_token(&self, token: Option<&str>) -> Result<(), CoreError>;
+    fn load_hf_token(&self) -> Result<Option<String>, CoreError>;
 }
 
 /// Backpressure-aware asynchronous sink receiving streaming inference events.

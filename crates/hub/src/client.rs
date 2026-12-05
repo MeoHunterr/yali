@@ -1,0 +1,319 @@
+use std::collections::HashSet;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use reqwest::header::{AUTHORIZATION, HeaderValue, USER_AGENT};
+use yali_core::{
+    CoreError, FitVerdict, HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery,
+    HubSortOrder, validate_relative_filename, validate_repo_id,
+};
+
+use crate::error::HubError;
+use crate::parser::{RawHfModel, parse_model_details, parse_summary_with_fit_hint};
+
+pub const DEFAULT_HUB_BASE_URL: &str = "https://huggingface.co";
+pub const STAFF_PICK_QUERIES: &[&str] = &[
+    "Qwen2.5-GGUF",
+    "Llama-3.3-GGUF",
+    "DeepSeek-R1-GGUF",
+    "gemma-3-GGUF",
+];
+
+#[derive(Debug, Clone)]
+pub struct HubClientConfig {
+    pub base_url: String,
+    pub hf_token: Option<String>,
+    pub timeout: Duration,
+    pub staff_pick_queries: Vec<String>,
+}
+
+impl Default for HubClientConfig {
+    fn default() -> Self {
+        Self {
+            base_url: DEFAULT_HUB_BASE_URL.to_owned(),
+            hf_token: None,
+            timeout: Duration::from_secs(30),
+            staff_pick_queries: STAFF_PICK_QUERIES.iter().map(|q| (*q).to_owned()).collect(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct HubClient {
+    http: reqwest::Client,
+    base_url: String,
+    hf_token: Arc<RwLock<Option<String>>>,
+    staff_pick_queries: Vec<String>,
+}
+
+impl HubClient {
+    pub fn new(config: HubClientConfig) -> Result<Self, CoreError> {
+        let trimmed_url = config.base_url.trim().trim_end_matches('/').to_owned();
+        if trimmed_url.is_empty() {
+            return Err(CoreError::Validation(
+                "hub base_url must not be empty".to_owned(),
+            ));
+        }
+        let http = reqwest::Client::builder()
+            .timeout(config.timeout)
+            .user_agent(HeaderValue::from_static("yali-hub/0.1"))
+            .build()
+            .map_err(HubError::from)?;
+        let clean_token = config
+            .hf_token
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty());
+        let picks = if config.staff_pick_queries.is_empty() {
+            STAFF_PICK_QUERIES.iter().map(|q| (*q).to_owned()).collect()
+        } else {
+            config.staff_pick_queries
+        };
+
+        Ok(Self {
+            http,
+            base_url: trimmed_url,
+            hf_token: Arc::new(RwLock::new(clean_token)),
+            staff_pick_queries: picks,
+        })
+    }
+
+    pub fn set_hf_token(&self, token: Option<String>) {
+        let clean = token.map(|t| t.trim().to_owned()).filter(|t| !t.is_empty());
+        let mut guard = match self.hf_token.write() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = clean;
+    }
+
+    pub fn hf_token(&self) -> Option<String> {
+        let guard = match self.hf_token.read() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.clone()
+    }
+
+    pub(crate) fn http_client(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    pub async fn search_models(
+        &self,
+        query: &HubSearchQuery,
+        hardware: Option<&HardwareProfile>,
+    ) -> Result<Vec<HubModelSummary>, CoreError> {
+        query.validate()?;
+        let trimmed = query.query.trim();
+        let raw_items = if trimmed.is_empty() {
+            self.fetch_staff_picks(query.sort, query.limit).await?
+        } else {
+            self.fetch_search_page(Some(trimmed), query.sort, query.limit)
+                .await?
+        };
+
+        let mut seen = HashSet::new();
+        let mut filtered = Vec::with_capacity(raw_items.len());
+        for raw in &raw_items {
+            let Ok((summary, min_bytes)) = parse_summary_with_fit_hint(raw) else {
+                continue;
+            };
+            if !seen.insert(summary.repo_id.clone()) {
+                continue;
+            }
+            if let Some(required_cap) = query.capability
+                && !summary.capabilities.contains(&required_cap)
+            {
+                continue;
+            }
+            if query.fits_device_only
+                && let (Some(hw), Some(bytes)) = (hardware, min_bytes)
+                && !FitVerdict::evaluate(hw, bytes, None).fits_on_device()
+            {
+                continue;
+            }
+            filtered.push(summary);
+        }
+
+        if trimmed.is_empty() {
+            sort_summaries(&mut filtered, query.sort);
+        }
+        filtered.truncate(usize::try_from(query.limit).unwrap_or(usize::MAX));
+        Ok(filtered)
+    }
+
+    pub async fn fetch_model_details(
+        &self,
+        repo_id: &str,
+        hardware: Option<&HardwareProfile>,
+    ) -> Result<HubModelDetails, CoreError> {
+        validate_repo_id(repo_id)?;
+        let (author, name) = repo_id
+            .trim()
+            .split_once('/')
+            .ok_or_else(|| CoreError::Validation(format!("invalid repo_id: {repo_id}")))?;
+        let api_url = format!(
+            "{}/api/models/{}/{}?blobs=true",
+            self.base_url,
+            encode_uri_component(author),
+            encode_uri_component(name)
+        );
+        let readme_url = format!(
+            "{}/{}/{}/raw/main/README.md",
+            self.base_url,
+            encode_uri_component(author),
+            encode_uri_component(name)
+        );
+
+        let (meta_res, readme_res) = tokio::join!(
+            self.get_json::<RawHfModel>(&api_url),
+            self.get_optional_text(&readme_url)
+        );
+        let raw_model = meta_res?;
+        let raw_readme = readme_res;
+        parse_model_details(raw_model, raw_readme.as_deref(), hardware)
+    }
+
+    pub fn resolve_download_url(&self, repo_id: &str, filename: &str) -> Result<String, CoreError> {
+        validate_repo_id(repo_id)?;
+        validate_relative_filename(filename)?;
+        let (author, name) = repo_id
+            .trim()
+            .split_once('/')
+            .ok_or_else(|| CoreError::Validation(format!("invalid repo_id: {repo_id}")))?;
+        let encoded_path = filename
+            .split('/')
+            .map(encode_uri_component)
+            .collect::<Vec<_>>()
+            .join("/");
+        Ok(format!(
+            "{}/{}/{}/resolve/main/{encoded_path}",
+            self.base_url,
+            encode_uri_component(author),
+            encode_uri_component(name)
+        ))
+    }
+
+    pub(crate) fn apply_auth(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let builder = builder.header(USER_AGENT, "yali-hub/0.1");
+        if let Some(token) = self.hf_token() {
+            builder.header(AUTHORIZATION, format!("Bearer {token}"))
+        } else {
+            builder
+        }
+    }
+
+    async fn fetch_staff_picks(
+        &self,
+        sort: HubSortOrder,
+        limit: u32,
+    ) -> Result<Vec<RawHfModel>, CoreError> {
+        let per_query = (limit / 2).clamp(4, 25);
+        let mut combined = Vec::new();
+        for pick in &self.staff_pick_queries {
+            let mut batch = self.fetch_search_page(Some(pick), sort, per_query).await?;
+            combined.append(&mut batch);
+        }
+        Ok(combined)
+    }
+
+    async fn fetch_search_page(
+        &self,
+        search: Option<&str>,
+        sort: HubSortOrder,
+        limit: u32,
+    ) -> Result<Vec<RawHfModel>, CoreError> {
+        let sort_param = match sort {
+            HubSortOrder::Trending => "trendingScore",
+            HubSortOrder::MostDownloads => "downloads",
+            HubSortOrder::MostLikes => "likes",
+            HubSortOrder::RecentlyUpdated => "lastModified",
+        };
+        let mut url = format!(
+            "{}/api/models?filter=gguf&sort={sort_param}&direction=-1&limit={limit}&full=true",
+            self.base_url
+        );
+        if let Some(q) = search.filter(|s| !s.is_empty()) {
+            url.push_str("&search=");
+            url.push_str(&encode_uri_component(q));
+        }
+        self.get_json(&url).await
+    }
+
+    async fn get_json<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T, CoreError> {
+        let resp = self
+            .apply_auth(self.http.get(url))
+            .send()
+            .await
+            .map_err(HubError::from)?;
+        let status = resp.status();
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            let detail = if matches!(status.as_u16(), 401 | 403) {
+                format!("gated or unauthorized access (configure HF token): {body}")
+            } else {
+                body
+            };
+            return Err(HubError::HttpStatus {
+                status: status.as_u16(),
+                endpoint: url.to_owned(),
+                message: detail,
+            }
+            .into());
+        }
+        let parsed = resp.json::<T>().await.map_err(HubError::from)?;
+        Ok(parsed)
+    }
+
+    async fn get_optional_text(&self, url: &str) -> Option<String> {
+        let resp = self.apply_auth(self.http.get(url)).send().await.ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        resp.text().await.ok()
+    }
+}
+
+fn sort_summaries(items: &mut [HubModelSummary], sort: HubSortOrder) {
+    match sort {
+        HubSortOrder::Trending | HubSortOrder::MostDownloads => {
+            items.sort_by(|a, b| {
+                b.downloads
+                    .cmp(&a.downloads)
+                    .then_with(|| b.likes.cmp(&a.likes))
+                    .then_with(|| a.repo_id.cmp(&b.repo_id))
+            });
+        }
+        HubSortOrder::MostLikes => {
+            items.sort_by(|a, b| {
+                b.likes
+                    .cmp(&a.likes)
+                    .then_with(|| b.downloads.cmp(&a.downloads))
+                    .then_with(|| a.repo_id.cmp(&b.repo_id))
+            });
+        }
+        HubSortOrder::RecentlyUpdated => {
+            items.sort_by(|a, b| {
+                b.updated_at
+                    .cmp(&a.updated_at)
+                    .then_with(|| b.downloads.cmp(&a.downloads))
+                    .then_with(|| a.repo_id.cmp(&b.repo_id))
+            });
+        }
+    }
+}
+
+pub(crate) fn encode_uri_component(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for &byte in input.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            out.push(char::from(HEX[usize::from(byte >> 4)]));
+            out.push(char::from(HEX[usize::from(byte & 0x0F)]));
+        }
+    }
+    out
+}

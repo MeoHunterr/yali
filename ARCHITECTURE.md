@@ -13,8 +13,9 @@
 └── crates/
     ├── core/               # Pure domain types, events, commands, and Trait contracts (NO I/O)
     ├── backend/            # Inference implementations (llama.cpp FFI, Ollama, OpenAI HTTP)
-    ├── storage/            # SQLite persistence (chat history, settings, model registry)
+    ├── storage/            # SQLite persistence (chat history, settings, model registry, downloads)
     ├── hardware/           # System RAM / GPU VRAM probing & GGUF layer offload calculator
+    ├── hub/                # Hugging Face GGUF discovery, quant fit inspector, & resumable downloader
     └── ui/                 # Pure Rust GUI presentation & application entrypoint
 ~~~
 
@@ -23,15 +24,17 @@
 - `backend` -> depends ONLY on `core`.
 - `storage` -> depends ONLY on `core`.
 - `hardware` -> depends ONLY on `core`.
-- `ui` (and top-level app coordinator) -> wires `core`, `backend`, `storage`, and `hardware` together via bounded async channels.
-- Importing `ui` from any lower crate or importing `storage` inside `backend` is strictly forbidden.
+- `hub` -> depends ONLY on `core` and `hardware`.
+- `ui` (and top-level app coordinator) -> wires `core`, `backend`, `storage`, `hardware`, and `hub` together via bounded async channels.
+- Importing `ui` from any lower crate or importing `storage` inside `backend` or `hub` is strictly forbidden.
 
 ## 4. Runtime & Data Flow Contract
 1. **Render Thread (`crates/ui`):** Captures user input, mutates purely visual state, and sends `AppCommand` messages over a non-blocking channel. Never awaits network, disk, or FFI calls on the UI thread.
-2. **Coordinator / Async Runtime:** Receives `AppCommand`, queries `storage`, and invokes `InferenceProvider` implementations in `backend`.
-3. **Streaming Backpressure:** `backend` emits `StreamEvent` (`TokenDelta`, `UsageStats`, `Completed`, `Failed`) via bounded channels back to `ui` for incremental rendering without frame drops.
+2. **Coordinator / Async Runtime:** Receives `AppCommand`, queries `storage`, orchestrates `hub` discovery/downloads, and invokes `InferenceProvider` implementations in `backend`.
+3. **Streaming Backpressure:** `backend` emits `StreamEvent` (`TokenDelta`, `UsageStats`, `Completed`, `Failed`) and `hub` emits throttled (~8 Hz) download progress via bounded channels back to `ui` for incremental rendering without frame drops.
 
 ## 5. Testing Strategy
 - `core`, `hardware`: Pure deterministic unit tests (zero mocks needed).
 - `backend`: Mock HTTP/SSE streams and mock FFI boundaries against `core` traits; never require downloading real multi-GB GGUF weights in standard `cargo test`.
+- `hub`: Deterministic local `TcpListener` mock HTTP servers testing HF API JSON/README parsing, Range `206` resumable `.part` downloads, and SHA-256/GGUF verification.
 - `storage`: Use isolated in-memory SQLite (`:memory:`) per test case.

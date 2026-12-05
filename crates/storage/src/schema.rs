@@ -9,7 +9,7 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-pub const LATEST_SCHEMA_VERSION: u32 = 1;
+pub const LATEST_SCHEMA_VERSION: u32 = 2;
 
 const MIGRATION_V1_SQL: &str = "
 CREATE TABLE conversations (
@@ -115,11 +115,44 @@ CREATE TRIGGER trg_messages_ad AFTER DELETE ON messages BEGIN
 END;
 ";
 
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    version: 1,
-    name: "initial_schema",
-    sql: MIGRATION_V1_SQL,
-}];
+const MIGRATION_V2_SQL: &str = "
+CREATE TABLE downloads (
+    id TEXT PRIMARY KEY NOT NULL,
+    repo_id TEXT NOT NULL,
+    quant_label TEXT NOT NULL,
+    target_dir TEXT NOT NULL,
+    files_json TEXT NOT NULL,
+    downloaded_bytes INTEGER NOT NULL DEFAULT 0,
+    total_bytes INTEGER NOT NULL,
+    speed_bps INTEGER NOT NULL DEFAULT 0,
+    eta_secs INTEGER,
+    state TEXT NOT NULL CHECK (state IN (
+        'queued', 'downloading', 'paused', 'verifying', 'completed', 'failed', 'cancelled'
+    )),
+    error TEXT,
+    supports_reasoning INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_downloads_state_updated
+    ON downloads(state, updated_at DESC);
+CREATE INDEX idx_downloads_repo_quant
+    ON downloads(repo_id, quant_label);
+";
+
+pub const MIGRATIONS: &[Migration] = &[
+    Migration {
+        version: 1,
+        name: "initial_schema",
+        sql: MIGRATION_V1_SQL,
+    },
+    Migration {
+        version: 2,
+        name: "downloads_queue",
+        sql: MIGRATION_V2_SQL,
+    },
+];
 
 pub fn current_schema_version(conn: &Connection) -> Result<u32, StorageError> {
     let version = conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;

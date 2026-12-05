@@ -5,7 +5,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::sync::{mpsc, oneshot};
 use yali_core::{
-    ChatMessage, Conversation, ConversationId, CoreError, ModelDescriptor, StorageRepository,
+    ChatMessage, Conversation, ConversationId, CoreError, DownloadId, DownloadJob, ModelDescriptor,
+    StorageRepository,
 };
 
 use crate::StorageResult;
@@ -181,6 +182,45 @@ impl SqliteRepository {
             .await
     }
 
+    pub async fn upsert_download(&self, job: &DownloadJob) -> StorageResult<()> {
+        let job = Box::new(job.clone());
+        self.send_async(|reply| WorkerCommand::UpsertDownload { job, reply })
+            .await
+    }
+
+    pub async fn get_download(&self, id: &DownloadId) -> StorageResult<Option<DownloadJob>> {
+        let id = id.clone();
+        self.send_async(|reply| WorkerCommand::GetDownload { id, reply })
+            .await
+    }
+
+    pub async fn list_downloads(&self) -> StorageResult<Vec<DownloadJob>> {
+        self.send_async(|reply| WorkerCommand::ListDownloads { reply })
+            .await
+    }
+
+    pub async fn recover_interrupted_downloads(&self) -> StorageResult<Vec<DownloadJob>> {
+        self.send_async(|reply| WorkerCommand::RecoverDownloads { reply })
+            .await
+    }
+
+    pub async fn delete_download(&self, id: &DownloadId) -> StorageResult<()> {
+        let id = id.clone();
+        self.send_async(|reply| WorkerCommand::DeleteDownload { id, reply })
+            .await
+    }
+
+    pub async fn save_hf_token(&self, token: Option<&str>) -> StorageResult<()> {
+        let token = token.map(str::to_owned);
+        self.send_async(|reply| WorkerCommand::SaveHfToken { token, reply })
+            .await
+    }
+
+    pub async fn load_hf_token(&self) -> StorageResult<Option<String>> {
+        self.send_async(|reply| WorkerCommand::LoadHfToken { reply })
+            .await
+    }
+
     async fn send_async<T>(
         &self,
         build: impl FnOnce(oneshot::Sender<StorageResult<T>>) -> WorkerCommand,
@@ -261,5 +301,33 @@ impl StorageRepository for SqliteRepository {
 
     fn list_models(&self) -> Result<Vec<ModelDescriptor>, CoreError> {
         self.send_sync(|reply| WorkerCommand::ListModels { reply })
+    }
+
+    fn upsert_download(&self, job: &DownloadJob) -> Result<(), CoreError> {
+        let job = Box::new(job.clone());
+        self.send_sync(|reply| WorkerCommand::UpsertDownload { job, reply })
+    }
+
+    fn get_download(&self, id: &DownloadId) -> Result<Option<DownloadJob>, CoreError> {
+        let id = id.clone();
+        self.send_sync(|reply| WorkerCommand::GetDownload { id, reply })
+    }
+
+    fn list_downloads(&self) -> Result<Vec<DownloadJob>, CoreError> {
+        self.send_sync(|reply| WorkerCommand::ListDownloads { reply })
+    }
+
+    fn delete_download(&self, id: &DownloadId) -> Result<(), CoreError> {
+        let id = id.clone();
+        self.send_sync(|reply| WorkerCommand::DeleteDownload { id, reply })
+    }
+
+    fn save_hf_token(&self, token: Option<&str>) -> Result<(), CoreError> {
+        let token = token.map(str::to_owned);
+        self.send_sync(|reply| WorkerCommand::SaveHfToken { token, reply })
+    }
+
+    fn load_hf_token(&self) -> Result<Option<String>, CoreError> {
+        self.send_sync(|reply| WorkerCommand::LoadHfToken { reply })
     }
 }

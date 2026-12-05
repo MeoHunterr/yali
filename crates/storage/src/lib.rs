@@ -1,4 +1,5 @@
 pub mod db;
+mod downloads;
 pub mod error;
 mod registry;
 pub mod repository;
@@ -7,6 +8,7 @@ pub mod schema;
 mod worker;
 
 pub use db::Database;
+pub use downloads::HF_TOKEN_SETTING_KEY;
 pub use error::StorageError;
 pub use repository::SqliteRepository;
 pub use schema::{
