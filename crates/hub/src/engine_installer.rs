@@ -18,7 +18,10 @@ pub use crate::engine_archive::{
 };
 pub use crate::engine_matcher::{
     GithubRelease, GithubReleaseAsset, MatchedReleaseAsset, match_release_asset,
-    verify_llama_server_binary,
+    select_release_asset, verify_llama_server_binary,
+};
+use crate::engine_matcher::{
+    ReleaseApiPayload, derive_releases_list_url, match_single_backend, merge_release_candidates,
 };
 use crate::error::HubError;
 use crate::http::{
@@ -28,6 +31,8 @@ use crate::http::{
 
 pub const DEFAULT_LLAMA_RELEASES_LATEST_URL: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest";
+pub const DEFAULT_LLAMA_RELEASES_LIST_URL: &str =
+    "https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=5";
 
 const PROGRESS_CHANNEL_CAPACITY: usize = 128;
 
@@ -85,15 +90,85 @@ impl EngineInstaller {
     }
 
     pub async fn fetch_latest_release(&self) -> Result<GithubRelease, CoreError> {
+        match self
+            .fetch_release_payload(&self.config.releases_url)
+            .await?
+        {
+            ReleaseApiPayload::Single(release) => Ok(release),
+            ReleaseApiPayload::List(mut list) => {
+                list.retain(|r| !r.draft);
+                list.into_iter().next().ok_or_else(|| CoreError::NotFound {
+                    entity: "engine_release".to_owned(),
+                    id: self.config.releases_url.clone(),
+                })
+            }
+        }
+    }
+
+    pub async fn fetch_recent_releases(&self) -> Result<Vec<GithubRelease>, CoreError> {
+        let url = derive_releases_list_url(&self.config.releases_url)
+            .unwrap_or_else(|| self.config.releases_url.clone());
+        match self.fetch_release_payload(&url).await? {
+            ReleaseApiPayload::List(list) => Ok(list),
+            ReleaseApiPayload::Single(release) => Ok(vec![release]),
+        }
+    }
+
+    async fn fetch_release_payload(&self, url: &str) -> Result<ReleaseApiPayload, CoreError> {
         let resp = self
             .http
-            .get(&self.config.releases_url)
+            .get(url)
             .header(ACCEPT, "application/vnd.github+json")
             .header(USER_AGENT, YALI_USER_AGENT)
             .send()
             .await
             .map_err(HubError::from)?;
-        decode_json_response(resp, &self.config.releases_url, false).await
+        decode_json_response(resp, url, false).await
+    }
+
+    async fn resolve_release_and_asset(
+        &self,
+        hardware: Option<&HardwareProfile>,
+        preferred: Option<EngineBackend>,
+    ) -> Result<(GithubRelease, MatchedReleaseAsset), CoreError> {
+        let os = self.config.target_os;
+        let primary = EngineBackend::candidate_order(hardware, preferred)
+            .into_iter()
+            .next();
+        let fallback_url = derive_releases_list_url(&self.config.releases_url);
+
+        match self.fetch_release_payload(&self.config.releases_url).await {
+            Ok(ReleaseApiPayload::List(releases)) => {
+                select_release_asset(&releases, os, hardware, preferred)
+            }
+            Ok(ReleaseApiPayload::Single(latest)) => {
+                if !latest.draft
+                    && let Some(top) = primary
+                    && let Some(matched) = match_single_backend(&latest.assets, os, top)
+                {
+                    return Ok((latest, matched));
+                }
+                // GitHub `/releases/latest` flips immediately on tag creation while CI is still
+                // uploading `ubuntu-vulkan-x64`; fall back to `/releases?per_page=5` before failing.
+                if let Some(list_url) = fallback_url
+                    && let Ok(ReleaseApiPayload::List(recent)) =
+                        self.fetch_release_payload(&list_url).await
+                {
+                    let combined = merge_release_candidates(latest, recent);
+                    return select_release_asset(&combined, os, hardware, preferred);
+                }
+                select_release_asset(&[latest], os, hardware, preferred)
+            }
+            Err(err) => {
+                if let Some(list_url) = fallback_url
+                    && let Ok(ReleaseApiPayload::List(recent)) =
+                        self.fetch_release_payload(&list_url).await
+                {
+                    return select_release_asset(&recent, os, hardware, preferred);
+                }
+                Err(err)
+            }
+        }
     }
 
     pub async fn install(
@@ -126,9 +201,7 @@ impl EngineInstaller {
         hardware: Option<&HardwareProfile>,
         preferred: Option<EngineBackend>,
     ) -> Result<PathBuf, CoreError> {
-        let release = self.fetch_latest_release().await?;
-        let matched =
-            match_release_asset(&release.assets, self.config.target_os, hardware, preferred)?;
+        let (release, matched) = self.resolve_release_and_asset(hardware, preferred).await?;
         let tag = sanitize_release_tag(&release.tag_name);
         tokio::fs::create_dir_all(&self.config.install_root)
             .await

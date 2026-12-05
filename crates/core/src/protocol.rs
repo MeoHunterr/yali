@@ -15,6 +15,7 @@ use crate::error::CoreError;
 use crate::hardware::OffloadPlan;
 use crate::hub::HubSearchQuery;
 use crate::model::{BackendKind, ModelDescriptor};
+use crate::theme::ThemeMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -112,6 +113,9 @@ pub enum AppCommand {
         config: ApiServerConfig,
     },
     StopApiServer,
+    SetThemeMode {
+        mode: ThemeMode,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

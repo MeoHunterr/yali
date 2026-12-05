@@ -1,10 +1,11 @@
 use std::error::Error;
 
 use yali_core::{
-    ChatMessage, ContextLevel, Conversation, ConversationId, CoreError, ExportFormat,
+    AppCommand, ChatMessage, ContextLevel, Conversation, ConversationId, CoreError, ExportFormat,
     GenerationParams, ImageAttachment, MessageId, PendingAttachment, Role, SamplingProfile,
-    SystemPromptPreset, TextAttachment, estimate_context_meter, export_conversation_json,
-    export_conversation_markdown, format_prompt_with_attachments, sanitize_export_filename,
+    SystemPromptPreset, TextAttachment, ThemeMode, estimate_context_meter,
+    export_conversation_json, export_conversation_markdown, format_prompt_with_attachments,
+    sanitize_export_filename,
 };
 
 #[test]
@@ -134,5 +135,35 @@ fn builtins_context_meter_and_fork_truncate_invariants() -> Result<(), Box<dyn E
     assert_eq!(removed, 2);
     assert_eq!(conv.messages.len(), 1);
     assert_eq!(conv.messages[0].id, m1_id);
+    Ok(())
+}
+
+#[test]
+fn theme_mode_defaults_to_dark_toggles_and_roundtrips_json() -> Result<(), Box<dyn Error>> {
+    assert_eq!(ThemeMode::default(), ThemeMode::Dark);
+    assert_eq!(ThemeMode::ALL, [ThemeMode::Dark, ThemeMode::Light]);
+    assert_eq!(ThemeMode::Dark.toggle(), ThemeMode::Light);
+    assert_eq!(ThemeMode::Light.toggle(), ThemeMode::Dark);
+    assert_eq!(ThemeMode::Dark.to_string(), "dark");
+    assert_eq!(ThemeMode::Light.to_string(), "light");
+
+    let dark_json = serde_json::to_string(&ThemeMode::Dark)?;
+    let light_json = serde_json::to_string(&ThemeMode::Light)?;
+    assert_eq!(dark_json, "\"dark\"");
+    assert_eq!(light_json, "\"light\"");
+    assert_eq!(
+        serde_json::from_str::<ThemeMode>(&dark_json)?,
+        ThemeMode::Dark
+    );
+    assert_eq!(
+        serde_json::from_str::<ThemeMode>(&light_json)?,
+        ThemeMode::Light
+    );
+
+    let cmd = AppCommand::SetThemeMode {
+        mode: ThemeMode::Light,
+    };
+    let cmd_json = serde_json::to_string(&cmd)?;
+    assert_eq!(serde_json::from_str::<AppCommand>(&cmd_json)?, cmd);
     Ok(())
 }

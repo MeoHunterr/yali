@@ -1,6 +1,6 @@
 use yali_core::{
     Conversation, ConversationId, DownloadId, DownloadJob, MessageId, SamplingProfile,
-    SystemPromptPreset,
+    SystemPromptPreset, ThemeMode,
 };
 
 use crate::StorageResult;
@@ -139,6 +139,16 @@ impl SqliteRepository {
 
     pub async fn load_llama_binary_path(&self) -> StorageResult<Option<String>> {
         self.send_async(|reply| WorkerCommand::LoadLlamaBinaryPath { reply })
+            .await
+    }
+
+    pub async fn save_theme_mode(&self, mode: ThemeMode) -> StorageResult<()> {
+        self.send_async(|reply| WorkerCommand::SaveThemeMode { mode, reply })
+            .await
+    }
+
+    pub async fn load_theme_mode(&self) -> StorageResult<ThemeMode> {
+        self.send_async(|reply| WorkerCommand::LoadThemeMode { reply })
             .await
     }
 }

@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::Connection;
-use yali_core::{DownloadId, DownloadJob, DownloadState, QuantFile, StorageRepository};
+use yali_core::{DownloadId, DownloadJob, DownloadState, QuantFile, StorageRepository, ThemeMode};
 use yali_storage::{
     Database, HF_TOKEN_SETTING_KEY, LATEST_SCHEMA_VERSION, LLAMA_BINARY_SETTING_KEY, MIGRATIONS,
-    SqliteRepository, run_migrations, run_migrations_with,
+    SqliteRepository, THEME_MODE_SETTING_KEY, run_migrations, run_migrations_with,
 };
 
 fn sample_download(
@@ -152,5 +152,43 @@ fn dyn_storage_repository_supports_downloads_and_hf_token() -> Result<(), Box<dy
     assert_eq!(LLAMA_BINARY_SETTING_KEY, "engine.llama_binary_path");
     repo.save_llama_binary_path(None)?;
     assert_eq!(repo.load_llama_binary_path()?, None);
+
+    assert_eq!(repo.load_theme_mode()?, ThemeMode::Dark);
+    repo.save_theme_mode(ThemeMode::Light)?;
+    assert_eq!(repo.load_theme_mode()?, ThemeMode::Light);
+    repo.save_theme_mode(ThemeMode::Light.toggle())?;
+    assert_eq!(repo.load_theme_mode()?, ThemeMode::Dark);
+    Ok(())
+}
+
+#[tokio::test]
+async fn theme_mode_defaults_to_dark_when_unset_and_persists_across_reopen()
+-> Result<(), Box<dyn Error>> {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let db_path =
+        std::env::temp_dir().join(format!("yali_theme_mode_{}_{stamp}.db", std::process::id()));
+
+    {
+        let repo = SqliteRepository::connect(&db_path).await?;
+        assert_eq!(repo.load_theme_mode().await?, ThemeMode::Dark);
+        assert_eq!(
+            repo.load_setting::<ThemeMode>(THEME_MODE_SETTING_KEY)
+                .await?,
+            None
+        );
+        repo.save_theme_mode(ThemeMode::Light).await?;
+        assert_eq!(repo.load_theme_mode().await?, ThemeMode::Light);
+    }
+
+    {
+        let mut reopened = Database::open(&db_path)?;
+        assert_eq!(reopened.load_theme_mode()?, ThemeMode::Light);
+        reopened.delete_setting(THEME_MODE_SETTING_KEY)?;
+        assert_eq!(reopened.load_theme_mode()?, ThemeMode::Dark);
+    }
+
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
+    let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
     Ok(())
 }

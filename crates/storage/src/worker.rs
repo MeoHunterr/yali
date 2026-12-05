@@ -1,7 +1,7 @@
 use tokio::sync::oneshot;
 use yali_core::{
     ChatMessage, Conversation, ConversationId, DownloadId, DownloadJob, MessageId, ModelDescriptor,
-    SamplingProfile, SystemPromptPreset,
+    SamplingProfile, SystemPromptPreset, ThemeMode,
 };
 
 use crate::StorageResult;
@@ -139,6 +139,13 @@ pub(crate) enum WorkerCommand {
     },
     LoadLlamaBinaryPath {
         reply: oneshot::Sender<StorageResult<Option<String>>>,
+    },
+    SaveThemeMode {
+        mode: ThemeMode,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    LoadThemeMode {
+        reply: oneshot::Sender<StorageResult<ThemeMode>>,
     },
 }
 
@@ -309,6 +316,12 @@ fn handle_download_command(db: &mut Database, cmd: WorkerCommand) {
         }
         WorkerCommand::LoadLlamaBinaryPath { reply } => {
             let _ = reply.send(db.load_llama_binary_path().map_err(Into::into));
+        }
+        WorkerCommand::SaveThemeMode { mode, reply } => {
+            let _ = reply.send(db.save_theme_mode(mode).map_err(Into::into));
+        }
+        WorkerCommand::LoadThemeMode { reply } => {
+            let _ = reply.send(db.load_theme_mode().map_err(Into::into));
         }
         _ => {}
     }

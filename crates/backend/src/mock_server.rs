@@ -274,6 +274,12 @@ impl StorageRepository for MockModelStorage {
     fn load_llama_binary_path(&self) -> Result<Option<String>, CoreError> {
         Ok(None)
     }
+    fn save_theme_mode(&self, _: yali_core::ThemeMode) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn load_theme_mode(&self) -> Result<yali_core::ThemeMode, CoreError> {
+        Ok(yali_core::ThemeMode::default())
+    }
 }
 
 pub(crate) struct StaticUpstream(pub String);

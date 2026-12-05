@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{OptionalExtension, Row, params};
-use yali_core::{CoreError, DownloadId, DownloadJob, DownloadState, QuantFile};
+use yali_core::{CoreError, DownloadId, DownloadJob, DownloadState, QuantFile, ThemeMode};
 
 use crate::db::Database;
 use crate::error::StorageError;
@@ -10,6 +10,7 @@ use crate::rows::{invalid_col, to_from_sql_err};
 
 pub const HF_TOKEN_SETTING_KEY: &str = "hub.hf_token";
 pub const LLAMA_BINARY_SETTING_KEY: &str = "engine.llama_binary_path";
+pub const THEME_MODE_SETTING_KEY: &str = "ui.theme_mode";
 
 impl Database {
     pub fn upsert_download(&mut self, job: &DownloadJob) -> Result<(), StorageError> {
@@ -150,6 +151,16 @@ impl Database {
         Ok(loaded
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty()))
+    }
+
+    pub fn save_theme_mode(&mut self, mode: ThemeMode) -> Result<(), StorageError> {
+        self.save_setting(THEME_MODE_SETTING_KEY, &mode)
+    }
+
+    pub fn load_theme_mode(&self) -> Result<ThemeMode, StorageError> {
+        Ok(self
+            .load_setting::<ThemeMode>(THEME_MODE_SETTING_KEY)?
+            .unwrap_or_default())
     }
 }
 

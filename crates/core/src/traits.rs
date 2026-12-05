@@ -8,6 +8,7 @@ use crate::error::CoreError;
 use crate::hardware::{HardwareProfile, OffloadPlan};
 use crate::model::{BackendKind, GgufMetadata, ModelDescriptor};
 use crate::protocol::{CancellationToken, InferenceRequest, StreamEvent};
+use crate::theme::ThemeMode;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -40,6 +41,8 @@ pub trait StorageRepository: Send + Sync {
     fn load_hf_token(&self) -> Result<Option<String>, CoreError>;
     fn save_llama_binary_path(&self, path: Option<&str>) -> Result<(), CoreError>;
     fn load_llama_binary_path(&self) -> Result<Option<String>, CoreError>;
+    fn save_theme_mode(&self, mode: ThemeMode) -> Result<(), CoreError>;
+    fn load_theme_mode(&self) -> Result<ThemeMode, CoreError>;
 }
 
 /// Backpressure-aware asynchronous sink receiving streaming inference events.

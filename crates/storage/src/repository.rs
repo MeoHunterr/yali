@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use tokio::sync::{mpsc, oneshot};
 use yali_core::{
     ChatMessage, Conversation, ConversationId, CoreError, DownloadId, DownloadJob, ModelDescriptor,
-    StorageRepository,
+    StorageRepository, ThemeMode,
 };
 
 use crate::StorageResult;
@@ -299,5 +299,13 @@ impl StorageRepository for SqliteRepository {
 
     fn load_llama_binary_path(&self) -> Result<Option<String>, CoreError> {
         self.send_sync(|reply| WorkerCommand::LoadLlamaBinaryPath { reply })
+    }
+
+    fn save_theme_mode(&self, mode: ThemeMode) -> Result<(), CoreError> {
+        self.send_sync(|reply| WorkerCommand::SaveThemeMode { mode, reply })
+    }
+
+    fn load_theme_mode(&self) -> Result<ThemeMode, CoreError> {
+        self.send_sync(|reply| WorkerCommand::LoadThemeMode { reply })
     }
 }

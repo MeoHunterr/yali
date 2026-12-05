@@ -17,9 +17,10 @@ pub use downloader::{
     DEFAULT_PROGRESS_INTERVAL, DownloadEvent, DownloadManager, DownloadManagerConfig,
 };
 pub use engine_installer::{
-    DEFAULT_LLAMA_RELEASES_LATEST_URL, EngineInstaller, EngineInstallerConfig, GithubRelease,
-    GithubReleaseAsset, MatchedReleaseAsset, extract_engine_archive, match_release_asset,
-    sanitize_archive_path, sanitize_symlink_target, verify_llama_server_binary,
+    DEFAULT_LLAMA_RELEASES_LATEST_URL, DEFAULT_LLAMA_RELEASES_LIST_URL, EngineInstaller,
+    EngineInstallerConfig, GithubRelease, GithubReleaseAsset, MatchedReleaseAsset,
+    extract_engine_archive, match_release_asset, sanitize_archive_path, sanitize_symlink_target,
+    select_release_asset, verify_llama_server_binary,
 };
 pub use error::HubError;
 pub use http::YALI_USER_AGENT;
@@ -36,6 +37,8 @@ mod downloader_integrity_tests;
 mod downloader_tests;
 #[cfg(test)]
 mod engine_installer_tests;
+#[cfg(test)]
+mod engine_release_tests;
 #[cfg(test)]
 mod mock_server;
 #[cfg(test)]

@@ -10,6 +10,7 @@ pub mod hub;
 pub mod model;
 pub mod presets;
 pub mod protocol;
+pub mod theme;
 pub mod traits;
 
 pub use api_server::{ApiRequestLog, ApiServerConfig, ApiServerStatus, DEFAULT_API_SERVER_PORT};
@@ -40,4 +41,5 @@ pub use protocol::{
     AppCommand, CancellationToken, CancelledFuture, InferenceRequest, RequestId, StreamEvent,
     UsageStats,
 };
+pub use theme::ThemeMode;
 pub use traits::{BoxFuture, EventSink, HardwareProbe, InferenceProvider, StorageRepository};

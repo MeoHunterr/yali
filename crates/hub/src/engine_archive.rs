@@ -125,7 +125,7 @@ pub fn extract_engine_archive(
 ) -> Result<PathBuf, CoreError> {
     fs::create_dir_all(dest_dir).map_err(HubError::Io)?;
     let lower = archive_name.to_ascii_lowercase();
-    let found_server = if lower.ends_with(".zip") {
+    let (found_server, extracted_items) = if lower.ends_with(".zip") {
         extract_zip_archive(archive_path, dest_dir)?
     } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         extract_tar_gz_archive(archive_path, dest_dir)?
@@ -135,18 +135,24 @@ pub fn extract_engine_archive(
         )));
     };
 
-    found_server.ok_or_else(|| {
+    let server_path = found_server.ok_or_else(|| {
         CoreError::Validation(format!(
             "archive {archive_name} did not contain a llama-server executable"
         ))
-    })
+    })?;
+    colocate_split_companions(&server_path, &extracted_items)?;
+    Ok(server_path)
 }
 
-fn extract_zip_archive(archive_path: &Path, dest_dir: &Path) -> Result<Option<PathBuf>, CoreError> {
+fn extract_zip_archive(
+    archive_path: &Path,
+    dest_dir: &Path,
+) -> Result<(Option<PathBuf>, Vec<PathBuf>), CoreError> {
     let file = File::open(archive_path).map_err(HubError::Io)?;
     let mut zip = ZipArchive::new(file)
         .map_err(|e| CoreError::Validation(format!("invalid zip archive: {e}")))?;
     let mut server_path: Option<PathBuf> = None;
+    let mut extracted_items: Vec<PathBuf> = Vec::new();
     let mut deferred_symlinks: Vec<(PathBuf, PathBuf)> = Vec::new();
 
     for idx in 0..zip.len() {
@@ -178,22 +184,25 @@ fn extract_zip_archive(archive_path: &Path, dest_dir: &Path) -> Result<Option<Pa
         }
         let out_path = write_extracted_reader(&mut entry, dest_dir, &clean_rel)?;
         if is_llama_server_binary(file_name) {
-            server_path = Some(out_path);
+            server_path = Some(out_path.clone());
         }
+        extracted_items.push(out_path);
     }
 
-    materialize_symlinks(dest_dir, &deferred_symlinks)?;
-    Ok(server_path)
+    let linked = materialize_symlinks(dest_dir, &deferred_symlinks)?;
+    extracted_items.extend(linked);
+    Ok((server_path, extracted_items))
 }
 
 fn extract_tar_gz_archive(
     archive_path: &Path,
     dest_dir: &Path,
-) -> Result<Option<PathBuf>, CoreError> {
+) -> Result<(Option<PathBuf>, Vec<PathBuf>), CoreError> {
     let file = File::open(archive_path).map_err(HubError::Io)?;
     let mut archive = Archive::new(GzDecoder::new(file));
     let entries = archive.entries().map_err(HubError::Io)?;
     let mut server_path: Option<PathBuf> = None;
+    let mut extracted_items: Vec<PathBuf> = Vec::new();
     let mut deferred_symlinks: Vec<(PathBuf, PathBuf)> = Vec::new();
 
     for item in entries {
@@ -222,12 +231,14 @@ fn extract_tar_gz_archive(
         }
         let out_path = write_extracted_reader(&mut entry, dest_dir, &clean_rel)?;
         if is_llama_server_binary(file_name) {
-            server_path = Some(out_path);
+            server_path = Some(out_path.clone());
         }
+        extracted_items.push(out_path);
     }
 
-    materialize_symlinks(dest_dir, &deferred_symlinks)?;
-    Ok(server_path)
+    let linked = materialize_symlinks(dest_dir, &deferred_symlinks)?;
+    extracted_items.extend(linked);
+    Ok((server_path, extracted_items))
 }
 
 fn record_tar_link<R: Read>(
@@ -298,29 +309,85 @@ fn set_executable_permissions(_path: &Path) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn materialize_symlinks(dest_dir: &Path, links: &[(PathBuf, PathBuf)]) -> Result<(), CoreError> {
-    for (link_rel, target_rel) in links {
-        let link_abs = dest_dir.join(link_rel);
-        if let Some(parent) = link_abs.parent() {
-            fs::create_dir_all(parent).map_err(HubError::Io)?;
+fn materialize_symlinks(
+    dest_dir: &Path,
+    links: &[(PathBuf, PathBuf)],
+) -> Result<Vec<PathBuf>, CoreError> {
+    let mut created = Vec::with_capacity(links.len());
+    #[cfg(unix)]
+    {
+        for (link_rel, target_rel) in links {
+            let link_abs = dest_dir.join(link_rel);
+            if let Some(parent) = link_abs.parent() {
+                fs::create_dir_all(parent).map_err(HubError::Io)?;
+            }
+            let _ = fs::remove_file(&link_abs);
+            std::os::unix::fs::symlink(target_rel, &link_abs).map_err(HubError::Io)?;
+            created.push(link_abs);
         }
-        let _ = fs::remove_file(&link_abs);
-        create_platform_link(&link_abs, target_rel)?;
+    }
+    #[cfg(not(unix))]
+    {
+        let mut pending: Vec<(PathBuf, PathBuf)> = links
+            .iter()
+            .map(|(link_rel, target_rel)| (dest_dir.join(link_rel), target_rel.clone()))
+            .collect();
+        for _ in 0..pending.len().max(1) {
+            let mut progressed = false;
+            let mut next_pending = Vec::new();
+            for (link_abs, target_rel) in pending {
+                if let Some(parent) = link_abs.parent() {
+                    fs::create_dir_all(parent).map_err(HubError::Io)?;
+                }
+                let resolved = link_abs.parent().unwrap_or(&link_abs).join(&target_rel);
+                if resolved.is_file() {
+                    let _ = fs::remove_file(&link_abs);
+                    fs::copy(&resolved, &link_abs).map_err(HubError::Io)?;
+                    created.push(link_abs);
+                    progressed = true;
+                } else {
+                    next_pending.push((link_abs, target_rel));
+                }
+            }
+            pending = next_pending;
+            if !progressed || pending.is_empty() {
+                break;
+            }
+        }
+    }
+    Ok(created)
+}
+
+fn colocate_split_companions(server_path: &Path, items: &[PathBuf]) -> Result<(), CoreError> {
+    let Some(server_dir) = server_path.parent() else {
+        return Ok(());
+    };
+    // `ggml_backend_load_all()` scans `llama-server`'s own directory via `directory_iterator`
+    // for `libggml-*.so`/`ggml-*.dll` plugins; surface split `../lib` artifacts next to `llama-server`.
+    for item in items {
+        if item == server_path || item.parent() == Some(server_dir) || !item.is_file() {
+            continue;
+        }
+        let Some(file_name) = item.file_name() else {
+            continue;
+        };
+        let co_path = server_dir.join(file_name);
+        if fs::symlink_metadata(&co_path).is_ok() {
+            continue;
+        }
+        copy_or_link_companion(item, &co_path)?;
     }
     Ok(())
 }
 
 #[cfg(unix)]
-fn create_platform_link(link_abs: &Path, target_rel: &Path) -> Result<(), CoreError> {
-    std::os::unix::fs::symlink(target_rel, link_abs).map_err(HubError::Io)?;
+fn copy_or_link_companion(src_abs: &Path, dst_abs: &Path) -> Result<(), CoreError> {
+    std::os::unix::fs::symlink(src_abs, dst_abs).map_err(HubError::Io)?;
     Ok(())
 }
 
 #[cfg(not(unix))]
-fn create_platform_link(link_abs: &Path, target_rel: &Path) -> Result<(), CoreError> {
-    let resolved = link_abs.parent().unwrap_or(link_abs).join(target_rel);
-    if resolved.is_file() {
-        fs::copy(&resolved, link_abs).map_err(HubError::Io)?;
-    }
+fn copy_or_link_companion(src_abs: &Path, dst_abs: &Path) -> Result<(), CoreError> {
+    fs::copy(src_abs, dst_abs).map_err(HubError::Io)?;
     Ok(())
 }

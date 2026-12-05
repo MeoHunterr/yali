@@ -3,7 +3,7 @@ use std::sync::Mutex;
 
 use yali_core::{
     ChatMessage, Conversation, ConversationId, CoreError, DownloadId, DownloadJob, ModelDescriptor,
-    StorageRepository,
+    StorageRepository, ThemeMode,
 };
 
 #[derive(Default)]
@@ -12,6 +12,7 @@ pub(crate) struct MemoryStorage {
     downloads: Mutex<HashMap<DownloadId, DownloadJob>>,
     hf_token: Mutex<Option<String>>,
     llama_binary_path: Mutex<Option<String>>,
+    theme_mode: Mutex<ThemeMode>,
 }
 
 impl StorageRepository for MemoryStorage {
@@ -102,5 +103,16 @@ impl StorageRepository for MemoryStorage {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         Ok(g.clone())
+    }
+
+    fn save_theme_mode(&self, mode: ThemeMode) -> Result<(), CoreError> {
+        let mut g = self.theme_mode.lock().unwrap_or_else(|p| p.into_inner());
+        *g = mode;
+        Ok(())
+    }
+
+    fn load_theme_mode(&self) -> Result<ThemeMode, CoreError> {
+        let g = self.theme_mode.lock().unwrap_or_else(|p| p.into_inner());
+        Ok(*g)
     }
 }
