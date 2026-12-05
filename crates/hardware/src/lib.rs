@@ -1,1 +1,11 @@
+#![forbid(unsafe_code)]
+
+pub mod gguf;
+pub mod planner;
+pub mod probe;
+
 pub type HardwareResult<T> = Result<T, yali_core::CoreError>;
+
+pub use gguf::{parse_gguf_file, parse_gguf_header};
+pub use planner::plan_offload;
+pub use probe::SystemHardwareProbe;
