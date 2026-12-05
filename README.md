@@ -1,4 +1,4 @@
-# `yali` — Yet Another Local Inference
+# `yali` — Yet Another LLM Inference
 
 [![CI](https://github.com/MeoHunterr/yali/actions/workflows/ci.yml/badge.svg)](https://github.com/MeoHunterr/yali/actions/workflows/ci.yml)
 [![Release](https://github.com/MeoHunterr/yali/actions/workflows/release.yml/badge.svg)](https://github.com/MeoHunterr/yali/actions/workflows/release.yml)

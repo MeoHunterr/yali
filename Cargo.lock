@@ -5448,7 +5448,7 @@ checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
 
 [[package]]
 name = "yali"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -5468,7 +5468,7 @@ dependencies = [
 
 [[package]]
 name = "yali-backend"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "futures",
  "reqwest",
@@ -5481,7 +5481,7 @@ dependencies = [
 
 [[package]]
 name = "yali-core"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -5491,14 +5491,14 @@ dependencies = [
 
 [[package]]
 name = "yali-hardware"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "yali-core",
 ]
 
 [[package]]
 name = "yali-hub"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "futures",
@@ -5517,7 +5517,7 @@ dependencies = [
 
 [[package]]
 name = "yali-storage"
-version = "0.1.0"
+version = "0.3.0"
 dependencies = [
  "rusqlite",
  "serde",
