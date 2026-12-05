@@ -6,6 +6,7 @@ use yali_core::Role;
 use crate::message::{ActiveView, UiMessage};
 use crate::state::{ActiveStream, AppState, MessageEntry};
 use crate::theme;
+use crate::views::engine_card;
 
 struct StudioMarkdownViewer<'a> {
     copied_code: Option<&'a str>,
@@ -83,14 +84,14 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         .into()
     };
 
-    if let Some(banner) = render_banner(state) {
-        column![header, banner, feed]
-            .width(Fill)
-            .height(Fill)
-            .into()
-    } else {
-        column![header, feed].width(Fill).height(Fill).into()
+    let mut layout = column![header].width(Fill).height(Fill);
+    if let Some(onboarding) = engine_card::onboarding_banner(state) {
+        layout = layout.push(onboarding);
     }
+    if let Some(banner) = render_banner(state) {
+        layout = layout.push(banner);
+    }
+    layout.push(feed).into()
 }
 
 fn render_header(state: &AppState) -> Element<'_, UiMessage> {

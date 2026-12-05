@@ -64,6 +64,7 @@ fn booted_state() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
             settings: StudioSettings::default(),
             downloads: Vec::new(),
             hf_token: None,
+            llama_binary_available: true,
         }),
     )));
     (state, rx)

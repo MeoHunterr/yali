@@ -1,5 +1,7 @@
+pub mod api_server;
 pub mod chat;
 pub mod download;
+pub mod engine;
 pub mod error;
 pub mod hardware;
 pub mod hub;
@@ -7,10 +9,12 @@ pub mod model;
 pub mod protocol;
 pub mod traits;
 
+pub use api_server::{ApiRequestLog, ApiServerConfig, ApiServerStatus, DEFAULT_API_SERVER_PORT};
 pub use chat::{
     ChatMessage, Conversation, ConversationId, GenerationParams, MessageId, Role, TokenMetrics,
 };
 pub use download::{DownloadId, DownloadJob, DownloadState};
+pub use engine::{EngineBackend, EngineInstallPhase, EngineInstallProgress, TargetOs};
 pub use error::CoreError;
 pub use hardware::{GpuDevice, GpuVendor, HardwareProfile, OffloadPlan};
 pub use hub::{

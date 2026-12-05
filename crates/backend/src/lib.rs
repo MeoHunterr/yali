@@ -1,9 +1,15 @@
+mod api_http;
+mod api_proxy;
+pub mod api_server;
 pub mod http_client;
 pub mod llama_process;
+mod process_env;
 pub mod provider;
 pub mod sse;
 mod wire;
 
+#[cfg(test)]
+mod api_server_tests;
 #[cfg(test)]
 mod cancel_tests;
 #[cfg(test)]
@@ -13,6 +19,7 @@ mod mock_server;
 #[cfg(test)]
 mod process_tests;
 
+pub use api_server::{ApiUpstream, LocalApiServer};
 pub use http_client::{
     CancelSignal, EndpointConfig, HttpStreamClient, MpscEventSink, bounded_event_channel,
 };

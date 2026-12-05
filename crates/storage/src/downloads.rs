@@ -9,6 +9,7 @@ use crate::error::StorageError;
 use crate::rows::{invalid_col, to_from_sql_err};
 
 pub const HF_TOKEN_SETTING_KEY: &str = "hub.hf_token";
+pub const LLAMA_BINARY_SETTING_KEY: &str = "engine.llama_binary_path";
 
 impl Database {
     pub fn upsert_download(&mut self, job: &DownloadJob) -> Result<(), StorageError> {
@@ -132,6 +133,20 @@ impl Database {
 
     pub fn load_hf_token(&self) -> Result<Option<String>, StorageError> {
         let loaded: Option<String> = self.load_setting(HF_TOKEN_SETTING_KEY)?;
+        Ok(loaded
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty()))
+    }
+
+    pub fn save_llama_binary_path(&mut self, path: Option<&str>) -> Result<(), StorageError> {
+        match path.map(str::trim).filter(|p| !p.is_empty()) {
+            Some(clean) => self.save_setting(LLAMA_BINARY_SETTING_KEY, &clean),
+            None => self.delete_setting(LLAMA_BINARY_SETTING_KEY),
+        }
+    }
+
+    pub fn load_llama_binary_path(&self) -> Result<Option<String>, StorageError> {
+        let loaded: Option<String> = self.load_setting(LLAMA_BINARY_SETTING_KEY)?;
         Ok(loaded
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty()))

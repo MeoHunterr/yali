@@ -57,6 +57,7 @@ impl CoordinatorWorker {
             .await
             .map_err(|e| e.to_string())?;
         self.offload_plans.insert(model.id.clone(), plan);
+        self.sync_shared_offloads();
         let _ = self
             .repo
             .save_setting(OFFLOAD_KEY, &self.offload_plans)
@@ -114,9 +115,11 @@ impl CoordinatorWorker {
             Some(n) => format!("Saved {backend} endpoint ({n} models synced)"),
             None => format!("Saved {backend} endpoint and registered model"),
         };
+        let llama_binary_available = self.check_llama_binary_available().await;
         let _ = output
             .send(UiMessage::Coordinator(CoordinatorEvent::SettingsSaved {
                 settings: self.settings.clone(),
+                llama_binary_available,
                 notice: notice.clone(),
             }))
             .await;
@@ -190,7 +193,8 @@ impl CoordinatorWorker {
         binary_path: String,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) -> Result<(), String> {
-        self.settings.llama_binary_path = binary_path;
+        self.settings.llama_binary_path.clone_from(&binary_path);
+        let _ = self.repo.save_llama_binary_path(Some(&binary_path)).await;
         self.repo
             .save_setting(SETTINGS_KEY, &self.settings)
             .await
@@ -204,6 +208,7 @@ impl CoordinatorWorker {
             }
             None => self.provider.health_check().await,
         };
+        let llama_binary_available = health_res.is_ok();
         let notice = match health_res {
             Ok(()) => "Saved llama-server path (binary verified)".to_owned(),
             Err(err) => format!("Saved llama-server path ({err})"),
@@ -211,17 +216,31 @@ impl CoordinatorWorker {
         let _ = output
             .send(UiMessage::Coordinator(CoordinatorEvent::SettingsSaved {
                 settings: self.settings.clone(),
+                llama_binary_available,
                 notice,
             }))
             .await;
         Ok(())
     }
 
-    async fn rebuild_unified_provider(&mut self) -> Result<(), String> {
+    pub(crate) async fn check_llama_binary_available(&self) -> bool {
+        match &self.unified_provider {
+            Some(unified) => unified
+                .health_check_for(BackendKind::LlamaServerLocal)
+                .await
+                .is_ok(),
+            None => self.provider.health_check().await.is_ok(),
+        }
+    }
+
+    pub(crate) async fn rebuild_unified_provider(&mut self) -> Result<(), String> {
         if let Some(unified) = &self.unified_provider {
             let _ = unified.shutdown().await;
         }
         let next = build_provider(&self.settings).map_err(|e| e.to_string())?;
+        if let Some(srv) = &self.server_rt.api_server {
+            srv.set_llama_manager(Arc::clone(next.llama_manager()));
+        }
         self.provider = Arc::new(next.clone());
         self.unified_provider = Some(next);
         Ok(())
@@ -245,12 +264,15 @@ pub(crate) async fn load_bootstrap_repo_data(
     Vec<ModelDescriptor>,
     Option<String>,
 ) {
-    let settings = repo
+    let mut settings = repo
         .load_setting::<StudioSettings>(SETTINGS_KEY)
         .await
         .ok()
         .flatten()
         .unwrap_or_default();
+    if let Ok(Some(saved_bin)) = repo.load_llama_binary_path().await {
+        settings.llama_binary_path = saved_bin;
+    }
     let offload_plans = repo
         .load_setting::<HashMap<String, OffloadPlan>>(OFFLOAD_KEY)
         .await

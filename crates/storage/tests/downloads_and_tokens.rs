@@ -6,8 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use rusqlite::Connection;
 use yali_core::{DownloadId, DownloadJob, DownloadState, QuantFile, StorageRepository};
 use yali_storage::{
-    Database, HF_TOKEN_SETTING_KEY, LATEST_SCHEMA_VERSION, MIGRATIONS, SqliteRepository,
-    run_migrations, run_migrations_with,
+    Database, HF_TOKEN_SETTING_KEY, LATEST_SCHEMA_VERSION, LLAMA_BINARY_SETTING_KEY, MIGRATIONS,
+    SqliteRepository, run_migrations, run_migrations_with,
 };
 
 fn sample_download(
@@ -143,5 +143,14 @@ fn dyn_storage_repository_supports_downloads_and_hf_token() -> Result<(), Box<dy
     assert_eq!(repo.list_downloads()?.len(), 1);
     repo.delete_download(&job.id)?;
     assert!(repo.get_download(&job.id)?.is_none());
+
+    repo.save_llama_binary_path(Some(" /opt/yali/engine/llama-server "))?;
+    assert_eq!(
+        repo.load_llama_binary_path()?.as_deref(),
+        Some("/opt/yali/engine/llama-server")
+    );
+    assert_eq!(LLAMA_BINARY_SETTING_KEY, "engine.llama_binary_path");
+    repo.save_llama_binary_path(None)?;
+    assert_eq!(repo.load_llama_binary_path()?, None);
     Ok(())
 }

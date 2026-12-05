@@ -1,15 +1,13 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex as AsyncMutex, Notify};
-use yali_core::{
-    ChatMessage, Conversation, ConversationId, CoreError, DownloadId, DownloadJob, ModelDescriptor,
-    StorageRepository,
-};
+
+pub(crate) use crate::mock_storage::MemoryStorage;
 
 #[derive(Debug, Clone)]
 pub(crate) struct RecordedRequest {
@@ -319,82 +317,4 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
         let _ = write!(&mut out, "{b:02x}");
     }
     out
-}
-
-#[derive(Default)]
-pub(crate) struct MemoryStorage {
-    models: Mutex<HashMap<String, ModelDescriptor>>,
-    downloads: Mutex<HashMap<DownloadId, DownloadJob>>,
-    hf_token: Mutex<Option<String>>,
-}
-
-impl StorageRepository for MemoryStorage {
-    fn save_conversation(&self, _conversation: &Conversation) -> Result<(), CoreError> {
-        Ok(())
-    }
-
-    fn load_conversation(&self, _id: &ConversationId) -> Result<Option<Conversation>, CoreError> {
-        Ok(None)
-    }
-
-    fn list_conversations(&self) -> Result<Vec<Conversation>, CoreError> {
-        Ok(Vec::new())
-    }
-
-    fn delete_conversation(&self, _id: &ConversationId) -> Result<(), CoreError> {
-        Ok(())
-    }
-
-    fn append_message(&self, _message: &ChatMessage) -> Result<(), CoreError> {
-        Ok(())
-    }
-
-    fn upsert_model(&self, model: &ModelDescriptor) -> Result<(), CoreError> {
-        model.validate()?;
-        let mut g = self.models.lock().unwrap_or_else(|p| p.into_inner());
-        g.insert(model.id.clone(), model.clone());
-        Ok(())
-    }
-
-    fn list_models(&self) -> Result<Vec<ModelDescriptor>, CoreError> {
-        let g = self.models.lock().unwrap_or_else(|p| p.into_inner());
-        Ok(g.values().cloned().collect())
-    }
-
-    fn upsert_download(&self, job: &DownloadJob) -> Result<(), CoreError> {
-        job.validate()?;
-        let mut g = self.downloads.lock().unwrap_or_else(|p| p.into_inner());
-        g.insert(job.id.clone(), job.clone());
-        Ok(())
-    }
-
-    fn get_download(&self, id: &DownloadId) -> Result<Option<DownloadJob>, CoreError> {
-        let g = self.downloads.lock().unwrap_or_else(|p| p.into_inner());
-        Ok(g.get(id).cloned())
-    }
-
-    fn list_downloads(&self) -> Result<Vec<DownloadJob>, CoreError> {
-        let g = self.downloads.lock().unwrap_or_else(|p| p.into_inner());
-        Ok(g.values().cloned().collect())
-    }
-
-    fn delete_download(&self, id: &DownloadId) -> Result<(), CoreError> {
-        let mut g = self.downloads.lock().unwrap_or_else(|p| p.into_inner());
-        g.remove(id);
-        Ok(())
-    }
-
-    fn save_hf_token(&self, token: Option<&str>) -> Result<(), CoreError> {
-        let mut g = self.hf_token.lock().unwrap_or_else(|p| p.into_inner());
-        *g = token
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned);
-        Ok(())
-    }
-
-    fn load_hf_token(&self) -> Result<Option<String>, CoreError> {
-        let g = self.hf_token.lock().unwrap_or_else(|p| p.into_inner());
-        Ok(g.clone())
-    }
 }

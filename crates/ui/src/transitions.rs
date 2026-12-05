@@ -202,7 +202,10 @@ impl AppState {
         match event {
             CoordinatorEvent::Ready(tx) => self.coordinator_tx = Some(tx),
             CoordinatorEvent::Bootstrapped(snapshot) => self.apply_bootstrap(*snapshot),
-            CoordinatorEvent::HardwareUpdated(profile) => self.hardware = Some(profile),
+            CoordinatorEvent::HardwareUpdated(profile) => {
+                self.server.sync_hardware_recommendation(Some(&profile));
+                self.hardware = Some(profile);
+            }
             CoordinatorEvent::ModelsUpdated {
                 models,
                 offload_plans,
@@ -235,9 +238,14 @@ impl AppState {
                     self.fts_matched_ids = Some(matching_ids.into_iter().collect());
                 }
             }
-            CoordinatorEvent::SettingsSaved { settings, notice } => {
+            CoordinatorEvent::SettingsSaved {
+                settings,
+                llama_binary_available,
+                notice,
+            } => {
                 self.llama_binary_input
                     .clone_from(&settings.llama_binary_path);
+                self.server.engine_configured = llama_binary_available;
                 self.settings = settings;
                 self.status_notice = Some(notice);
             }
@@ -251,6 +259,11 @@ impl AppState {
     }
 
     fn apply_bootstrap(&mut self, snapshot: BootstrapSnapshot) {
+        self.server.apply_bootstrap_settings(
+            &snapshot.settings,
+            snapshot.hardware.as_ref(),
+            snapshot.llama_binary_available,
+        );
         self.conversations = snapshot.conversations;
         self.models = snapshot.models;
         self.offload_plans = snapshot.offload_plans.into_iter().collect();

@@ -1,9 +1,11 @@
 pub mod chat;
 pub mod composer;
+pub mod engine_card;
 pub mod hub;
 mod model_cards;
 pub mod models;
 pub mod nav_rail;
+pub mod server;
 pub mod settings;
 pub mod sidebar;
 
@@ -27,6 +29,7 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         .into(),
         ActiveView::ModelSearch => hub::view(state),
         ActiveView::Library => models::view(state),
+        ActiveView::Server => server::view(state),
         ActiveView::Settings => settings::view(state),
     };
 

@@ -15,6 +15,7 @@ use crate::hub_state::HubState;
 use crate::message::{
     ActiveView, CoordinatorCommand, ModelChoice, RemoteBackendOption, StudioSettings, UiMessage,
 };
+use crate::server_state::ServerUiState;
 use crate::theme;
 
 #[derive(Debug)]
@@ -93,6 +94,7 @@ pub struct AppState {
     pub hf_token_input: String,
     pub default_models_dir_input: String,
     pub hub: HubState,
+    pub server: ServerUiState,
     pub(crate) coordinator_tx: Option<mpsc::Sender<CoordinatorCommand>>,
     next_id_seq: u64,
 }
@@ -119,6 +121,7 @@ impl Default for AppState {
             hf_token_input: String::new(),
             default_models_dir_input: settings.default_models_dir.clone(),
             hub: HubState::default(),
+            server: ServerUiState::default(),
             settings,
             composer_content: text_editor::Content::new(),
             active_stream: None,
@@ -243,6 +246,7 @@ impl AppState {
                 self.last_copied_code = Some(code.clone());
                 iced::clipboard::write(code)
             }
+            UiMessage::CopyServerEndpoint => self.copy_server_endpoint(),
             UiMessage::MarkdownLinkClicked(url) => {
                 self.status_notice = Some(format!("Copied link: {url}"));
                 iced::clipboard::write(url)

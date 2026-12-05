@@ -11,6 +11,7 @@ use yali_core::{
 
 use crate::http_client::{CancelSignal, EndpointConfig, HttpStreamClient};
 use crate::llama_process::{LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager};
+use crate::process_env::apply_companion_library_env;
 
 const BINARY_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -120,6 +121,7 @@ impl UnifiedInferenceProvider {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        apply_companion_library_env(&mut cmd, self.llama.binary_path());
 
         let output_fut = cmd.output();
         let output = tokio::time::timeout(BINARY_PROBE_TIMEOUT, output_fut)

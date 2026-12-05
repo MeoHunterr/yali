@@ -221,6 +221,17 @@ impl SqliteRepository {
             .await
     }
 
+    pub async fn save_llama_binary_path(&self, path: Option<&str>) -> StorageResult<()> {
+        let path = path.map(str::to_owned);
+        self.send_async(|reply| WorkerCommand::SaveLlamaBinaryPath { path, reply })
+            .await
+    }
+
+    pub async fn load_llama_binary_path(&self) -> StorageResult<Option<String>> {
+        self.send_async(|reply| WorkerCommand::LoadLlamaBinaryPath { reply })
+            .await
+    }
+
     async fn send_async<T>(
         &self,
         build: impl FnOnce(oneshot::Sender<StorageResult<T>>) -> WorkerCommand,
@@ -329,5 +340,14 @@ impl StorageRepository for SqliteRepository {
 
     fn load_hf_token(&self) -> Result<Option<String>, CoreError> {
         self.send_sync(|reply| WorkerCommand::LoadHfToken { reply })
+    }
+
+    fn save_llama_binary_path(&self, path: Option<&str>) -> Result<(), CoreError> {
+        let path = path.map(str::to_owned);
+        self.send_sync(|reply| WorkerCommand::SaveLlamaBinaryPath { path, reply })
+    }
+
+    fn load_llama_binary_path(&self) -> Result<Option<String>, CoreError> {
+        self.send_sync(|reply| WorkerCommand::LoadLlamaBinaryPath { reply })
     }
 }

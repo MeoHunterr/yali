@@ -65,11 +65,15 @@ impl CoordinatorWorker {
                 self.dispatch_core_send(request_id, conversation_id, model_id, content)
                     .await
             }
-            other => self.handle_hub_core_command(other).await,
+            other => self.handle_hub_core_command(other, output).await,
         }
     }
 
-    async fn handle_hub_core_command(&self, cmd: AppCommand) -> Result<(), String> {
+    async fn handle_hub_core_command(
+        &mut self,
+        cmd: AppCommand,
+        output: &mut futures_mpsc::Sender<UiMessage>,
+    ) -> Result<(), String> {
         match cmd {
             AppCommand::SearchHub { query } => {
                 self.dispatch_hub_search(query);
@@ -82,6 +86,12 @@ impl CoordinatorWorker {
             AppCommand::PauseDownload { download_id } => self.pause_download(download_id).await,
             AppCommand::ResumeDownload { download_id } => self.resume_download(download_id).await,
             AppCommand::CancelDownload { download_id } => self.cancel_download(download_id).await,
+            AppCommand::InstallEngine { backend } => {
+                self.dispatch_engine_install(backend);
+                Ok(())
+            }
+            AppCommand::StartApiServer { config } => self.start_api_server(config, output).await,
+            AppCommand::StopApiServer => self.stop_api_server(output).await,
             _ => Ok(()),
         }
     }

@@ -10,6 +10,8 @@ use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinHandle;
 use yali_core::{BackendKind, CancellationToken, CoreError, OffloadPlan};
 
+use crate::process_env::apply_companion_library_env;
+
 const MAX_STDERR_TAIL_BYTES: usize = 8 * 1024;
 const HEALTH_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 
@@ -335,6 +337,7 @@ fn spawn_llama_child(
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    apply_companion_library_env(&mut cmd, &config.binary_path);
 
     let mut child = cmd.spawn().map_err(|err| CoreError::Backend {
         kind: BackendKind::LlamaServerLocal,

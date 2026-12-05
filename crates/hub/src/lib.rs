@@ -2,6 +2,9 @@
 
 pub mod client;
 pub mod downloader;
+mod engine_archive;
+pub mod engine_installer;
+mod engine_matcher;
 pub mod error;
 pub mod parser;
 pub mod quants;
@@ -11,6 +14,11 @@ pub mod verify;
 pub use client::{DEFAULT_HUB_BASE_URL, HubClient, HubClientConfig, STAFF_PICK_QUERIES};
 pub use downloader::{
     DEFAULT_PROGRESS_INTERVAL, DownloadEvent, DownloadManager, DownloadManagerConfig,
+};
+pub use engine_installer::{
+    DEFAULT_LLAMA_RELEASES_LATEST_URL, EngineInstaller, EngineInstallerConfig, GithubRelease,
+    GithubReleaseAsset, MatchedReleaseAsset, extract_engine_archive, match_release_asset,
+    sanitize_archive_path, sanitize_symlink_target, verify_llama_server_binary,
 };
 pub use error::HubError;
 pub use parser::strip_yaml_frontmatter;
@@ -23,4 +31,8 @@ mod downloader_integrity_tests;
 #[cfg(test)]
 mod downloader_tests;
 #[cfg(test)]
+mod engine_installer_tests;
+#[cfg(test)]
 mod mock_server;
+#[cfg(test)]
+mod mock_storage;

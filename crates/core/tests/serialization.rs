@@ -1,10 +1,11 @@
 use std::error::Error;
 
 use yali_core::{
-    AppCommand, BackendKind, ChatMessage, Conversation, ConversationId, CoreError, DownloadId,
-    GenerationParams, GgufMetadata, GpuDevice, GpuVendor, HardwareProfile, HubSearchQuery,
-    InferenceRequest, MessageId, ModelDescriptor, OffloadPlan, RequestId, Role, StreamEvent,
-    TokenMetrics, UsageStats,
+    ApiRequestLog, ApiServerConfig, ApiServerStatus, AppCommand, BackendKind, ChatMessage,
+    Conversation, ConversationId, CoreError, DEFAULT_API_SERVER_PORT, DownloadId, EngineBackend,
+    EngineInstallPhase, EngineInstallProgress, GenerationParams, GgufMetadata, GpuDevice,
+    GpuVendor, HardwareProfile, HubSearchQuery, InferenceRequest, MessageId, ModelDescriptor,
+    OffloadPlan, RequestId, Role, StreamEvent, TokenMetrics, UsageStats,
 };
 
 fn sample_model() -> ModelDescriptor {
@@ -246,5 +247,95 @@ fn inference_request_roundtrip_json() -> Result<(), Box<dyn Error>> {
     let req_json = serde_json::to_string(&request)?;
     let decoded_req: InferenceRequest = serde_json::from_str(&req_json)?;
     assert_eq!(request, decoded_req);
+    Ok(())
+}
+
+#[test]
+fn engine_installer_contracts_roundtrip_and_rank_backends() -> Result<(), Box<dyn Error>> {
+    let nvidia_hw = HardwareProfile {
+        total_system_ram_bytes: 32_000_000_000,
+        available_system_ram_bytes: 16_000_000_000,
+        cpu_cores: 8,
+        gpus: vec![GpuDevice {
+            index: 0,
+            name: "RTX 4070".to_owned(),
+            vendor: GpuVendor::Nvidia,
+            total_vram_bytes: 12_000_000_000,
+            free_vram_bytes: 10_000_000_000,
+        }],
+    };
+    assert_eq!(
+        EngineBackend::candidate_order(Some(&nvidia_hw), None),
+        vec![
+            EngineBackend::Vulkan,
+            EngineBackend::Cuda,
+            EngineBackend::Cpu
+        ]
+    );
+    assert_eq!(EngineBackend::recommended_for(None), EngineBackend::Cpu);
+
+    let progress = EngineInstallProgress {
+        phase: EngineInstallPhase::Downloading,
+        release_tag: Some("b8123".to_owned()),
+        asset_name: Some("llama-b8123-bin-ubuntu-vulkan-x64.tar.gz".to_owned()),
+        backend: EngineBackend::Vulkan,
+        downloaded_bytes: 12_000_000,
+        total_bytes: Some(36_000_000),
+        speed_bps: 24_000_000,
+        installed_binary_path: None,
+        version_output: None,
+        error: None,
+    };
+    let p_json = serde_json::to_string(&progress)?;
+    assert_eq!(
+        progress,
+        serde_json::from_str::<EngineInstallProgress>(&p_json)?
+    );
+    Ok(())
+}
+
+#[test]
+fn api_server_commands_and_logs_roundtrip_and_validate() -> Result<(), Box<dyn Error>> {
+    let cmds = vec![
+        AppCommand::InstallEngine {
+            backend: Some(EngineBackend::Vulkan),
+        },
+        AppCommand::StartApiServer {
+            config: ApiServerConfig::default(),
+        },
+        AppCommand::StopApiServer,
+    ];
+    assert_eq!(
+        cmds,
+        serde_json::from_str::<Vec<AppCommand>>(&serde_json::to_string(&cmds)?)?
+    );
+
+    let cfg = ApiServerConfig::default();
+    assert_eq!(cfg.port, DEFAULT_API_SERVER_PORT);
+    cfg.validate()?;
+    let bad_cfg = ApiServerConfig {
+        api_key: Some("bad\r\nheader".to_owned()),
+        ..ApiServerConfig::default()
+    };
+    assert!(matches!(bad_cfg.validate(), Err(CoreError::Validation(_))));
+
+    let status = ApiServerStatus::default();
+    assert_eq!(
+        status,
+        serde_json::from_str::<ApiServerStatus>(&serde_json::to_string(&status)?)?
+    );
+    let log = ApiRequestLog {
+        timestamp_unix_ms: 1_700_000_000_123,
+        method: "POST".to_owned(),
+        path: "/v1/chat/completions".to_owned(),
+        model: Some("qwen2.5-7b".to_owned()),
+        status: 200,
+        latency_ms: 145,
+        tokens_per_second: Some(72.5),
+    };
+    assert_eq!(
+        log,
+        serde_json::from_str::<ApiRequestLog>(&serde_json::to_string(&log)?)?
+    );
     Ok(())
 }

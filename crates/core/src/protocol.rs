@@ -7,8 +7,10 @@ use std::task::{Context, Poll, Waker};
 
 use serde::{Deserialize, Serialize};
 
+use crate::api_server::ApiServerConfig;
 use crate::chat::{ChatMessage, ConversationId, GenerationParams, TokenMetrics};
 use crate::download::DownloadId;
+use crate::engine::EngineBackend;
 use crate::error::CoreError;
 use crate::hardware::OffloadPlan;
 use crate::hub::HubSearchQuery;
@@ -103,6 +105,13 @@ pub enum AppCommand {
     CancelDownload {
         download_id: DownloadId,
     },
+    InstallEngine {
+        backend: Option<EngineBackend>,
+    },
+    StartApiServer {
+        config: ApiServerConfig,
+    },
+    StopApiServer,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

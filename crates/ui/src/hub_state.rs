@@ -217,7 +217,7 @@ impl AppState {
                 self.hf_token_input.clear();
                 self.save_hub_settings();
             }
-            _ => {}
+            other => self.handle_server_sync_message(other),
         }
     }
 
@@ -344,7 +344,7 @@ impl AppState {
                 self.default_models_dir_input = default_models_dir;
                 self.status_notice = Some(notice);
             }
-            _ => {}
+            other => self.handle_server_coordinator_event(other),
         }
     }
 }

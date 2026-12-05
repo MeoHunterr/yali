@@ -23,6 +23,7 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         nav_item("💬", "Chat", ActiveView::Chat, state.active_view),
         nav_item("⌕", "Search", ActiveView::ModelSearch, state.active_view),
         nav_item("◫", "Library", ActiveView::Library, state.active_view),
+        nav_item("⇄", "Server", ActiveView::Server, state.active_view),
         nav_item("⚙", "Settings", ActiveView::Settings, state.active_view),
     ]
     .spacing(theme::SPACE_SM)

@@ -1,9 +1,16 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, Notify};
+use yali_core::{
+    BoxFuture, CancellationToken, ChatMessage, Conversation, ConversationId, CoreError, DownloadId,
+    DownloadJob, ModelDescriptor, StorageRepository,
+};
+
+use crate::api_server::ApiUpstream;
+use crate::llama_process::LlamaLaunchSpec;
 
 #[derive(Debug, Clone)]
 pub(crate) struct RecordedHttpRequest {
@@ -198,4 +205,86 @@ pub(crate) async fn read_http_request(
         headers,
         body,
     })
+}
+
+#[derive(Default)]
+pub(crate) struct MockModelStorage {
+    models: StdMutex<Vec<ModelDescriptor>>,
+}
+
+impl MockModelStorage {
+    pub fn with_models(models: Vec<ModelDescriptor>) -> Arc<dyn StorageRepository> {
+        Arc::new(Self {
+            models: StdMutex::new(models),
+        })
+    }
+}
+
+impl StorageRepository for MockModelStorage {
+    fn save_conversation(&self, _: &Conversation) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn load_conversation(&self, _: &ConversationId) -> Result<Option<Conversation>, CoreError> {
+        Ok(None)
+    }
+    fn list_conversations(&self) -> Result<Vec<Conversation>, CoreError> {
+        Ok(Vec::new())
+    }
+    fn delete_conversation(&self, _: &ConversationId) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn append_message(&self, _: &ChatMessage) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn upsert_model(&self, m: &ModelDescriptor) -> Result<(), CoreError> {
+        self.models
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push(m.clone());
+        Ok(())
+    }
+    fn list_models(&self) -> Result<Vec<ModelDescriptor>, CoreError> {
+        Ok(self
+            .models
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone())
+    }
+    fn upsert_download(&self, _: &DownloadJob) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn get_download(&self, _: &DownloadId) -> Result<Option<DownloadJob>, CoreError> {
+        Ok(None)
+    }
+    fn list_downloads(&self) -> Result<Vec<DownloadJob>, CoreError> {
+        Ok(Vec::new())
+    }
+    fn delete_download(&self, _: &DownloadId) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn save_hf_token(&self, _: Option<&str>) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn load_hf_token(&self) -> Result<Option<String>, CoreError> {
+        Ok(None)
+    }
+    fn save_llama_binary_path(&self, _: Option<&str>) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn load_llama_binary_path(&self) -> Result<Option<String>, CoreError> {
+        Ok(None)
+    }
+}
+
+pub(crate) struct StaticUpstream(pub String);
+
+impl ApiUpstream for StaticUpstream {
+    fn resolve_model_endpoint<'a>(
+        &'a self,
+        _spec: LlamaLaunchSpec,
+        _cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<String, CoreError>> {
+        let url = self.0.clone();
+        Box::pin(async move { Ok(url) })
+    }
 }

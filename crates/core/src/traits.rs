@@ -38,6 +38,8 @@ pub trait StorageRepository: Send + Sync {
     fn delete_download(&self, id: &DownloadId) -> Result<(), CoreError>;
     fn save_hf_token(&self, token: Option<&str>) -> Result<(), CoreError>;
     fn load_hf_token(&self) -> Result<Option<String>, CoreError>;
+    fn save_llama_binary_path(&self, path: Option<&str>) -> Result<(), CoreError>;
+    fn load_llama_binary_path(&self) -> Result<Option<String>, CoreError>;
 }
 
 /// Backpressure-aware asynchronous sink receiving streaming inference events.

@@ -30,7 +30,7 @@ type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
 static LAUNCHER_PATH: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 
 #[cfg(unix)]
-fn ensure_mock_launcher() -> Result<PathBuf, String> {
+pub(crate) fn ensure_mock_launcher() -> Result<PathBuf, String> {
     LAUNCHER_PATH
         .get_or_init(|| {
             use std::os::unix::fs::PermissionsExt;
@@ -132,7 +132,7 @@ async fn run_mock_daemon_http(tokens: &[&str]) -> TestResult {
 }
 
 #[cfg(unix)]
-fn create_dummy_gguf(name: &str) -> Result<PathBuf, std::io::Error> {
+pub(crate) fn create_dummy_gguf(name: &str) -> Result<PathBuf, std::io::Error> {
     let dir = std::env::temp_dir().join(format!("yali-gguf-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(name);

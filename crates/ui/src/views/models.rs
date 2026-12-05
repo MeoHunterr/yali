@@ -5,6 +5,7 @@ use iced::{Center, Element, Fill};
 use crate::message::{ActiveView, LibraryTab, UiMessage};
 use crate::state::AppState;
 use crate::theme;
+use crate::views::engine_card;
 use crate::views::hub::downloads;
 use crate::views::model_cards::render_registered_models;
 
@@ -15,14 +16,14 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         LibraryTab::Downloads => downloads::full_list_view(state),
     };
 
-    if let Some(banner) = render_feedback_banner(state) {
-        column![header, banner, body]
-            .width(Fill)
-            .height(Fill)
-            .into()
-    } else {
-        column![header, body].width(Fill).height(Fill).into()
+    let mut layout = column![header].width(Fill).height(Fill);
+    if let Some(onboarding) = engine_card::onboarding_banner(state) {
+        layout = layout.push(onboarding);
     }
+    if let Some(banner) = render_feedback_banner(state) {
+        layout = layout.push(banner);
+    }
+    layout.push(body).into()
 }
 
 fn render_header(state: &AppState) -> Element<'_, UiMessage> {

@@ -1,0 +1,141 @@
+use tokio::sync::mpsc;
+use yali_core::{
+    ApiRequestLog, ApiServerStatus, AppCommand, EngineBackend, EngineInstallPhase,
+    EngineInstallProgress, GpuDevice, GpuVendor, HardwareProfile,
+};
+
+use crate::message::{
+    ActiveView, BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, StudioSettings, UiMessage,
+};
+use crate::state::AppState;
+
+fn unconfigured_boot_state() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
+    let (tx, rx) = mpsc::channel(64);
+    let mut state = AppState::with_command_channel(tx);
+    let hw = HardwareProfile {
+        total_system_ram_bytes: 32 * 1024 * 1024 * 1024,
+        available_system_ram_bytes: 20 * 1024 * 1024 * 1024,
+        cpu_cores: 8,
+        gpus: vec![GpuDevice {
+            index: 0,
+            name: "AMD Radeon RX 7900".to_owned(),
+            vendor: GpuVendor::Amd,
+            total_vram_bytes: 24 * 1024 * 1024 * 1024,
+            free_vram_bytes: 20 * 1024 * 1024 * 1024,
+        }],
+    };
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
+        Box::new(BootstrapSnapshot {
+            conversations: Vec::new(),
+            models: Vec::new(),
+            offload_plans: Vec::new(),
+            hardware: Some(hw),
+            settings: StudioSettings::default(),
+            downloads: Vec::new(),
+            hf_token: None,
+            llama_binary_available: false,
+        }),
+    )));
+    (state, rx)
+}
+
+#[test]
+fn engine_auto_installer_transitions_from_onboarding_to_ready() -> anyhow::Result<()> {
+    let (mut state, mut rx) = unconfigured_boot_state();
+    assert!(!state.server.engine_configured);
+    assert_eq!(state.server.engine_backend.0, EngineBackend::Vulkan);
+
+    let _ = state.update(UiMessage::EngineBackendSelected(EngineBackend::Cpu));
+    assert_eq!(state.server.engine_backend.0, EngineBackend::Cpu);
+
+    let _ = state.update(UiMessage::InstallEngine);
+    assert!(state.server.is_installing_engine());
+    assert!(matches!(
+        rx.try_recv()?,
+        CoordinatorCommand::Core(AppCommand::InstallEngine {
+            backend: Some(EngineBackend::Cpu)
+        })
+    ));
+
+    let _ = state.update(UiMessage::Coordinator(
+        CoordinatorEvent::EngineInstallUpdated(EngineInstallProgress {
+            phase: EngineInstallPhase::Completed,
+            release_tag: Some("b8123".to_owned()),
+            asset_name: Some("llama-b8123-bin-ubuntu-x64.tar.gz".to_owned()),
+            backend: EngineBackend::Cpu,
+            downloaded_bytes: 32_000_000,
+            total_bytes: Some(32_000_000),
+            speed_bps: 0,
+            installed_binary_path: Some("/opt/yali/engine/llama-server".to_owned()),
+            version_output: Some("version: 8123".to_owned()),
+            error: None,
+        }),
+    ));
+    assert!(!state.server.is_installing_engine());
+    assert!(state.server.engine_configured);
+    assert_eq!(
+        state.settings.llama_binary_path,
+        "/opt/yali/engine/llama-server"
+    );
+    Ok(())
+}
+
+#[test]
+fn model_server_tab_validates_port_toggles_server_and_records_logs() -> anyhow::Result<()> {
+    let (mut state, mut rx) = unconfigured_boot_state();
+    let _ = state.update(UiMessage::SwitchView(ActiveView::Server));
+    assert_eq!(state.active_view, ActiveView::Server);
+
+    let _ = state.update(UiMessage::ServerPortInputChanged("0".to_owned()));
+    let _ = state.update(UiMessage::ToggleApiServer);
+    assert!(state.error_banner.is_some());
+    assert!(rx.try_recv().is_err());
+
+    let _ = state.update(UiMessage::ServerPortInputChanged("11439".to_owned()));
+    let _ = state.update(UiMessage::ServerApiKeyInputChanged("sk-local".to_owned()));
+    let _ = state.update(UiMessage::ServerCorsToggled(false));
+    assert_eq!(state.server.endpoint_url(), "http://127.0.0.1:11439/v1");
+
+    let _ = state.update(UiMessage::ToggleApiServer);
+    assert!(matches!(
+        rx.try_recv()?,
+        CoordinatorCommand::Core(AppCommand::StartApiServer { config })
+            if config.port == 11439 && !config.enable_cors && config.api_key.as_deref() == Some("sk-local")
+    ));
+
+    let _ = state.update(UiMessage::Coordinator(
+        CoordinatorEvent::ApiServerStatusChanged {
+            status: ApiServerStatus {
+                running: true,
+                bind_addr: Some("127.0.0.1:11439".to_owned()),
+                port: 11439,
+                enable_cors: false,
+                require_api_key: true,
+            },
+            notice: Some("Started".to_owned()),
+        },
+    ));
+    assert!(state.server.status.running);
+
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::ApiRequestLogged(
+        ApiRequestLog {
+            timestamp_unix_ms: 1_700_000_000_000,
+            method: "POST".to_owned(),
+            path: "/v1/chat/completions".to_owned(),
+            model: Some("qwen2.5-7b".to_owned()),
+            status: 200,
+            latency_ms: 98,
+            tokens_per_second: Some(84.2),
+        },
+    )));
+    assert_eq!(state.server.logs.len(), 1);
+
+    let _ = state.update(UiMessage::ToggleApiServer);
+    assert!(matches!(
+        rx.try_recv()?,
+        CoordinatorCommand::Core(AppCommand::StopApiServer)
+    ));
+    let _ = state.update(UiMessage::ClearServerLogs);
+    assert!(state.server.logs.is_empty());
+    Ok(())
+}

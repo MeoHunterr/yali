@@ -92,6 +92,13 @@ pub(crate) enum WorkerCommand {
     LoadHfToken {
         reply: oneshot::Sender<StorageResult<Option<String>>>,
     },
+    SaveLlamaBinaryPath {
+        path: Option<String>,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    LoadLlamaBinaryPath {
+        reply: oneshot::Sender<StorageResult<Option<String>>>,
+    },
 }
 
 pub(crate) fn handle_command(db: &mut Database, cmd: WorkerCommand) {
@@ -183,6 +190,15 @@ fn handle_download_command(db: &mut Database, cmd: WorkerCommand) {
         }
         WorkerCommand::LoadHfToken { reply } => {
             let _ = reply.send(db.load_hf_token().map_err(Into::into));
+        }
+        WorkerCommand::SaveLlamaBinaryPath { path, reply } => {
+            let _ = reply.send(
+                db.save_llama_binary_path(path.as_deref())
+                    .map_err(Into::into),
+            );
+        }
+        WorkerCommand::LoadLlamaBinaryPath { reply } => {
+            let _ = reply.send(db.load_llama_binary_path().map_err(Into::into));
         }
         _ => {}
     }

@@ -5,10 +5,11 @@ use iced::widget::{markdown, text_editor};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use yali_core::{
-    AppCommand, BackendKind, ChatMessage, Conversation, ConversationId, DownloadId, DownloadJob,
-    HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery, HubSortOrder,
-    InferenceRequest, MessageId, ModelCapability, ModelDescriptor, OffloadPlan, QuantOption,
-    StreamEvent,
+    ApiRequestLog, ApiServerStatus, AppCommand, BackendKind, ChatMessage, Conversation,
+    ConversationId, DEFAULT_API_SERVER_PORT, DownloadId, DownloadJob, EngineBackend,
+    EngineInstallProgress, HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery,
+    HubSortOrder, InferenceRequest, MessageId, ModelCapability, ModelDescriptor, OffloadPlan,
+    QuantOption, StreamEvent,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +17,7 @@ pub enum ActiveView {
     Chat,
     ModelSearch,
     Library,
+    Server,
     Settings,
 }
 
@@ -103,6 +105,20 @@ pub struct StudioSettings {
     pub active_model_id: Option<String>,
     #[serde(default = "default_models_dir")]
     pub default_models_dir: String,
+    #[serde(default = "default_api_port")]
+    pub api_server_port: u16,
+    #[serde(default = "default_enable_cors")]
+    pub api_server_cors: bool,
+    #[serde(default)]
+    pub api_server_key: Option<String>,
+}
+
+const fn default_api_port() -> u16 {
+    DEFAULT_API_SERVER_PORT
+}
+
+const fn default_enable_cors() -> bool {
+    true
 }
 
 impl Default for StudioSettings {
@@ -114,6 +130,9 @@ impl Default for StudioSettings {
             openai_api_key: None,
             active_model_id: None,
             default_models_dir: default_models_dir(),
+            api_server_port: DEFAULT_API_SERVER_PORT,
+            api_server_cors: true,
+            api_server_key: None,
         }
     }
 }
@@ -155,6 +174,7 @@ pub struct BootstrapSnapshot {
     pub settings: StudioSettings,
     pub downloads: Vec<DownloadJob>,
     pub hf_token: Option<String>,
+    pub llama_binary_available: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -226,8 +246,15 @@ pub enum CoordinatorEvent {
     },
     SettingsSaved {
         settings: StudioSettings,
+        llama_binary_available: bool,
         notice: String,
     },
+    EngineInstallUpdated(EngineInstallProgress),
+    ApiServerStatusChanged {
+        status: ApiServerStatus,
+        notice: Option<String>,
+    },
+    ApiRequestLogged(ApiRequestLog),
     HubSearchResults {
         query: HubSearchQuery,
         results: Vec<HubModelSummary>,
@@ -301,6 +328,14 @@ pub enum UiMessage {
     DefaultModelsDirInputChanged(String),
     SaveHubSettings,
     ClearHfToken,
+    EngineBackendSelected(EngineBackend),
+    InstallEngine,
+    ServerPortInputChanged(String),
+    ServerApiKeyInputChanged(String),
+    ServerCorsToggled(bool),
+    ToggleApiServer,
+    CopyServerEndpoint,
+    ClearServerLogs,
     Coordinator(CoordinatorEvent),
     Stream(StreamEvent),
 }

@@ -8,12 +8,14 @@ use yali_core::BackendKind;
 use crate::message::{RemoteBackendOption, UiMessage, format_bytes_gib};
 use crate::state::AppState;
 use crate::theme;
+use crate::views::engine_card;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     let header = render_header();
     let mut content = column![
-        render_hub_settings_section(state),
+        engine_card::settings_card(state),
         render_llama_runtime_section(state),
+        render_hub_settings_section(state),
         render_remote_endpoint_section(state),
         render_hardware_section(state),
     ]

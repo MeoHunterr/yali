@@ -191,6 +191,7 @@ impl CoordinatorWorker {
         event: CoordinatorEvent,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) {
+        self.maybe_sync_engine_event(&event).await;
         if let CoordinatorEvent::ModelRegistered {
             ref model,
             offload_plan: Some(plan),
@@ -198,6 +199,7 @@ impl CoordinatorWorker {
         } = event
         {
             self.offload_plans.insert(model.id.clone(), plan);
+            self.sync_shared_offloads();
             let _ = self
                 .repo
                 .save_setting(OFFLOAD_KEY, &self.offload_plans)

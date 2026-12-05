@@ -7,8 +7,8 @@ use iced::{Subscription, stream};
 use tokio::sync::mpsc;
 use yali_backend::{MpscEventSink, UnifiedInferenceProvider};
 use yali_core::{
-    CancellationToken, CoreError, HardwareProbe, HardwareProfile, InferenceProvider, OffloadPlan,
-    RequestId, StreamEvent,
+    BackendKind, CancellationToken, CoreError, HardwareProbe, HardwareProfile, InferenceProvider,
+    OffloadPlan, RequestId, StreamEvent,
 };
 use yali_hardware::SystemHardwareProbe;
 use yali_hub::{DownloadManager, HubClient};
@@ -18,6 +18,7 @@ use crate::coordinator_hub::{init_hub_services, spawn_download_event_bridge};
 use crate::coordinator_models::{
     build_provider, load_bootstrap_repo_data, open_repository, seed_missing_offloads,
 };
+use crate::coordinator_server::{ServerRuntime, init_server_runtime};
 use crate::coordinator_turns::InFlightTurn;
 use crate::message::{
     BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, StudioSettings, UiMessage,
@@ -114,6 +115,7 @@ pub(crate) struct CoordinatorWorker {
     pub(crate) hub_client: HubClient,
     pub(crate) download_manager: DownloadManager,
     pub(crate) hub_events_tx: mpsc::Sender<CoordinatorEvent>,
+    pub(crate) server_rt: ServerRuntime,
 }
 
 impl Drop for CoordinatorWorker {
@@ -152,8 +154,13 @@ impl CoordinatorWorker {
             hub_events_tx.clone(),
             hardware.clone(),
         );
-
         let unified = build_provider(&settings).map_err(|e| e.to_string())?;
+        let llama_ok = unified
+            .health_check_for(BackendKind::LlamaServerLocal)
+            .await
+            .is_ok();
+        let server_rt = init_server_runtime(&repo, &offload_plans, hub_events_tx.clone())
+            .map_err(|e| e.to_string())?;
         let provider: Arc<dyn InferenceProvider> = Arc::new(unified.clone());
         let snapshot = BootstrapSnapshot {
             conversations,
@@ -163,6 +170,7 @@ impl CoordinatorWorker {
             settings: settings.clone(),
             downloads,
             hf_token,
+            llama_binary_available: llama_ok,
         };
         let worker = Self {
             repo,
@@ -177,6 +185,7 @@ impl CoordinatorWorker {
             hub_client,
             download_manager,
             hub_events_tx,
+            server_rt,
         };
         Ok((worker, snapshot))
     }
@@ -196,6 +205,7 @@ impl CoordinatorWorker {
             .await?
             .unwrap_or_default();
         let (hub_client, download_manager) = init_hub_services(&repo, None)?;
+        let server_rt = init_server_runtime(&repo, &offload_plans, hub_events_tx.clone())?;
         Ok(Self {
             repo,
             provider,
@@ -209,6 +219,7 @@ impl CoordinatorWorker {
             hub_client,
             download_manager,
             hub_events_tx,
+            server_rt,
         })
     }
 
@@ -233,6 +244,9 @@ impl CoordinatorWorker {
                 }
                 else => break,
             }
+        }
+        if let Some(srv) = self.server_rt.api_server.take() {
+            srv.stop().await;
         }
         if let Some(unified) = &self.unified_provider {
             let _ = unified.shutdown().await;
@@ -328,6 +342,7 @@ impl CoordinatorWorker {
             CoordinatorCommand::DeleteModel { model_id } => self.delete_model_entry(model_id).await,
             CoordinatorCommand::SaveOffloadPlan { model_id, plan } => {
                 self.offload_plans.insert(model_id, plan);
+                self.sync_shared_offloads();
                 self.repo
                     .save_setting(OFFLOAD_KEY, &self.offload_plans)
                     .await
