@@ -317,6 +317,20 @@ async fn installer_downloads_extracts_chmod_verifies_and_persists_binary_path() 
         installed_bin.to_str()
     );
 
+    let recorded_api = api_srv.recorded().await;
+    assert_eq!(
+        (
+            recorded_api.len(),
+            recorded_api[0].header("user-agent"),
+            recorded_api[0].header("accept")
+        ),
+        (
+            1,
+            Some(crate::YALI_USER_AGENT),
+            Some("application/vnd.github+json")
+        )
+    );
+
     let mut phases = Vec::new();
     while let Ok(ev) = rx.try_recv() {
         phases.push(ev.phase);
@@ -324,8 +338,10 @@ async fn installer_downloads_extracts_chmod_verifies_and_persists_binary_path() 
             assert_eq!(ev.version_output.as_deref(), Some("version: 8123 (vulkan)"));
         }
     }
-    assert!(phases.contains(&EngineInstallPhase::Downloading));
-    assert!(phases.contains(&EngineInstallPhase::Completed));
+    assert!(
+        phases.contains(&EngineInstallPhase::Downloading)
+            && phases.contains(&EngineInstallPhase::Completed)
+    );
     let _ = std::fs::remove_dir_all(&install_root);
     Ok(())
 }

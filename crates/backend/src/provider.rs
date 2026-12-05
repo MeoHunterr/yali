@@ -11,7 +11,7 @@ use yali_core::{
 
 use crate::http_client::{CancelSignal, EndpointConfig, HttpStreamClient};
 use crate::llama_process::{LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager};
-use crate::process_env::apply_companion_library_env;
+use crate::process_env::{apply_companion_library_env, resolve_llama_server_binary};
 
 const BINARY_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -115,13 +115,24 @@ impl UnifiedInferenceProvider {
                 .await;
         }
 
-        let mut cmd = Command::new(self.llama.binary_path());
+        let resolved_bin =
+            resolve_llama_server_binary(self.llama.binary_path()).ok_or_else(|| {
+                CoreError::Backend {
+                    kind: BackendKind::LlamaServerLocal,
+                    message: format!(
+                        "llama-server binary not found ({})",
+                        self.llama.binary_path().display()
+                    ),
+                }
+            })?;
+
+        let mut cmd = Command::new(&resolved_bin);
         cmd.arg("--version")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        apply_companion_library_env(&mut cmd, self.llama.binary_path());
+        apply_companion_library_env(&mut cmd, &resolved_bin);
 
         let output_fut = cmd.output();
         let output = tokio::time::timeout(BINARY_PROBE_TIMEOUT, output_fut)
@@ -129,14 +140,14 @@ impl UnifiedInferenceProvider {
             .map_err(|_| {
                 CoreError::Timeout(format!(
                     "timed out probing llama-server binary: {}",
-                    self.llama.binary_path().display()
+                    resolved_bin.display()
                 ))
             })?
             .map_err(|err| CoreError::Backend {
                 kind: BackendKind::LlamaServerLocal,
                 message: format!(
                     "llama-server binary unavailable ({}): {err}",
-                    self.llama.binary_path().display()
+                    resolved_bin.display()
                 ),
             })?;
 

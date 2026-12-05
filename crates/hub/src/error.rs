@@ -22,6 +22,13 @@ pub enum HubError {
     #[error("hub JSON error: {0}")]
     Serialization(#[from] serde_json::Error),
 
+    #[error("hub JSON decode error on {endpoint}: {message} (body: {snippet})")]
+    Decode {
+        endpoint: String,
+        message: String,
+        snippet: String,
+    },
+
     #[error("sha256 mismatch for {filename}: expected {expected}, got {actual}")]
     IntegrityMismatch {
         filename: String,
@@ -45,6 +52,7 @@ impl From<HubError> for CoreError {
         match err {
             HubError::Core(core_err) => core_err,
             HubError::Serialization(json_err) => CoreError::Serialization(json_err.to_string()),
+            HubError::Decode { .. } => CoreError::Serialization(err.to_string()),
             HubError::Http(req_err) if req_err.is_timeout() => {
                 CoreError::Timeout(req_err.to_string())
             }

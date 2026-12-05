@@ -5,8 +5,8 @@ pub mod results;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use iced::widget::{button, column, container, row, rule, space, text};
-use iced::{Center, Color, Element, Fill};
+use iced::widget::{row, rule};
+use iced::{Color, Element, Fill};
 use yali_core::{FitVerdict, ModelCapability};
 
 use crate::message::UiMessage;
@@ -14,7 +14,7 @@ use crate::state::AppState;
 use crate::theme;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
-    let panes = row![
+    row![
         filters::view(state),
         rule::vertical(1),
         results::view(state),
@@ -22,47 +22,8 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         inspector::view(state),
     ]
     .width(Fill)
-    .height(Fill);
-
-    if let Some(banner) = render_hub_banner(state) {
-        column![banner, panes].width(Fill).height(Fill).into()
-    } else {
-        panes.into()
-    }
-}
-
-fn render_hub_banner(state: &AppState) -> Option<Element<'_, UiMessage>> {
-    let (msg, is_err) = if let Some(err) = &state.error_banner {
-        (err.as_str(), true)
-    } else if let Some(note) = &state.status_notice {
-        (note.as_str(), false)
-    } else {
-        return None;
-    };
-    let fg = if is_err {
-        theme::TEXT_PRIMARY
-    } else {
-        theme::SUCCESS
-    };
-    let bar = container(
-        row![
-            text(msg).size(12).color(fg),
-            space::horizontal(),
-            button(text("Dismiss").size(11))
-                .padding([3, 8])
-                .style(theme::ghost_button)
-                .on_press(UiMessage::DismissBanner),
-        ]
-        .align_y(Center),
-    )
-    .width(Fill)
-    .padding([8, 16]);
-
-    Some(if is_err {
-        bar.style(theme::error_banner_box).into()
-    } else {
-        bar.style(theme::surface_card).into()
-    })
+    .height(Fill)
+    .into()
 }
 
 pub(crate) fn fit_verdict_style(verdict: FitVerdict) -> (&'static str, Color) {

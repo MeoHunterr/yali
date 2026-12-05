@@ -6,6 +6,7 @@ mod engine_archive;
 pub mod engine_installer;
 mod engine_matcher;
 pub mod error;
+mod http;
 pub mod parser;
 pub mod quants;
 mod transfer;
@@ -21,9 +22,12 @@ pub use engine_installer::{
     sanitize_archive_path, sanitize_symlink_target, verify_llama_server_binary,
 };
 pub use error::HubError;
+pub use http::YALI_USER_AGENT;
 pub use parser::strip_yaml_frontmatter;
 pub use quants::{extract_quant_label, parse_shard_filename};
 
+#[cfg(test)]
+mod client_schema_tests;
 #[cfg(test)]
 mod client_tests;
 #[cfg(test)]

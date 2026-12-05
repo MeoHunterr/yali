@@ -2,7 +2,7 @@ use iced::font::{self, Font};
 use iced::widget::{button, checkbox, column, container, row, scrollable, space, text, text_input};
 use iced::{Center, Element, Fill};
 
-use crate::message::{ActiveView, LibraryTab, UiMessage};
+use crate::message::{ActiveView, FilePickerTarget, LibraryTab, UiMessage};
 use crate::state::AppState;
 use crate::theme;
 use crate::views::engine_card;
@@ -16,14 +16,7 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         LibraryTab::Downloads => downloads::full_list_view(state),
     };
 
-    let mut layout = column![header].width(Fill).height(Fill);
-    if let Some(onboarding) = engine_card::onboarding_banner(state) {
-        layout = layout.push(onboarding);
-    }
-    if let Some(banner) = render_feedback_banner(state) {
-        layout = layout.push(banner);
-    }
-    layout.push(body).into()
+    column![header, body].width(Fill).height(Fill).into()
 }
 
 fn render_header(state: &AppState) -> Element<'_, UiMessage> {
@@ -73,13 +66,16 @@ fn render_header(state: &AppState) -> Element<'_, UiMessage> {
 }
 
 fn render_installed_tab(state: &AppState) -> Element<'_, UiMessage> {
-    let content = column![
-        render_local_gguf_section(state),
-        render_registered_models(state),
-    ]
-    .spacing(theme::SPACE_LG)
-    .padding(theme::SPACE_LG)
-    .width(Fill);
+    let mut content = column![]
+        .spacing(theme::SPACE_LG)
+        .padding(theme::SPACE_LG)
+        .width(Fill);
+    if let Some(install_card) = engine_card::contextual_install_card(state) {
+        content = content.push(install_card);
+    }
+    content = content
+        .push(render_local_gguf_section(state))
+        .push(render_registered_models(state));
 
     scrollable(content)
         .width(Fill)
@@ -88,67 +84,67 @@ fn render_installed_tab(state: &AppState) -> Element<'_, UiMessage> {
         .into()
 }
 
-fn render_feedback_banner(state: &AppState) -> Option<Element<'_, UiMessage>> {
-    let (msg, is_err) = if let Some(err) = &state.error_banner {
-        (err.as_str(), true)
-    } else if let Some(note) = &state.status_notice {
-        (note.as_str(), false)
-    } else {
-        return None;
-    };
-    let fg = if is_err {
-        theme::TEXT_PRIMARY
-    } else {
-        theme::SUCCESS
-    };
-    let bar = container(
-        row![
-            text(msg).size(12).color(fg),
-            space::horizontal(),
-            button(text("Dismiss").size(11))
-                .padding([3, 8])
-                .style(theme::ghost_button)
-                .on_press(UiMessage::DismissBanner),
-        ]
-        .align_y(Center),
-    )
-    .width(Fill)
-    .padding([8, 16]);
-
-    Some(if is_err {
-        bar.style(theme::error_banner_box).into()
-    } else {
-        bar.style(theme::surface_card).into()
-    })
-}
-
 fn render_local_gguf_section(state: &AppState) -> Element<'_, UiMessage> {
-    let gguf_row = row![
+    let model_row = row![
         text_input("/absolute/path/to/model.gguf", &state.gguf_path_input)
             .on_input(UiMessage::GgufPathInputChanged)
             .on_submit(UiMessage::RegisterGgufModel)
             .size(13)
             .padding([6, 10])
             .style(theme::studio_text_input),
+        button(text("Browse…").size(12))
+            .padding([6, 12])
+            .style(theme::subtle_button)
+            .on_press(UiMessage::OpenFilePicker(FilePickerTarget::GgufModel)),
+        text_input("Display name (auto-filled)", &state.gguf_name_input)
+            .on_input(UiMessage::GgufNameInputChanged)
+            .width(210)
+            .size(13)
+            .padding([6, 10])
+            .style(theme::studio_text_input),
+    ]
+    .spacing(theme::SPACE_SM)
+    .align_y(Center);
+
+    container(
+        column![
+            text("Register Local GGUF File")
+                .size(14)
+                .color(theme::TEXT_PRIMARY),
+            model_row,
+            render_mmproj_row(state),
+            render_gguf_controls_row(state),
+        ]
+        .spacing(theme::SPACE_SM),
+    )
+    .width(Fill)
+    .padding(theme::SPACE_MD)
+    .style(theme::surface_card)
+    .into()
+}
+
+fn render_mmproj_row(state: &AppState) -> Element<'_, UiMessage> {
+    row![
         text_input(
             "Companion mmproj.gguf (optional, auto-detected)",
             &state.studio.gguf_mmproj_input,
         )
         .on_input(UiMessage::GgufMmprojInputChanged)
-        .width(260)
         .size(13)
         .padding([6, 10])
         .style(theme::studio_text_input),
-        text_input("Display name (optional)", &state.gguf_name_input)
-            .on_input(UiMessage::GgufNameInputChanged)
-            .width(190)
-            .size(13)
-            .padding([6, 10])
-            .style(theme::studio_text_input),
+        button(text("Browse…").size(12))
+            .padding([6, 12])
+            .style(theme::subtle_button)
+            .on_press(UiMessage::OpenFilePicker(FilePickerTarget::GgufMmproj)),
     ]
-    .spacing(theme::SPACE_SM);
+    .spacing(theme::SPACE_SM)
+    .align_y(Center)
+    .into()
+}
 
-    let controls_row = row![
+fn render_gguf_controls_row(state: &AppState) -> Element<'_, UiMessage> {
+    row![
         checkbox(state.gguf_supports_reasoning)
             .label("Reasoning / <think> support")
             .size(14)
@@ -160,20 +156,6 @@ fn render_local_gguf_section(state: &AppState) -> Element<'_, UiMessage> {
             .style(theme::primary_button)
             .on_press(UiMessage::RegisterGgufModel),
     ]
-    .align_y(Center);
-
-    container(
-        column![
-            text("Register Local GGUF File")
-                .size(14)
-                .color(theme::TEXT_PRIMARY),
-            gguf_row,
-            controls_row,
-        ]
-        .spacing(theme::SPACE_SM),
-    )
-    .width(Fill)
-    .padding(theme::SPACE_MD)
-    .style(theme::surface_card)
+    .align_y(Center)
     .into()
 }

@@ -8,7 +8,6 @@ use yali_core::ApiRequestLog;
 use crate::message::UiMessage;
 use crate::state::AppState;
 use crate::theme;
-use crate::views::engine_card;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     let header = render_header(state);
@@ -22,14 +21,7 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     .height(Fill)
     .style(theme::studio_scrollable);
 
-    let mut top = column![header].width(Fill);
-    if let Some(onboarding) = engine_card::onboarding_banner(state) {
-        top = top.push(onboarding);
-    }
-    if let Some(banner) = render_banner(state) {
-        top = top.push(banner);
-    }
-    top.push(body).height(Fill).into()
+    column![header, body].width(Fill).height(Fill).into()
 }
 
 fn render_header(state: &AppState) -> Element<'_, UiMessage> {
@@ -76,39 +68,6 @@ fn render_header(state: &AppState) -> Element<'_, UiMessage> {
     .padding([10, 16])
     .style(theme::header_bar)
     .into()
-}
-
-fn render_banner(state: &AppState) -> Option<Element<'_, UiMessage>> {
-    let (msg, is_err) = if let Some(err) = &state.error_banner {
-        (err.as_str(), true)
-    } else if let Some(note) = &state.status_notice {
-        (note.as_str(), false)
-    } else {
-        return None;
-    };
-    let fg = if is_err {
-        theme::TEXT_PRIMARY
-    } else {
-        theme::SUCCESS
-    };
-    let bar = container(
-        row![
-            text(msg).size(12).color(fg),
-            space::horizontal(),
-            button(text("Dismiss").size(11))
-                .padding([3, 8])
-                .style(theme::ghost_button)
-                .on_press(UiMessage::DismissBanner),
-        ]
-        .align_y(Center),
-    )
-    .width(Fill)
-    .padding([8, 16]);
-    Some(if is_err {
-        bar.style(theme::error_banner_box).into()
-    } else {
-        bar.style(theme::surface_card).into()
-    })
 }
 
 fn render_config_card(state: &AppState) -> Element<'_, UiMessage> {
@@ -161,7 +120,6 @@ fn render_config_card(state: &AppState) -> Element<'_, UiMessage> {
 }
 
 fn render_controls_row(state: &AppState) -> Element<'_, UiMessage> {
-    let running = state.server.status.running;
     let port_box = text_input("11435", &state.server.port_input)
         .on_input(UiMessage::ServerPortInputChanged)
         .width(100)
@@ -182,24 +140,11 @@ fn render_controls_row(state: &AppState) -> Element<'_, UiMessage> {
         .text_size(12.5)
         .on_toggle(UiMessage::ServerCorsToggled);
 
-    let action_btn = if running {
-        button(text("Stop").size(12.5))
-            .padding([7, 16])
-            .style(theme::danger_button)
-            .on_press(UiMessage::ToggleApiServer)
-    } else {
-        button(text("Start").size(12.5))
-            .padding([7, 16])
-            .style(theme::primary_button)
-            .on_press(UiMessage::ToggleApiServer)
-    };
-
     row![
         text("Port:").size(12.5).color(theme::TEXT_SECONDARY),
         port_box,
         key_box,
         cors_toggle,
-        action_btn,
     ]
     .spacing(theme::SPACE_SM)
     .align_y(Center)

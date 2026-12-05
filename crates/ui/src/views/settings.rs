@@ -5,14 +5,14 @@ use iced::widget::{
 use iced::{Center, Element, Fill};
 use yali_core::BackendKind;
 
-use crate::message::{RemoteBackendOption, UiMessage, format_bytes_gib};
+use crate::message::{FilePickerTarget, RemoteBackendOption, UiMessage, format_bytes_gib};
 use crate::state::AppState;
 use crate::theme;
 use crate::views::engine_card;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     let header = render_header();
-    let mut content = column![
+    let content = column![
         engine_card::settings_card(state),
         render_llama_runtime_section(state),
         render_hub_settings_section(state),
@@ -22,12 +22,6 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     .spacing(theme::SPACE_LG)
     .padding(theme::SPACE_LG)
     .width(Fill);
-
-    if let Some(banner) = render_banner(state) {
-        content = column![banner, content]
-            .spacing(theme::SPACE_SM)
-            .width(Fill);
-    }
 
     column![
         header,
@@ -66,39 +60,6 @@ fn render_header() -> Element<'static, UiMessage> {
     .into()
 }
 
-fn render_banner(state: &AppState) -> Option<Element<'_, UiMessage>> {
-    let (msg, is_err) = if let Some(err) = &state.error_banner {
-        (err.as_str(), true)
-    } else if let Some(note) = &state.status_notice {
-        (note.as_str(), false)
-    } else {
-        return None;
-    };
-    let fg = if is_err {
-        theme::TEXT_PRIMARY
-    } else {
-        theme::SUCCESS
-    };
-    let bar = container(
-        row![
-            text(msg).size(12).color(fg),
-            space::horizontal(),
-            button(text("Dismiss").size(11))
-                .padding([3, 8])
-                .style(theme::ghost_button)
-                .on_press(UiMessage::DismissBanner),
-        ]
-        .align_y(Center),
-    )
-    .width(Fill)
-    .padding([8, 16]);
-    Some(if is_err {
-        bar.style(theme::error_banner_box).into()
-    } else {
-        bar.style(theme::surface_card).into()
-    })
-}
-
 fn render_hub_settings_section(state: &AppState) -> Element<'_, UiMessage> {
     let (badge_label, badge_color) = if state.hub.hf_token_configured {
         ("Token Configured", theme::SUCCESS)
@@ -116,6 +77,10 @@ fn render_hub_settings_section(state: &AppState) -> Element<'_, UiMessage> {
         .size(13)
         .padding([7, 10])
         .style(theme::studio_text_input),
+        button(text("Browse…").size(12))
+            .padding([7, 12])
+            .style(theme::subtle_button)
+            .on_press(UiMessage::OpenFilePicker(FilePickerTarget::ModelsDirectory)),
         button(text("Save Hub Settings").size(12.5))
             .padding([7, 14])
             .style(theme::primary_button)
@@ -177,12 +142,19 @@ fn render_hf_token_row(state: &AppState) -> Element<'_, UiMessage> {
 
 fn render_llama_runtime_section(state: &AppState) -> Element<'_, UiMessage> {
     let bin_row = row![
-        text_input("llama-server", &state.llama_binary_input)
-            .on_input(UiMessage::LlamaBinaryInputChanged)
-            .on_submit(UiMessage::SaveLlamaBinaryPath)
-            .size(13)
-            .padding([7, 10])
-            .style(theme::studio_text_input),
+        text_input(
+            "Path to llama-server binary (or use 1-Click Installer above)",
+            &state.llama_binary_input,
+        )
+        .on_input(UiMessage::LlamaBinaryInputChanged)
+        .on_submit(UiMessage::SaveLlamaBinaryPath)
+        .size(13)
+        .padding([7, 10])
+        .style(theme::studio_text_input),
+        button(text("Browse…").size(12))
+            .padding([7, 12])
+            .style(theme::subtle_button)
+            .on_press(UiMessage::OpenFilePicker(FilePickerTarget::LlamaBinary)),
         button(text("Save Binary").size(12))
             .padding([7, 12])
             .style(theme::subtle_button)

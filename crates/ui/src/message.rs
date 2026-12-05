@@ -9,8 +9,9 @@ use yali_core::{
 };
 
 pub use crate::message_types::{
-    ActiveView, HubSortOption, LibraryTab, ModelChoice, PromptPresetChoice, RemoteBackendOption,
-    SamplingChoice, StudioSettings, default_models_dir, format_bytes_gib,
+    ActiveView, FilePickerTarget, HubSortOption, LibraryTab, ModelChoice, PromptPresetChoice,
+    RemoteBackendOption, SamplingChoice, StudioSettings, Toast, ToastKind, default_models_dir,
+    format_bytes_gib,
 };
 
 #[derive(Debug, Clone)]
@@ -88,6 +89,10 @@ pub enum CoordinatorCommand {
         conversation: Box<Conversation>,
         format: ExportFormat,
     },
+    OpenFilePicker {
+        target: FilePickerTarget,
+        initial_dir: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -140,6 +145,10 @@ pub enum CoordinatorEvent {
     ConversationExported {
         path: String,
         format: ExportFormat,
+    },
+    PathPicked {
+        target: FilePickerTarget,
+        path: String,
     },
     Error(String),
 }
@@ -246,6 +255,7 @@ pub enum UiMessage {
     ToggleApiServer,
     CopyServerEndpoint,
     ClearServerLogs,
+    OpenFilePicker(FilePickerTarget),
     Coordinator(CoordinatorEvent),
     Stream(StreamEvent),
 }

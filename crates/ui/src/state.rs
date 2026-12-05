@@ -13,7 +13,8 @@ use yali_core::{
 use crate::coordinator;
 use crate::hub_state::HubState;
 use crate::message::{
-    ActiveView, CoordinatorCommand, ModelChoice, RemoteBackendOption, StudioSettings, UiMessage,
+    ActiveView, CoordinatorCommand, ModelChoice, RemoteBackendOption, StudioSettings, Toast,
+    ToastKind, UiMessage,
 };
 use crate::server_state::ServerUiState;
 use crate::studio_state::StudioUxState;
@@ -81,8 +82,7 @@ pub struct AppState {
     pub settings: StudioSettings,
     pub composer_content: text_editor::Content,
     pub active_stream: Option<ActiveStream>,
-    pub error_banner: Option<String>,
-    pub status_notice: Option<String>,
+    pub toast: Option<Toast>,
     pub last_copied_code: Option<String>,
     pub gguf_path_input: String,
     pub gguf_name_input: String,
@@ -128,8 +128,7 @@ impl Default for AppState {
             settings,
             composer_content: text_editor::Content::new(),
             active_stream: None,
-            error_banner: None,
-            status_notice: None,
+            toast: None,
             last_copied_code: None,
             gguf_path_input: String::new(),
             gguf_name_input: String::new(),
@@ -258,7 +257,7 @@ impl AppState {
             }
             UiMessage::CopyServerEndpoint => self.copy_server_endpoint(),
             UiMessage::MarkdownLinkClicked(url) => {
-                self.status_notice = Some(format!("Copied link: {url}"));
+                self.show_notice(format!("Copied link: {url}"));
                 iced::clipboard::write(url)
             }
             UiMessage::ComposerAction(action) => {
@@ -301,10 +300,7 @@ impl AppState {
             UiMessage::ProbeHardware => {
                 self.dispatch(CoordinatorCommand::Core(AppCommand::ProbeHardware));
             }
-            UiMessage::DismissBanner => {
-                self.error_banner = None;
-                self.status_notice = None;
-            }
+            UiMessage::DismissBanner => self.clear_toast(),
             UiMessage::ToggleReasoning(msg_id) => {
                 if let Some(entry) = self
                     .active_entries
@@ -331,6 +327,22 @@ impl AppState {
                 }
             }
         }
+    }
+
+    pub fn toast_for_active_view(&self) -> Option<&Toast> {
+        self.toast.as_ref().filter(|t| t.scope == self.active_view)
+    }
+
+    pub(crate) fn show_error(&mut self, msg: impl AsRef<str>) {
+        self.toast = Some(Toast::new(ToastKind::Error, msg.as_ref(), self.active_view));
+    }
+
+    pub(crate) fn show_notice(&mut self, msg: impl AsRef<str>) {
+        self.toast = Some(Toast::new(ToastKind::Info, msg.as_ref(), self.active_view));
+    }
+
+    pub(crate) fn clear_toast(&mut self) {
+        self.toast = None;
     }
 
     pub(crate) fn dispatch(&self, cmd: CoordinatorCommand) {

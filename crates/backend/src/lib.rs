@@ -28,6 +28,7 @@ pub use http_client::{
     CancelSignal, EndpointConfig, HttpStreamClient, MpscEventSink, bounded_event_channel,
 };
 pub use llama_process::{LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager};
+pub use process_env::resolve_llama_server_binary;
 pub use provider::{BackendConfig, UnifiedInferenceProvider};
 pub use sse::{ParsedSseItem, SseError, SseParser, TokenUsage};
 

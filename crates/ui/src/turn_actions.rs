@@ -44,8 +44,7 @@ impl AppState {
             .and_then(|id| self.models.iter().find(|m| m.id == id))
             .cloned();
         if model.is_none() {
-            self.error_banner =
-                Some("Register and select a model before running generation.".to_owned());
+            self.show_error("Register and select a model before running generation.");
         }
         model
     }
@@ -120,12 +119,11 @@ impl AppState {
             .map_or_else(Vec::new, |m| m.images.clone());
 
         if edited_text.is_empty() && existing_images.is_empty() {
-            self.error_banner = Some("Edited message must not be empty.".to_owned());
+            self.show_error("Edited message must not be empty.");
             return None;
         }
         if !existing_images.is_empty() && !model.is_vision_capable() {
-            self.error_banner =
-                Some("Active model does not support Vision attachments.".to_owned());
+            self.show_error("Active model does not support Vision attachments.");
             return None;
         }
         Some((
@@ -237,8 +235,7 @@ impl AppState {
             .take_while(|m| m.id != asst_msg_id)
             .any(|m| !m.images.is_empty());
         if has_prior_images && !model.is_vision_capable() {
-            self.error_banner =
-                Some("Active model does not support Vision history in this chat.".to_owned());
+            self.show_error("Active model does not support Vision history in this chat.");
             return;
         }
 
@@ -287,7 +284,7 @@ impl AppState {
     ) {
         let request_id = RequestId::new(self.allocate_request_seq());
         let offload_plan = self.offload_plans.get(&model.id).copied();
-        self.error_banner = None;
+        self.clear_toast();
         self.active_stream = Some(ActiveStream::new(request_id, conv_id, asst_id));
         self.dispatch(CoordinatorCommand::StartChatStream {
             conversation: Box::new(conv_for_storage),
@@ -323,16 +320,16 @@ impl AppState {
         self.studio.editing_message_id = None;
         self.studio.sync_inputs_from_params(&params);
         self.rebuild_active_entries();
-        self.status_notice = Some(format!("Forked '{title}' ({msg_count} messages)"));
+        self.show_notice(format!("Forked '{title}' ({msg_count} messages)"));
         self.dispatch(CoordinatorCommand::SaveConversation(forked));
     }
 
     fn export_active_conversation(&mut self, format: ExportFormat) {
         let Some(conv) = self.active_conversation().cloned() else {
-            self.error_banner = Some("Select a conversation to export.".to_owned());
+            self.show_error("Select a conversation to export.");
             return;
         };
-        self.error_banner = None;
+        self.clear_toast();
         self.dispatch(CoordinatorCommand::ExportConversation {
             conversation: Box::new(conv),
             format,

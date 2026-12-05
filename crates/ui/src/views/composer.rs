@@ -6,7 +6,7 @@ use iced::widget::{
 use iced::{Center, Element, Fill};
 use yali_core::{ContextLevel, PendingAttachment};
 
-use crate::message::{ActiveView, UiMessage};
+use crate::message::{ActiveView, FilePickerTarget, UiMessage};
 use crate::state::AppState;
 use crate::theme;
 
@@ -79,7 +79,8 @@ fn render_attachment_chips(state: &AppState) -> Element<'_, UiMessage> {
 }
 
 fn render_attach_bar(state: &AppState) -> Element<'_, UiMessage> {
-    let placeholder = if state.active_model_supports_vision() {
+    let allow_images = state.active_model_supports_vision();
+    let placeholder = if allow_images {
         "Path to local code/text file or Vision image (.png, .jpg, .webp)…"
     } else {
         "Path to local source-code or UTF-8 text file…"
@@ -91,6 +92,12 @@ fn render_attach_bar(state: &AppState) -> Element<'_, UiMessage> {
             .size(12.5)
             .padding([6, 10])
             .style(theme::studio_text_input),
+        button(text("Browse…").size(12))
+            .padding([6, 10])
+            .style(theme::subtle_button)
+            .on_press(UiMessage::OpenFilePicker(
+                FilePickerTarget::ChatAttachment { allow_images },
+            )),
         button(text("Add").size(12))
             .padding([6, 12])
             .style(theme::primary_button)
@@ -126,14 +133,13 @@ fn render_toolbar(state: &AppState) -> Element<'_, UiMessage> {
         .into()
     };
 
+    let allow_images = state.active_model_supports_vision();
     let attach_btn = button(text("📎 Attach").size(12))
         .padding([5, 10])
-        .style(if state.studio.attach_bar_open {
-            theme::primary_button
-        } else {
-            theme::subtle_button
-        })
-        .on_press(UiMessage::ToggleAttachBar);
+        .style(theme::subtle_button)
+        .on_press(UiMessage::OpenFilePicker(
+            FilePickerTarget::ChatAttachment { allow_images },
+        ));
 
     let meter_view = render_context_meter(state);
     let action_btn = render_send_or_stop_button(state);

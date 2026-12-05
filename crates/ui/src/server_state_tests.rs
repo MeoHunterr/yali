@@ -1,11 +1,12 @@
 use tokio::sync::mpsc;
 use yali_core::{
-    ApiRequestLog, ApiServerStatus, AppCommand, EngineBackend, EngineInstallPhase,
-    EngineInstallProgress, GpuDevice, GpuVendor, HardwareProfile,
+    ApiRequestLog, ApiServerStatus, AppCommand, BackendKind, EngineBackend, EngineInstallPhase,
+    EngineInstallProgress, GpuDevice, GpuVendor, HardwareProfile, ModelDescriptor,
 };
 
 use crate::message::{
-    ActiveView, BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, StudioSettings, UiMessage,
+    ActiveView, BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, FilePickerTarget,
+    StudioSettings, UiMessage,
 };
 use crate::state::AppState;
 
@@ -90,7 +91,7 @@ fn model_server_tab_validates_port_toggles_server_and_records_logs() -> anyhow::
 
     let _ = state.update(UiMessage::ServerPortInputChanged("0".to_owned()));
     let _ = state.update(UiMessage::ToggleApiServer);
-    assert!(state.error_banner.is_some());
+    assert!(state.toast_for_active_view().is_some());
     assert!(rx.try_recv().is_err());
 
     let _ = state.update(UiMessage::ServerPortInputChanged("11439".to_owned()));
@@ -139,5 +140,66 @@ fn model_server_tab_validates_port_toggles_server_and_records_logs() -> anyhow::
     ));
     let _ = state.update(UiMessage::ClearServerLogs);
     assert!(state.server.logs.is_empty());
+    Ok(())
+}
+
+#[test]
+fn contextual_engine_prompt_and_native_picker_targets_behave_consistently() -> anyhow::Result<()> {
+    let (mut state, mut rx) = unconfigured_boot_state();
+    assert!(state.settings.llama_binary_path.is_empty());
+    assert!(!state.needs_local_engine_for_chat());
+
+    state.models.push(ModelDescriptor {
+        id: "ollama-qwen".to_owned(),
+        display_name: "Ollama Qwen".to_owned(),
+        backend: BackendKind::Ollama,
+        location: "http://127.0.0.1:11434".to_owned(),
+        gguf: None,
+        mmproj_path: None,
+        supports_reasoning: false,
+        supports_vision: false,
+    });
+    state.active_model_id = Some("ollama-qwen".to_owned());
+    assert!(!state.needs_local_engine_for_chat());
+
+    state.models.push(ModelDescriptor {
+        id: "local-gguf".to_owned(),
+        display_name: "Local GGUF".to_owned(),
+        backend: BackendKind::LlamaServerLocal,
+        location: "/models/local.gguf".to_owned(),
+        gguf: None,
+        mmproj_path: None,
+        supports_reasoning: false,
+        supports_vision: false,
+    });
+    state.active_model_id = Some("local-gguf".to_owned());
+    assert!(state.needs_local_engine_for_chat());
+
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::PathPicked {
+        target: FilePickerTarget::GgufMmproj,
+        path: "/models/mmproj-f16.gguf".to_owned(),
+    }));
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::PathPicked {
+        target: FilePickerTarget::ModelsDirectory,
+        path: "/data/models".to_owned(),
+    }));
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::PathPicked {
+        target: FilePickerTarget::LlamaBinary,
+        path: "/usr/local/bin/llama-server".to_owned(),
+    }));
+    assert_eq!(state.studio.gguf_mmproj_input, "/models/mmproj-f16.gguf");
+    assert_eq!(state.default_models_dir_input, "/data/models");
+    assert_eq!(state.llama_binary_input, "/usr/local/bin/llama-server");
+
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::PathPicked {
+        target: FilePickerTarget::ChatAttachment {
+            allow_images: false,
+        },
+        path: "/tmp/code.rs".to_owned(),
+    }));
+    assert!(matches!(
+        rx.try_recv()?,
+        CoordinatorCommand::LoadAttachment { path } if path == "/tmp/code.rs"
+    ));
     Ok(())
 }

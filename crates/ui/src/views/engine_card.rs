@@ -13,6 +13,8 @@ pub fn settings_card(state: &AppState) -> Element<'_, UiMessage> {
         ("Installing…", theme::ACCENT)
     } else if state.server.engine_configured {
         ("Engine Ready", theme::SUCCESS)
+    } else if !state.settings.llama_binary_path.trim().is_empty() {
+        ("Binary Not Found", theme::WARNING)
     } else {
         ("Not Configured", theme::WARNING)
     };
@@ -66,7 +68,7 @@ pub fn settings_card(state: &AppState) -> Element<'_, UiMessage> {
         .into()
 }
 
-pub fn onboarding_banner(state: &AppState) -> Option<Element<'_, UiMessage>> {
+pub fn contextual_install_card(state: &AppState) -> Option<Element<'_, UiMessage>> {
     let installing = state.server.is_installing_engine();
     if state.server.engine_configured && !installing {
         return None;
@@ -81,7 +83,7 @@ pub fn onboarding_banner(state: &AppState) -> Option<Element<'_, UiMessage>> {
     .padding([5, 8])
     .style(theme::studio_pick_list);
 
-    let install_btn = button(text("Install / Update Engine Automatically").size(12))
+    let install_btn = button(text("Install llama-server").size(12))
         .padding([6, 12])
         .style(theme::primary_button)
         .on_press_maybe((!installing).then_some(UiMessage::InstallEngine));
@@ -89,10 +91,10 @@ pub fn onboarding_banner(state: &AppState) -> Option<Element<'_, UiMessage>> {
     let mut content = column![
         row![
             column![
-                text("No local llama-server binary configured")
+                text("Local GGUF runtime required")
                     .size(13)
-                    .color(theme::WARNING),
-                text("Install the official llama.cpp runtime in 1 click or configure a custom path in Settings.")
+                    .color(theme::TEXT_PRIMARY),
+                text("Install official llama.cpp in 1 click or point to an existing binary in Settings.")
                     .size(11.5)
                     .color(theme::TEXT_SECONDARY),
             ]
@@ -117,7 +119,7 @@ pub fn onboarding_banner(state: &AppState) -> Option<Element<'_, UiMessage>> {
     Some(
         container(content)
             .width(Fill)
-            .padding([10, 16])
+            .padding(theme::SPACE_MD)
             .style(theme::surface_card)
             .into(),
     )

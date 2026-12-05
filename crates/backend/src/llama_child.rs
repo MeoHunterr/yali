@@ -10,7 +10,7 @@ use tokio::task::JoinHandle;
 use yali_core::{BackendKind, CoreError};
 
 use crate::llama_process::{LlamaLaunchSpec, LlamaServerConfig};
-use crate::process_env::apply_companion_library_env;
+use crate::process_env::{apply_companion_library_env, resolve_llama_server_binary};
 
 const MAX_STDERR_TAIL_BYTES: usize = 8 * 1024;
 
@@ -95,7 +95,16 @@ pub(crate) fn spawn_llama_child(
     spec: LlamaLaunchSpec,
     port: u16,
 ) -> Result<RunningInstance, CoreError> {
-    let mut cmd = Command::new(&config.binary_path);
+    let resolved_bin = resolve_llama_server_binary(&config.binary_path).ok_or_else(|| {
+        CoreError::Backend {
+            kind: BackendKind::LlamaServerLocal,
+            message: format!(
+                "llama-server binary not found ({}); install it in Settings or select a binary path",
+                config.binary_path.display()
+            ),
+        }
+    })?;
+    let mut cmd = Command::new(&resolved_bin);
     cmd.arg("--model").arg(&spec.model_path);
     if let Some(mmproj) = &spec.mmproj_path {
         cmd.arg("--mmproj").arg(mmproj);
@@ -113,11 +122,11 @@ pub(crate) fn spawn_llama_child(
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    apply_companion_library_env(&mut cmd, &config.binary_path);
+    apply_companion_library_env(&mut cmd, &resolved_bin);
 
     let mut child = cmd.spawn().map_err(|err| CoreError::Backend {
         kind: BackendKind::LlamaServerLocal,
-        message: format!("failed to spawn {}: {err}", config.binary_path.display()),
+        message: format!("failed to spawn {}: {err}", resolved_bin.display()),
     })?;
 
     let stderr_tail = Arc::new(StdMutex::new(Vec::new()));

@@ -124,7 +124,10 @@ impl HubState {
 
 impl AppState {
     pub(crate) fn switch_view(&mut self, view: ActiveView) {
-        self.active_view = view;
+        if self.active_view != view {
+            self.active_view = view;
+            self.clear_toast();
+        }
         if view == ActiveView::ModelSearch && !self.hub.initial_search_requested {
             self.hub.initial_search_requested = true;
             self.trigger_hub_search();
@@ -147,7 +150,7 @@ impl AppState {
             }
             UiMessage::HubCopyRepoId(repo_id) => {
                 self.hub.copied_repo_id = Some(repo_id.clone());
-                self.status_notice = Some(format!("Copied repo ID: {repo_id}"));
+                self.show_notice(format!("Copied repo ID: {repo_id}"));
                 iced::clipboard::write(repo_id)
             }
             other => {
@@ -208,7 +211,7 @@ impl AppState {
             UiMessage::CancelDownload(id) => self.transition_download(id, DownloadState::Cancelled),
             UiMessage::OpenDownloadedInChat(model_id) => {
                 self.apply_active_model(model_id);
-                self.active_view = ActiveView::Chat;
+                self.switch_view(ActiveView::Chat);
             }
             UiMessage::HfTokenInputChanged(v) => self.hf_token_input = v,
             UiMessage::DefaultModelsDirInputChanged(v) => self.default_models_dir_input = v,
@@ -294,14 +297,14 @@ impl AppState {
     fn save_hub_settings(&mut self) {
         let default_models_dir = self.default_models_dir_input.trim().to_owned();
         if default_models_dir.is_empty() {
-            self.error_banner = Some("Default models directory must not be empty.".to_owned());
+            self.show_error("Default models directory must not be empty.");
             return;
         }
         let hf_token = {
             let trimmed = self.hf_token_input.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_owned())
         };
-        self.error_banner = None;
+        self.clear_toast();
         self.dispatch(CoordinatorCommand::SaveHubSettings {
             hf_token,
             default_models_dir,
@@ -342,7 +345,7 @@ impl AppState {
                     .default_models_dir
                     .clone_from(&default_models_dir);
                 self.default_models_dir_input = default_models_dir;
-                self.status_notice = Some(notice);
+                self.show_notice(notice);
             }
             other => self.handle_server_coordinator_event(other),
         }

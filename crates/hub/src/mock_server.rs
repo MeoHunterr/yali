@@ -31,6 +31,10 @@ pub(crate) enum MockReply {
         status: &'static str,
         body: String,
     },
+    GzipJson {
+        status: &'static str,
+        body: String,
+    },
     Text {
         status: &'static str,
         body: String,
@@ -146,6 +150,7 @@ async fn write_reply(
             socket.write_all(body.as_bytes()).await?;
             socket.flush().await
         }
+        MockReply::GzipJson { status, body } => write_gzip_json(socket, status, &body).await,
         MockReply::Text { status, body } => {
             let hdr = format!(
                 "HTTP/1.1 {status}\r\nContent-Type: text/markdown; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -186,6 +191,28 @@ async fn write_reply(
             Ok(())
         }
     }
+}
+
+async fn write_gzip_json(
+    socket: &mut TcpStream,
+    status: &str,
+    body: &str,
+) -> Result<(), std::io::Error> {
+    use std::io::Write;
+
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+
+    let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+    enc.write_all(body.as_bytes())?;
+    let compressed = enc.finish()?;
+    let hdr = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        compressed.len()
+    );
+    socket.write_all(hdr.as_bytes()).await?;
+    socket.write_all(&compressed).await?;
+    socket.flush().await
 }
 
 async fn write_range_blob(

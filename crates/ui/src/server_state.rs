@@ -3,8 +3,9 @@ use std::fmt;
 
 use iced::Task;
 use yali_core::{
-    ApiRequestLog, ApiServerConfig, ApiServerStatus, AppCommand, DEFAULT_API_SERVER_PORT,
-    EngineBackend, EngineInstallPhase, EngineInstallProgress, HardwareProfile,
+    ApiRequestLog, ApiServerConfig, ApiServerStatus, AppCommand, BackendKind,
+    DEFAULT_API_SERVER_PORT, EngineBackend, EngineInstallPhase, EngineInstallProgress,
+    HardwareProfile,
 };
 
 use crate::message::{CoordinatorCommand, CoordinatorEvent, StudioSettings, UiMessage};
@@ -109,10 +110,30 @@ impl ServerUiState {
 }
 
 impl AppState {
+    pub fn needs_local_engine_for_chat(&self) -> bool {
+        if self.server.is_installing_engine() {
+            return true;
+        }
+        if self.server.engine_configured {
+            return false;
+        }
+        let active_is_local = self.active_model_id.as_deref().is_some_and(|id| {
+            self.models
+                .iter()
+                .any(|m| m.id == id && m.backend == BackendKind::LlamaServerLocal)
+        });
+        let has_only_local = !self.models.is_empty()
+            && self
+                .models
+                .iter()
+                .all(|m| m.backend == BackendKind::LlamaServerLocal);
+        active_is_local || has_only_local
+    }
+
     pub(crate) fn copy_server_endpoint(&mut self) -> Task<UiMessage> {
         let url = self.server.endpoint_url();
         self.server.copied_endpoint = true;
-        self.status_notice = Some(format!("Copied endpoint URL: {url}"));
+        self.show_notice(format!("Copied endpoint URL: {url}"));
         iced::clipboard::write(url)
     }
 
@@ -127,7 +148,7 @@ impl AppState {
                     return;
                 }
                 let chosen = self.server.engine_backend.0;
-                self.error_banner = None;
+                self.clear_toast();
                 self.server.engine_install = Some(EngineInstallProgress {
                     phase: EngineInstallPhase::ResolvingRelease,
                     release_tag: None,
@@ -162,12 +183,11 @@ impl AppState {
             return;
         }
         let Ok(port) = self.server.port_input.trim().parse::<u16>() else {
-            self.error_banner =
-                Some("Server port must be a valid TCP port (1..=65535).".to_owned());
+            self.show_error("Server port must be a valid TCP port (1..=65535).");
             return;
         };
         if port == 0 {
-            self.error_banner = Some("Server port must be between 1 and 65535.".to_owned());
+            self.show_error("Server port must be between 1 and 65535.");
             return;
         }
         let api_key = {
@@ -180,10 +200,10 @@ impl AppState {
             api_key,
         };
         if let Err(err) = config.validate() {
-            self.error_banner = Some(err.to_string());
+            self.show_error(err.to_string());
             return;
         }
-        self.error_banner = None;
+        self.clear_toast();
         self.server.copied_endpoint = false;
         self.dispatch(CoordinatorCommand::Core(AppCommand::StartApiServer {
             config,
@@ -203,13 +223,14 @@ impl AppState {
                         .version_output
                         .as_deref()
                         .unwrap_or("llama-server ready");
-                    self.status_notice = Some(format!(
+                    self.show_notice(format!(
                         "Installed llama-server ({}) — {ver}",
                         progress.backend
                     ));
-                    self.error_banner = None;
-                } else if progress.phase == EngineInstallPhase::Failed {
-                    self.error_banner = progress.error.clone();
+                } else if progress.phase == EngineInstallPhase::Failed
+                    && let Some(err) = &progress.error
+                {
+                    self.show_error(err);
                 }
                 self.server.engine_install = Some(progress);
             }
@@ -218,9 +239,10 @@ impl AppState {
                 self.server.status = status;
                 self.server.copied_endpoint = false;
                 if let Some(msg) = notice {
-                    self.status_notice = Some(msg);
+                    self.show_notice(msg);
+                } else {
+                    self.clear_toast();
                 }
-                self.error_banner = None;
             }
             CoordinatorEvent::ApiRequestLogged(entry) => {
                 self.server.logs.push_front(entry);

@@ -267,9 +267,8 @@ fn code_snippet_and_vision_image_attachments_flow() -> anyhow::Result<()> {
     let _ = state.update(UiMessage::RequestAttachFile);
     assert!(
         state
-            .error_banner
-            .as_deref()
-            .is_some_and(|e| e.contains("Vision"))
+            .toast_for_active_view()
+            .is_some_and(|t| t.message.contains("Vision"))
     );
 
     let code_att = PendingAttachment::Text(TextAttachment::from_utf8(

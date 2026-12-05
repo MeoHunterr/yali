@@ -2,13 +2,16 @@ use std::collections::HashSet;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use reqwest::header::{AUTHORIZATION, HeaderValue, USER_AGENT};
+use reqwest::header::{AUTHORIZATION, USER_AGENT};
 use yali_core::{
     CoreError, FitVerdict, HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery,
     HubSortOrder, validate_relative_filename, validate_repo_id,
 };
 
 use crate::error::HubError;
+use crate::http::{
+    DEFAULT_CONNECT_TIMEOUT, YALI_USER_AGENT, build_http_client, decode_json_response,
+};
 use crate::parser::{RawHfModel, parse_model_details, parse_summary_with_fit_hint};
 
 pub const DEFAULT_HUB_BASE_URL: &str = "https://huggingface.co";
@@ -41,6 +44,7 @@ impl Default for HubClientConfig {
 #[derive(Debug, Clone)]
 pub struct HubClient {
     http: reqwest::Client,
+    request_timeout: Duration,
     base_url: String,
     hf_token: Arc<RwLock<Option<String>>>,
     staff_pick_queries: Vec<String>,
@@ -54,11 +58,8 @@ impl HubClient {
                 "hub base_url must not be empty".to_owned(),
             ));
         }
-        let http = reqwest::Client::builder()
-            .timeout(config.timeout)
-            .user_agent(HeaderValue::from_static("yali-hub/0.1"))
-            .build()
-            .map_err(HubError::from)?;
+        let connect_timeout = config.timeout.min(DEFAULT_CONNECT_TIMEOUT);
+        let http = build_http_client(connect_timeout, config.timeout)?;
         let clean_token = config
             .hf_token
             .map(|t| t.trim().to_owned())
@@ -71,6 +72,7 @@ impl HubClient {
 
         Ok(Self {
             http,
+            request_timeout: config.timeout,
             base_url: trimmed_url,
             hf_token: Arc::new(RwLock::new(clean_token)),
             staff_pick_queries: picks,
@@ -195,7 +197,7 @@ impl HubClient {
     }
 
     pub(crate) fn apply_auth(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        let builder = builder.header(USER_AGENT, "yali-hub/0.1");
+        let builder = builder.header(USER_AGENT, YALI_USER_AGENT);
         if let Some(token) = self.hf_token() {
             builder.header(AUTHORIZATION, format!("Bearer {token}"))
         } else {
@@ -223,14 +225,14 @@ impl HubClient {
         sort: HubSortOrder,
         limit: u32,
     ) -> Result<Vec<RawHfModel>, CoreError> {
-        let sort_param = match sort {
-            HubSortOrder::Trending => "trendingScore",
-            HubSortOrder::MostDownloads => "downloads",
-            HubSortOrder::MostLikes => "likes",
-            HubSortOrder::RecentlyUpdated => "lastModified",
+        let sort_clause = match sort {
+            HubSortOrder::Trending => "sort=trendingScore",
+            HubSortOrder::MostDownloads => "sort=downloads&direction=-1",
+            HubSortOrder::MostLikes => "sort=likes&direction=-1",
+            HubSortOrder::RecentlyUpdated => "sort=lastModified&direction=-1",
         };
         let mut url = format!(
-            "{}/api/models?filter=gguf&sort={sort_param}&direction=-1&limit={limit}&full=true",
+            "{}/api/models?filter=gguf&{sort_clause}&limit={limit}&full=true",
             self.base_url
         );
         if let Some(q) = search.filter(|s| !s.is_empty()) {
@@ -242,31 +244,19 @@ impl HubClient {
 
     async fn get_json<T: serde::de::DeserializeOwned>(&self, url: &str) -> Result<T, CoreError> {
         let resp = self
-            .apply_auth(self.http.get(url))
+            .apply_auth(self.http.get(url).timeout(self.request_timeout))
             .send()
             .await
             .map_err(HubError::from)?;
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            let detail = if matches!(status.as_u16(), 401 | 403) {
-                format!("gated or unauthorized access (configure HF token): {body}")
-            } else {
-                body
-            };
-            return Err(HubError::HttpStatus {
-                status: status.as_u16(),
-                endpoint: url.to_owned(),
-                message: detail,
-            }
-            .into());
-        }
-        let parsed = resp.json::<T>().await.map_err(HubError::from)?;
-        Ok(parsed)
+        decode_json_response(resp, url, true).await
     }
 
     async fn get_optional_text(&self, url: &str) -> Option<String> {
-        let resp = self.apply_auth(self.http.get(url)).send().await.ok()?;
+        let resp = self
+            .apply_auth(self.http.get(url).timeout(self.request_timeout))
+            .send()
+            .await
+            .ok()?;
         if !resp.status().is_success() {
             return None;
         }

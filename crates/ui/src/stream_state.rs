@@ -37,7 +37,7 @@ impl AppState {
                 }
             }
             StreamEvent::Failed { request_id, error } => {
-                self.error_banner = Some(error.to_string());
+                self.show_error(error.to_string());
                 if let Some(stream) = self.take_matching_stream(request_id) {
                     self.finalize_aborted_assistant_message(&stream);
                 }

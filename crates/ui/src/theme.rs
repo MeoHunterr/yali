@@ -154,12 +154,24 @@ pub fn composer_box(_theme: &Theme) -> container::Style {
     }
 }
 
-pub fn error_banner_box(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(DANGER_DIM)),
-        text_color: Some(TEXT_PRIMARY),
-        border: border::rounded(RADIUS_SM).width(1.0).color(DANGER),
-        ..container::Style::default()
+pub fn toast_box(is_error: bool) -> impl Fn(&Theme) -> container::Style {
+    move |_theme: &Theme| {
+        let (bg, border_color) = if is_error {
+            (DANGER_DIM, DANGER)
+        } else {
+            (BG_ELEVATED, SUCCESS)
+        };
+        container::Style {
+            background: Some(Background::Color(bg)),
+            text_color: Some(TEXT_PRIMARY),
+            border: border::rounded(RADIUS_MD).width(1.0).color(border_color),
+            shadow: Shadow {
+                color: Color { a: 0.45, ..BG_APP },
+                offset: iced::Vector::new(0.0, 4.0),
+                blur_radius: 12.0,
+            },
+            ..container::Style::default()
+        }
     }
 }
 

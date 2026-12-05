@@ -6,8 +6,8 @@ use yali_core::{
 };
 
 use crate::message::{
-    BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, RemoteBackendOption, StudioSettings,
-    UiMessage,
+    ActiveView, BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, FilePickerTarget,
+    RemoteBackendOption, StudioSettings, ToastKind, UiMessage,
 };
 use crate::state::AppState;
 
@@ -340,13 +340,12 @@ fn handles_backend_failure_events_and_settings_dispatch() -> anyhow::Result<()> 
     assert_eq!(state.active_entries.len(), 1);
     assert!(
         state
-            .error_banner
-            .as_deref()
-            .is_some_and(|e| e.contains("connection refused"))
+            .toast_for_active_view()
+            .is_some_and(|t| t.kind == ToastKind::Error && t.message.contains("connection refused"))
     );
 
-    let _ = state.update(UiMessage::DismissBanner);
-    assert!(state.error_banner.is_none());
+    let _ = state.update(UiMessage::SwitchView(ActiveView::Settings));
+    assert!(state.toast_for_active_view().is_none());
 
     let _ = state.update(UiMessage::RemoteBackendSelected(RemoteBackendOption(
         BackendKind::OpenAiCompatible,
@@ -365,5 +364,32 @@ fn handles_backend_failure_events_and_settings_dispatch() -> anyhow::Result<()> 
             ..
         }
     ));
+    Ok(())
+}
+
+#[test]
+fn toast_dismiss_and_gguf_picker_autofill_stem() -> anyhow::Result<()> {
+    let (mut state, mut rx) = booted_state();
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Error(
+        "temporary error".to_owned(),
+    )));
+    assert!(state.toast_for_active_view().is_some());
+    let _ = state.update(UiMessage::DismissBanner);
+    assert!(state.toast_for_active_view().is_none());
+
+    let _ = state.update(UiMessage::OpenFilePicker(FilePickerTarget::GgufModel));
+    assert!(matches!(
+        rx.try_recv()?,
+        CoordinatorCommand::OpenFilePicker {
+            target: FilePickerTarget::GgufModel,
+            ..
+        }
+    ));
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::PathPicked {
+        target: FilePickerTarget::GgufModel,
+        path: "/models/Qwen2.5-7B-Q4_K_M.gguf".to_owned(),
+    }));
+    assert_eq!(state.gguf_path_input, "/models/Qwen2.5-7B-Q4_K_M.gguf");
+    assert_eq!(state.gguf_name_input, "Qwen2.5-7B-Q4_K_M");
     Ok(())
 }

@@ -6,13 +6,15 @@ use serde::{Deserialize, Serialize};
 use tokio::process::Command;
 use yali_core::{BackendKind, CoreError, EngineBackend, HardwareProfile, TargetOs};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GithubRelease {
     pub tag_name: String,
     pub assets: Vec<GithubReleaseAsset>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GithubReleaseAsset {
     pub name: String,
     pub browser_download_url: String,

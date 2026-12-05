@@ -1,63 +1,113 @@
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use yali_core::{CoreError, HardwareProfile, HubModelDetails, HubModelSummary, ModelCapability};
 
 use crate::quants::{
     RepoScoringMeta, group_quant_options, is_gguf, is_mmproj_filename, sibling_to_quant_file,
 };
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum RawHfGated {
+    Bool(bool),
+    Mode(String),
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 pub(crate) struct RawHfModel {
-    #[serde(alias = "modelId")]
-    pub id: String,
+    pub id: Option<String>,
+    #[serde(rename = "modelId")]
+    pub model_id: Option<String>,
     pub author: Option<String>,
-    #[serde(default)]
+    pub gated: Option<RawHfGated>,
+    #[serde(deserialize_with = "de_null_default")]
     pub downloads: u64,
-    #[serde(default)]
+    #[serde(deserialize_with = "de_null_default")]
     pub likes: u64,
     #[serde(rename = "lastModified")]
     pub last_modified: Option<String>,
     #[serde(rename = "pipeline_tag")]
     pub pipeline_tag: Option<String>,
-    #[serde(default)]
+    #[serde(deserialize_with = "de_null_default")]
     pub tags: Vec<String>,
     pub gguf: Option<RawHfGgufMeta>,
     pub safetensors: Option<RawHfParamMeta>,
     pub config: Option<RawHfConfig>,
-    #[serde(default)]
+    #[serde(deserialize_with = "de_null_default")]
     pub siblings: Vec<RawHfSibling>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 pub(crate) struct RawHfGgufMeta {
+    #[serde(deserialize_with = "de_opt_u64")]
     pub total: Option<u64>,
     pub architecture: Option<String>,
+    #[serde(deserialize_with = "de_opt_u32")]
     pub context_length: Option<u32>,
-    pub chat_template: Option<String>,
+    pub chat_template: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 pub(crate) struct RawHfParamMeta {
+    #[serde(deserialize_with = "de_opt_u64")]
     pub total: Option<u64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
 pub(crate) struct RawHfConfig {
     pub model_type: Option<String>,
+    #[serde(deserialize_with = "de_opt_u32")]
     pub max_position_embeddings: Option<u32>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub(crate) struct RawHfSibling {
     pub rfilename: String,
+    #[serde(deserialize_with = "de_opt_u64")]
     pub size: Option<u64>,
     pub lfs: Option<RawHfLfs>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
 pub(crate) struct RawHfLfs {
     pub oid: Option<String>,
     pub sha256: Option<String>,
+    #[serde(deserialize_with = "de_opt_u64")]
     pub size: Option<u64>,
+}
+
+fn de_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn de_opt_u64<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let val = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(val.and_then(|v| match v {
+        serde_json::Value::Number(n) => n
+            .as_u64()
+            .or_else(|| n.as_f64().filter(|f| *f >= 0.0).map(|f| f.round() as u64)),
+        serde_json::Value::String(s) => s.trim().parse::<u64>().ok(),
+        _ => None,
+    }))
+}
+
+fn de_opt_u32<'de, D>(deserializer: D) -> Result<Option<u32>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(de_opt_u64(deserializer)?.and_then(|n| u32::try_from(n).ok()))
 }
 
 pub fn strip_yaml_frontmatter(raw: &str) -> String {
@@ -84,12 +134,29 @@ pub fn strip_yaml_frontmatter(raw: &str) -> String {
     text.trim().to_owned()
 }
 
+impl RawHfModel {
+    pub(crate) fn repo_id(&self) -> &str {
+        self.id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                self.model_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_default()
+    }
+}
+
 pub(crate) fn parse_summary_with_fit_hint(
     raw: &RawHfModel,
 ) -> Result<(HubModelSummary, Option<u64>), CoreError> {
-    let (parsed_author, parsed_name) = raw.id.trim().split_once('/').ok_or_else(|| {
-        CoreError::Validation(format!("invalid Hugging Face repo id: {}", raw.id))
-    })?;
+    let repo_id = raw.repo_id();
+    let (parsed_author, parsed_name) = repo_id
+        .split_once('/')
+        .ok_or_else(|| CoreError::Validation(format!("invalid Hugging Face repo id: {repo_id}")))?;
     let author = raw
         .author
         .as_deref()
@@ -105,11 +172,11 @@ pub(crate) fn parse_summary_with_fit_hint(
         .filter(|a| !a.trim().is_empty());
     let param_count = extract_param_count(raw);
     let parameter_label =
-        extract_param_label_from_text(&raw.id).or_else(|| param_count.map(format_parameter_count));
+        extract_param_label_from_text(repo_id).or_else(|| param_count.map(format_parameter_count));
     let capabilities = infer_capabilities(raw, architecture.as_deref());
 
     let summary = HubModelSummary {
-        repo_id: raw.id.trim().to_owned(),
+        repo_id: repo_id.to_owned(),
         author,
         display_name: parsed_name.to_owned(),
         downloads: raw.downloads,
@@ -206,7 +273,7 @@ const CODING_ID_HINTS: &[&str] = &[
 ];
 
 fn infer_capabilities(raw: &RawHfModel, architecture: Option<&str>) -> Vec<ModelCapability> {
-    let id_lower = raw.id.to_ascii_lowercase();
+    let id_lower = raw.repo_id().to_ascii_lowercase();
     let arch_lower = architecture.unwrap_or_default().to_ascii_lowercase();
     let pipe = raw.pipeline_tag.as_deref().unwrap_or_default();
     let has_mmproj = raw
@@ -216,7 +283,8 @@ fn infer_capabilities(raw: &RawHfModel, architecture: Option<&str>) -> Vec<Model
     let chat_tmpl = raw
         .gguf
         .as_ref()
-        .and_then(|g| g.chat_template.as_deref())
+        .and_then(|g| g.chat_template.as_ref())
+        .map(serde_json::Value::to_string)
         .unwrap_or_default();
     let has_tag = |candidates: &[&str]| {
         raw.tags
@@ -237,7 +305,7 @@ fn infer_capabilities(raw: &RawHfModel, architecture: Option<&str>) -> Vec<Model
         caps.push(ModelCapability::Vision);
     }
     if has_tag(TOOL_TAGS)
-        || contains_any(chat_tmpl, &["tool_calls", "<tools>", "[AVAILABLE_TOOLS]"])
+        || contains_any(&chat_tmpl, &["tool_calls", "<tools>", "[AVAILABLE_TOOLS]"])
         || contains_any(&id_lower, TOOL_ID_HINTS)
     {
         caps.push(ModelCapability::ToolUse);

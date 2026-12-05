@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use reqwest::header::{ACCEPT, HeaderValue, USER_AGENT};
+use reqwest::header::{ACCEPT, USER_AGENT};
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::broadcast;
@@ -21,6 +21,10 @@ pub use crate::engine_matcher::{
     verify_llama_server_binary,
 };
 use crate::error::HubError;
+use crate::http::{
+    DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT, YALI_USER_AGENT, build_http_client,
+    decode_json_response, truncate_snippet,
+};
 
 pub const DEFAULT_LLAMA_RELEASES_LATEST_URL: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest";
@@ -66,11 +70,7 @@ impl EngineInstaller {
                 "engine releases_url must not be empty".to_owned(),
             ));
         }
-        let http = reqwest::Client::builder()
-            .connect_timeout(Duration::from_secs(15))
-            .user_agent(HeaderValue::from_static("yali-hub/0.1"))
-            .build()
-            .map_err(HubError::from)?;
+        let http = build_http_client(DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT)?;
         let (events_tx, _) = broadcast::channel(PROGRESS_CHANNEL_CAPACITY);
         Ok(Self {
             http,
@@ -89,23 +89,11 @@ impl EngineInstaller {
             .http
             .get(&self.config.releases_url)
             .header(ACCEPT, "application/vnd.github+json")
-            .header(USER_AGENT, "yali-hub/0.1")
+            .header(USER_AGENT, YALI_USER_AGENT)
             .send()
             .await
             .map_err(HubError::from)?;
-        let status = resp.status();
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(HubError::HttpStatus {
-                status: status.as_u16(),
-                endpoint: self.config.releases_url.clone(),
-                message: body,
-            }
-            .into());
-        }
-        resp.json::<GithubRelease>()
-            .await
-            .map_err(|e| HubError::from(e).into())
+        decode_json_response(resp, &self.config.releases_url, false).await
     }
 
     pub async fn install(
@@ -187,17 +175,17 @@ impl EngineInstaller {
         let resp = self
             .http
             .get(&matched.asset.browser_download_url)
-            .header(USER_AGENT, "yali-hub/0.1")
+            .header(USER_AGENT, YALI_USER_AGENT)
             .send()
             .await
             .map_err(HubError::from)?;
         if !resp.status().is_success() {
             let status = resp.status().as_u16();
-            let body = resp.text().await.unwrap_or_default();
+            let bytes = resp.bytes().await.unwrap_or_default();
             return Err(HubError::HttpStatus {
                 status,
                 endpoint: matched.asset.browser_download_url.clone(),
-                message: body,
+                message: truncate_snippet(&bytes, 240),
             }
             .into());
         }

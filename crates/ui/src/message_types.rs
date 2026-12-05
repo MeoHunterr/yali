@@ -17,6 +17,43 @@ pub enum ActiveView {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToastKind {
+    Info,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Toast {
+    pub kind: ToastKind,
+    pub message: String,
+    pub scope: ActiveView,
+}
+
+impl Toast {
+    pub fn new(kind: ToastKind, raw_message: &str, scope: ActiveView) -> Self {
+        let compact = raw_message.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut message: String = compact.chars().take(180).collect();
+        if compact.chars().count() > 180 {
+            message.push('…');
+        }
+        Self {
+            kind,
+            message,
+            scope,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FilePickerTarget {
+    GgufModel,
+    GgufMmproj,
+    ModelsDirectory,
+    LlamaBinary,
+    ChatAttachment { allow_images: bool },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LibraryTab {
     Installed,
     Downloads,
@@ -154,7 +191,7 @@ const fn default_enable_cors() -> bool {
 impl Default for StudioSettings {
     fn default() -> Self {
         Self {
-            llama_binary_path: "llama-server".to_owned(),
+            llama_binary_path: String::new(),
             ollama_url: "http://127.0.0.1:11434".to_owned(),
             openai_url: "https://api.openai.com/v1".to_owned(),
             openai_api_key: None,

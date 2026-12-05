@@ -30,14 +30,14 @@ impl AppState {
         self.active_entries.clear();
         self.studio.editing_message_id = None;
         self.studio.sync_inputs_from_params(&params);
-        self.active_view = ActiveView::Chat;
-        self.error_banner = None;
+        self.switch_view(ActiveView::Chat);
+        self.clear_toast();
         self.dispatch(CoordinatorCommand::SaveConversation(conv));
     }
 
     pub(crate) fn select_conversation(&mut self, id: ConversationId) {
         self.active_conversation_id = Some(id.clone());
-        self.active_view = ActiveView::Chat;
+        self.switch_view(ActiveView::Chat);
         self.studio.editing_message_id = None;
         if let Some(conv) = self.conversations.iter().find(|c| c.id == id) {
             if let Some(model_id) = conv.model_id.clone()
@@ -150,15 +150,13 @@ impl AppState {
             .and_then(|id| self.models.iter().find(|m| m.id == id))
             .cloned()
         else {
-            self.error_banner =
-                Some("Register and select a model before sending a prompt.".to_owned());
+            self.show_error("Register and select a model before sending a prompt.");
             return None;
         };
         let (text_files, images) = split_pending_attachments(&self.studio.pending_attachments);
         if !images.is_empty() && !model.is_vision_capable() {
-            self.error_banner = Some(
-                "Selected model does not support Vision attachments (requires companion mmproj or Vision-capable endpoint)."
-                    .to_owned(),
+            self.show_error(
+                "Selected model does not support Vision attachments (requires companion mmproj or Vision-capable endpoint).",
             );
             return None;
         }
@@ -277,12 +275,12 @@ impl AppState {
                     .clone_from(&settings.llama_binary_path);
                 self.server.engine_configured = llama_binary_available;
                 self.settings = settings;
-                self.status_notice = Some(notice);
+                self.show_notice(notice);
             }
             CoordinatorEvent::Error(err) => {
                 self.hub.search_loading = false;
                 self.hub.details_loading = false;
-                self.error_banner = Some(err);
+                self.show_error(err);
             }
             other => self.handle_studio_or_hub_event(other),
         }
@@ -297,7 +295,7 @@ impl AppState {
             } => {
                 self.studio.prompt_presets = prompt_presets;
                 self.studio.sampling_profiles = sampling_profiles;
-                self.status_notice = Some(notice);
+                self.show_notice(notice);
             }
             CoordinatorEvent::AttachmentLoaded(att) => {
                 self.studio.attach_path_input.clear();
@@ -305,8 +303,9 @@ impl AppState {
                 self.studio.pending_attachments.push(att);
             }
             CoordinatorEvent::ConversationExported { path, format } => {
-                self.status_notice = Some(format!("Exported .{format} conversation to {path}"));
+                self.show_notice(format!("Exported .{format} conversation to {path}"));
             }
+            CoordinatorEvent::PathPicked { target, path } => self.apply_picked_path(target, path),
             other => self.handle_hub_coordinator_event(other),
         }
     }

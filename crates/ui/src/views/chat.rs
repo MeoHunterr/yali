@@ -40,12 +40,6 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     if state.studio.drawer_open {
         layout = layout.push(params_drawer::view(state));
     }
-    if let Some(onboarding) = engine_card::onboarding_banner(state) {
-        layout = layout.push(onboarding);
-    }
-    if let Some(banner) = render_banner(state) {
-        layout = layout.push(banner);
-    }
     layout.push(feed).into()
 }
 
@@ -125,58 +119,36 @@ fn render_speed_badge(state: &AppState) -> Element<'_, UiMessage> {
     }
 }
 
-fn render_banner(state: &AppState) -> Option<Element<'_, UiMessage>> {
-    let (msg, is_err) = if let Some(err) = &state.error_banner {
-        (err.as_str(), true)
-    } else if let Some(note) = &state.status_notice {
-        (note.as_str(), false)
-    } else {
-        return None;
-    };
-
-    let banner = container(
-        row![
-            text(msg).size(12).color(if is_err {
-                theme::TEXT_PRIMARY
-            } else {
-                theme::SUCCESS
-            }),
-            space::horizontal(),
-            button(text("Dismiss").size(11))
-                .padding([3, 8])
-                .style(theme::ghost_button)
-                .on_press(UiMessage::DismissBanner),
-        ]
-        .align_y(Center),
-    )
-    .width(Fill)
-    .padding([8, 14]);
-
-    if is_err {
-        Some(banner.style(theme::error_banner_box).into())
-    } else {
-        Some(banner.style(theme::surface_card).into())
-    }
-}
-
 fn render_empty_state(state: &AppState) -> Element<'_, UiMessage> {
     let hint = if state.models.is_empty() {
-        "Open Models & Settings to register a local .gguf weight file or connect Ollama / OpenAI."
+        "Open Model Library or Settings to add a local .gguf weight file or connect Ollama / OpenAI."
+    } else if state.needs_local_engine_for_chat() {
+        "A local GGUF model is selected, but llama-server is not installed yet."
     } else {
         "Type a prompt or attach code/images below. Enter sends · Shift+Enter inserts newline · Esc stops."
     };
-    container(
-        column![
-            text("Native GPU-Rendered Local AI Studio")
-                .size(18)
-                .color(theme::TEXT_PRIMARY),
-            text(hint).size(13).color(theme::TEXT_SECONDARY),
-        ]
-        .spacing(theme::SPACE_SM)
-        .align_x(Center),
-    )
-    .width(Fill)
-    .height(Fill)
-    .center(Fill)
-    .into()
+    let mut content = column![
+        text("Native GPU-Rendered Local AI Studio")
+            .size(18)
+            .color(theme::TEXT_PRIMARY),
+        text(hint).size(13).color(theme::TEXT_SECONDARY),
+    ]
+    .spacing(theme::SPACE_SM)
+    .align_x(Center);
+
+    if state.needs_local_engine_for_chat()
+        && let Some(card) = engine_card::contextual_install_card(state)
+    {
+        content = content.push(
+            container(card)
+                .max_width(680)
+                .padding([theme::SPACE_MD, 0.0]),
+        );
+    }
+
+    container(content)
+        .width(Fill)
+        .height(Fill)
+        .center(Fill)
+        .into()
 }

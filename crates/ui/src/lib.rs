@@ -1,7 +1,9 @@
 pub mod coordinator;
+mod coordinator_bootstrap;
 mod coordinator_hub;
 mod coordinator_models;
 mod coordinator_ops;
+mod coordinator_picker;
 pub mod coordinator_server;
 mod coordinator_studio;
 mod coordinator_turns;

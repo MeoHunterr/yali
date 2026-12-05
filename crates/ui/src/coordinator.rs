@@ -14,10 +14,10 @@ use yali_hardware::SystemHardwareProbe;
 use yali_hub::{DownloadManager, HubClient};
 use yali_storage::SqliteRepository;
 
-use crate::coordinator_hub::{init_hub_services, spawn_download_event_bridge};
-use crate::coordinator_models::{
+use crate::coordinator_bootstrap::{
     build_provider, load_bootstrap_repo_data, open_repository, seed_missing_offloads,
 };
+use crate::coordinator_hub::{init_hub_services, spawn_download_event_bridge};
 use crate::coordinator_server::{ServerRuntime, init_server_runtime};
 use crate::coordinator_turns::InFlightTurn;
 use crate::message::{
@@ -318,6 +318,13 @@ impl CoordinatorWorker {
             } => {
                 self.save_hub_settings(hf_token, default_models_dir, output)
                     .await
+            }
+            CoordinatorCommand::OpenFilePicker {
+                target,
+                initial_dir,
+            } => {
+                self.dispatch_file_picker(target, initial_dir);
+                Ok(())
             }
             other => self.execute_registry_command(other, output).await,
         }

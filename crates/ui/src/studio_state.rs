@@ -279,19 +279,17 @@ impl AppState {
     fn request_attach_file(&mut self) {
         let path = self.studio.attach_path_input.trim().to_owned();
         if path.is_empty() {
-            self.error_banner =
-                Some("Enter a file or image path to attach to the prompt.".to_owned());
+            self.show_error("Enter a file or image path to attach to the prompt.");
             return;
         }
         if yali_core::infer_image_mime_type(&path).is_some() && !self.active_model_supports_vision()
         {
-            self.error_banner = Some(
-                "Active model does not support Vision attachments (requires companion mmproj or Vision-capable endpoint)."
-                    .to_owned(),
+            self.show_error(
+                "Active model does not support Vision attachments (requires companion mmproj or Vision-capable endpoint).",
             );
             return;
         }
-        self.error_banner = None;
+        self.clear_toast();
         self.dispatch(CoordinatorCommand::LoadAttachment { path });
     }
 
@@ -299,8 +297,7 @@ impl AppState {
         let name = self.studio.preset_name_input.trim().to_owned();
         let content = self.studio.system_prompt_input.trim().to_owned();
         if name.is_empty() || content.is_empty() {
-            self.error_banner =
-                Some("Enter both a preset name and non-empty system prompt.".to_owned());
+            self.show_error("Enter both a preset name and non-empty system prompt.");
             return;
         }
         let preset = SystemPromptPreset {
@@ -320,7 +317,7 @@ impl AppState {
     fn save_sampling_profile(&mut self) {
         let name = self.studio.profile_name_input.trim().to_owned();
         if name.is_empty() {
-            self.error_banner = Some("Enter a name to save this sampling profile.".to_owned());
+            self.show_error("Enter a name to save this sampling profile.");
             return;
         }
         let p = self.active_params().clone();

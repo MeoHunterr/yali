@@ -1,7 +1,11 @@
+use std::path::Path;
+
 use yali_core::{AppCommand, BackendKind, ModelDescriptor, OffloadPlan};
 use yali_hardware::estimate_manual_offload;
 
-use crate::message::{ActiveView, CoordinatorCommand, RemoteBackendOption, UiMessage};
+use crate::message::{
+    ActiveView, CoordinatorCommand, FilePickerTarget, RemoteBackendOption, UiMessage,
+};
 use crate::state::AppState;
 
 impl AppState {
@@ -36,7 +40,7 @@ impl AppState {
     pub(crate) fn register_gguf_model(&mut self) {
         let path = self.gguf_path_input.trim().to_owned();
         if path.is_empty() {
-            self.error_banner = Some("Enter a local .gguf file path.".to_owned());
+            self.show_error("Enter or browse for a local .gguf file path.");
             return;
         }
         let mmproj_path = {
@@ -50,7 +54,7 @@ impl AppState {
         let context_length = self
             .active_conversation()
             .map_or(4096, |c| c.params.context_length);
-        self.error_banner = None;
+        self.clear_toast();
         self.dispatch(CoordinatorCommand::RegisterGguf {
             path,
             mmproj_path,
@@ -100,7 +104,7 @@ impl AppState {
     pub(crate) fn save_remote_endpoint(&mut self) {
         let base_url = self.remote_url_input.trim().to_owned();
         if base_url.is_empty() {
-            self.error_banner = Some("Endpoint base URL must not be empty.".to_owned());
+            self.show_error("Endpoint base URL must not be empty.");
             return;
         }
         let api_key = {
@@ -111,7 +115,7 @@ impl AppState {
             let m = self.remote_model_id_input.trim();
             (!m.is_empty()).then(|| m.to_owned())
         };
-        self.error_banner = None;
+        self.clear_toast();
         self.remote_model_id_input.clear();
         let supports_vision = self.studio.remote_supports_vision;
         self.studio.remote_supports_vision = false;
@@ -154,7 +158,9 @@ impl AppState {
         {
             self.active_model_id = self.models.first().map(|m| m.id.clone());
         }
-        self.status_notice = notice;
+        if let Some(msg) = notice {
+            self.show_notice(msg);
+        }
     }
 
     pub(crate) fn apply_registered_model(
@@ -179,12 +185,60 @@ impl AppState {
         self.gguf_path_input.clear();
         self.studio.gguf_mmproj_input.clear();
         self.gguf_name_input.clear();
-        self.status_notice = Some(notice);
-        self.error_banner = None;
+        self.show_notice(notice);
+    }
+
+    pub(crate) fn apply_picked_path(&mut self, target: FilePickerTarget, path: String) {
+        match target {
+            FilePickerTarget::GgufModel => {
+                if let Some(stem) = Path::new(&path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .filter(|s| !s.trim().is_empty())
+                {
+                    self.gguf_name_input = stem.to_owned();
+                }
+                self.gguf_path_input = path;
+            }
+            FilePickerTarget::GgufMmproj => self.studio.gguf_mmproj_input = path,
+            FilePickerTarget::ModelsDirectory => self.default_models_dir_input = path,
+            FilePickerTarget::LlamaBinary => self.llama_binary_input = path,
+            FilePickerTarget::ChatAttachment { .. } => {
+                if yali_core::infer_image_mime_type(&path).is_some()
+                    && !self.active_model_supports_vision()
+                {
+                    self.show_error(
+                        "Active model does not support Vision attachments (requires companion mmproj or Vision-capable endpoint).",
+                    );
+                    return;
+                }
+                self.clear_toast();
+                self.dispatch(CoordinatorCommand::LoadAttachment { path });
+            }
+        }
+    }
+
+    fn open_file_picker(&mut self, target: FilePickerTarget) {
+        let initial_dir = match target {
+            FilePickerTarget::GgufModel => parent_dir_of(&self.gguf_path_input)
+                .or_else(|| non_empty_trimmed(&self.settings.default_models_dir)),
+            FilePickerTarget::GgufMmproj => parent_dir_of(&self.studio.gguf_mmproj_input)
+                .or_else(|| parent_dir_of(&self.gguf_path_input))
+                .or_else(|| non_empty_trimmed(&self.settings.default_models_dir)),
+            FilePickerTarget::ModelsDirectory => non_empty_trimmed(&self.default_models_dir_input)
+                .or_else(|| non_empty_trimmed(&self.settings.default_models_dir)),
+            FilePickerTarget::LlamaBinary => parent_dir_of(&self.llama_binary_input),
+            FilePickerTarget::ChatAttachment { .. } => None,
+        };
+        self.dispatch(CoordinatorCommand::OpenFilePicker {
+            target,
+            initial_dir,
+        });
     }
 
     pub(crate) fn handle_model_ui_message(&mut self, message: UiMessage) -> bool {
         match message {
+            UiMessage::OpenFilePicker(target) => self.open_file_picker(target),
             UiMessage::GgufPathInputChanged(v) => self.gguf_path_input = v,
             UiMessage::GgufMmprojInputChanged(v) => self.studio.gguf_mmproj_input = v,
             UiMessage::GgufNameInputChanged(v) => self.gguf_name_input = v,
@@ -202,12 +256,10 @@ impl AppState {
             UiMessage::LlamaBinaryInputChanged(v) => self.llama_binary_input = v,
             UiMessage::SaveLlamaBinaryPath => {
                 let trimmed = self.llama_binary_input.trim().to_owned();
-                if !trimmed.is_empty() {
-                    self.settings.llama_binary_path.clone_from(&trimmed);
-                    self.dispatch(CoordinatorCommand::SaveLlamaBinaryPath {
-                        binary_path: trimmed,
-                    });
-                }
+                self.settings.llama_binary_path.clone_from(&trimmed);
+                self.dispatch(CoordinatorCommand::SaveLlamaBinaryPath {
+                    binary_path: trimmed,
+                });
             }
             UiMessage::RemoteBackendSelected(opt) => self.select_remote_backend(opt),
             UiMessage::RemoteUrlInputChanged(v) => self.remote_url_input = v,
@@ -222,11 +274,27 @@ impl AppState {
             }
             UiMessage::UseModelInChat(model_id) => {
                 self.apply_active_model(model_id);
-                self.active_view = ActiveView::Chat;
+                self.switch_view(ActiveView::Chat);
             }
             UiMessage::DeleteModel(model_id) => self.remove_model(model_id),
             _ => return false,
         }
         true
     }
+}
+
+fn non_empty_trimmed(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn parent_dir_of(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Path::new(trimmed)
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_string_lossy().into_owned())
 }
