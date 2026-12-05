@@ -16,7 +16,30 @@ pub struct SystemHardwareProbe;
 
 impl HardwareProbe for SystemHardwareProbe {
     fn probe(&self) -> Result<HardwareProfile, CoreError> {
-        probe_host_hardware()
+        let cpu_cores = std::thread::available_parallelism()
+            .map(|count| u32::try_from(count.get()).unwrap_or(u32::MAX))
+            .unwrap_or(1)
+            .max(1);
+
+        let (total_system_ram_bytes, available_system_ram_bytes) = probe_system_memory()?;
+
+        let mut gpus = probe_nvidia_smi();
+        if std::env::consts::OS == "linux" || Path::new("/sys/class/drm").is_dir() {
+            let drm_gpus = probe_drm_gpus(Path::new("/sys/class/drm"), !gpus.is_empty());
+            gpus.extend(drm_gpus);
+        }
+        for (idx, gpu) in gpus.iter_mut().enumerate() {
+            gpu.index = u32::try_from(idx).unwrap_or(u32::MAX);
+        }
+
+        let profile = HardwareProfile {
+            total_system_ram_bytes,
+            available_system_ram_bytes,
+            cpu_cores,
+            gpus,
+        };
+        profile.validate()?;
+        Ok(profile)
     }
 
     fn plan_offload(
@@ -27,33 +50,6 @@ impl HardwareProbe for SystemHardwareProbe {
     ) -> Result<OffloadPlan, CoreError> {
         crate::planner::plan_offload(profile, metadata, context_length)
     }
-}
-
-fn probe_host_hardware() -> HardwareResult<HardwareProfile> {
-    let cpu_cores = std::thread::available_parallelism()
-        .map(|count| u32::try_from(count.get()).unwrap_or(u32::MAX))
-        .unwrap_or(1)
-        .max(1);
-
-    let (total_system_ram_bytes, available_system_ram_bytes) = probe_system_memory()?;
-
-    let mut gpus = probe_nvidia_smi();
-    if std::env::consts::OS == "linux" || Path::new("/sys/class/drm").is_dir() {
-        let drm_gpus = probe_drm_gpus(Path::new("/sys/class/drm"), !gpus.is_empty());
-        gpus.extend(drm_gpus);
-    }
-    for (idx, gpu) in gpus.iter_mut().enumerate() {
-        gpu.index = u32::try_from(idx).unwrap_or(u32::MAX);
-    }
-
-    let profile = HardwareProfile {
-        total_system_ram_bytes,
-        available_system_ram_bytes,
-        cpu_cores,
-        gpus,
-    };
-    profile.validate()?;
-    Ok(profile)
 }
 
 fn probe_system_memory() -> HardwareResult<(u64, u64)> {
@@ -114,17 +110,19 @@ pub(crate) fn parse_proc_meminfo(contents: &str) -> HardwareResult<(u64, u64)> {
 }
 
 fn probe_windows_memory() -> HardwareResult<(u64, u64)> {
-    if let Some(output) = run_command_stdout(
-        "powershell",
-        &[
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            "$o = Get-CimInstance Win32_OperatingSystem; \"$($o.TotalVisibleMemorySize),$($o.FreePhysicalMemory)\"",
-        ],
-    ) && let Ok(mem) = parse_windows_memory_output(&output)
-    {
-        return Ok(mem);
+    for shell in ["powershell", "pwsh"] {
+        if let Some(output) = run_command_stdout(
+            shell,
+            &[
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$o = Get-CimInstance Win32_OperatingSystem; \"$($o.TotalVisibleMemorySize),$($o.FreePhysicalMemory)\"",
+            ],
+        ) && let Ok(mem) = parse_windows_memory_output(&output)
+        {
+            return Ok(mem);
+        }
     }
 
     if let Some(output) = run_command_stdout(

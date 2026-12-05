@@ -45,6 +45,24 @@ pub struct ActiveStream {
     pub live_tps: f64,
 }
 
+impl ActiveStream {
+    pub(crate) fn new(
+        request_id: RequestId,
+        conversation_id: ConversationId,
+        assistant_message_id: MessageId,
+    ) -> Self {
+        Self {
+            request_id,
+            conversation_id,
+            assistant_message_id,
+            started_at: Instant::now(),
+            first_token_at: None,
+            delta_chunks: 0,
+            live_tps: 0.0,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct AppState {
     pub active_view: ActiveView,
@@ -71,7 +89,7 @@ pub struct AppState {
     pub remote_url_input: String,
     pub remote_api_key_input: String,
     pub remote_model_id_input: String,
-    coordinator_tx: Option<mpsc::Sender<CoordinatorCommand>>,
+    pub(crate) coordinator_tx: Option<mpsc::Sender<CoordinatorCommand>>,
     next_id_seq: u64,
 }
 
@@ -326,10 +344,6 @@ impl AppState {
         if let Some(tx) = &self.coordinator_tx {
             let _ = tx.try_send(cmd);
         }
-    }
-
-    pub(crate) fn set_coordinator_sender(&mut self, tx: mpsc::Sender<CoordinatorCommand>) {
-        self.coordinator_tx = Some(tx);
     }
 
     pub(crate) fn allocate_request_seq(&mut self) -> u64 {

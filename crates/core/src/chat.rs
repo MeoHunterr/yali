@@ -9,7 +9,6 @@ use crate::error::CoreError;
 pub struct ConversationId(String);
 
 impl ConversationId {
-    /// Creates a validated non-empty conversation identifier.
     pub fn new(id: impl Into<String>) -> Result<Self, CoreError> {
         let id = id.into();
         if id.trim().is_empty() {
@@ -42,7 +41,6 @@ impl AsRef<str> for ConversationId {
 pub struct MessageId(String);
 
 impl MessageId {
-    /// Creates a validated non-empty message identifier.
     pub fn new(id: impl Into<String>) -> Result<Self, CoreError> {
         let id = id.into();
         if id.trim().is_empty() {
@@ -114,7 +112,6 @@ pub struct ChatMessage {
 }
 
 impl ChatMessage {
-    /// Validates message identifier invariants.
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.id.as_str().trim().is_empty() {
             return Err(CoreError::Validation(

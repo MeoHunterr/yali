@@ -87,6 +87,54 @@ fn compute_partial_plan(
     Ok(plan)
 }
 
+pub fn estimate_manual_offload(
+    metadata: Option<&GgufMetadata>,
+    hardware: Option<&HardwareProfile>,
+    context_length: u32,
+    fallback_total_layers: u32,
+    requested_layers: u32,
+) -> OffloadPlan {
+    let total_layers = metadata.map_or(fallback_total_layers, |m| m.block_count);
+    let n_gpu_layers = requested_layers.min(total_layers);
+    let Some(meta) = metadata else {
+        return OffloadPlan {
+            n_gpu_layers,
+            total_layers,
+            estimated_vram_bytes: 0,
+            fits_entirely_in_vram: false,
+        };
+    };
+
+    let kv_per_layer = estimate_kv_bytes_per_layer(
+        meta.parameter_count,
+        meta.block_count,
+        context_length.max(1),
+    );
+    let weight_per_layer = meta
+        .file_size_bytes
+        .div_ceil(u64::from(meta.block_count.max(1)));
+    let estimated_vram_bytes = match n_gpu_layers {
+        0 => 0,
+        n if n == total_layers => COMPUTE_BUFFER_BYTES
+            .saturating_add(meta.file_size_bytes)
+            .saturating_add(kv_per_layer.saturating_mul(u64::from(meta.block_count))),
+        n => COMPUTE_BUFFER_BYTES.saturating_add(
+            u64::from(n).saturating_mul(weight_per_layer.saturating_add(kv_per_layer)),
+        ),
+    };
+    let usable_vram = hardware.filter(|h| !h.gpus.is_empty()).map_or(0, |h| {
+        h.free_vram_bytes().saturating_sub(OS_VRAM_HEADROOM_BYTES)
+    });
+    OffloadPlan {
+        n_gpu_layers,
+        total_layers,
+        estimated_vram_bytes,
+        fits_entirely_in_vram: total_layers > 0
+            && n_gpu_layers == total_layers
+            && estimated_vram_bytes <= usable_vram,
+    }
+}
+
 fn estimate_kv_bytes_per_layer(parameter_count: u64, block_count: u32, context_length: u32) -> u64 {
     // Standard SwiGLU/GQA transformer blocks hold ~12 * d_model^2 parameters per layer.
     // Approximating FP16 K+V cache with a 2x GQA compression ratio gives ~2 * d_model bytes/token/layer.

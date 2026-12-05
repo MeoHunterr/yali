@@ -87,6 +87,13 @@ struct RunningInstance {
     stderr_task: JoinHandle<()>,
 }
 
+impl Drop for RunningInstance {
+    fn drop(&mut self) {
+        let _ = self.child.start_kill();
+        self.stderr_task.abort();
+    }
+}
+
 #[derive(Debug)]
 pub struct LlamaServerManager {
     config: LlamaServerConfig,
@@ -131,8 +138,8 @@ impl LlamaServerManager {
                 format!("http://127.0.0.1:{}", running.port),
             )),
             _ => {
-                if let Some(stale) = guard.take() {
-                    terminate_instance(stale, self.config.shutdown_timeout).await;
+                if let Some(mut stale) = guard.take() {
+                    abort_child(&mut stale, self.config.shutdown_timeout).await;
                 }
                 None
             }
@@ -141,10 +148,16 @@ impl LlamaServerManager {
 
     pub async fn shutdown(&self) -> Result<(), CoreError> {
         let mut guard = self.active.lock().await;
-        if let Some(instance) = guard.take() {
-            terminate_instance(instance, self.config.shutdown_timeout).await;
+        if let Some(mut instance) = guard.take() {
+            abort_child(&mut instance, self.config.shutdown_timeout).await;
         }
         Ok(())
+    }
+
+    pub fn kill_active_now(&self) {
+        if let Ok(mut guard) = self.active.try_lock() {
+            let _ = guard.take();
+        }
     }
 
     pub async fn ensure_running(
@@ -161,8 +174,8 @@ impl LlamaServerManager {
             if alive && running.spec == spec && self.probe_health_once(running.port).await {
                 return Ok(format!("http://127.0.0.1:{}", running.port));
             }
-            if let Some(old) = guard.take() {
-                terminate_instance(old, self.config.shutdown_timeout).await;
+            if let Some(mut old) = guard.take() {
+                abort_child(&mut old, self.config.shutdown_timeout).await;
             }
         }
 
@@ -188,7 +201,7 @@ impl LlamaServerManager {
 
         loop {
             if cancel.is_cancelled() {
-                abort_unhealthy_child(instance, self.config.shutdown_timeout).await;
+                abort_child(instance, self.config.shutdown_timeout).await;
                 return Err(CoreError::Cancelled);
             }
 
@@ -200,7 +213,7 @@ impl LlamaServerManager {
 
             if Instant::now() >= deadline {
                 let stderr = read_stderr_tail(&instance.stderr_tail);
-                abort_unhealthy_child(instance, self.config.shutdown_timeout).await;
+                abort_child(instance, self.config.shutdown_timeout).await;
                 let msg = if stderr.is_empty() {
                     format!(
                         "llama-server /health timed out after {:?}",
@@ -218,7 +231,7 @@ impl LlamaServerManager {
             tokio::select! {
                 biased;
                 () = cancel.cancelled() => {
-                    abort_unhealthy_child(instance, self.config.shutdown_timeout).await;
+                    abort_child(instance, self.config.shutdown_timeout).await;
                     return Err(CoreError::Cancelled);
                 }
                 () = tokio::time::sleep(self.config.health_poll_interval) => {}
@@ -261,7 +274,7 @@ async fn check_child_alive(
             })
         }
         Err(err) => {
-            abort_unhealthy_child(instance, shutdown_timeout).await;
+            abort_child(instance, shutdown_timeout).await;
             Err(CoreError::Backend {
                 kind: BackendKind::LlamaServerLocal,
                 message: format!("failed polling llama-server process state: {err}"),
@@ -374,13 +387,7 @@ fn read_stderr_tail(tail: &Arc<StdMutex<Vec<u8>>>) -> String {
     String::from_utf8_lossy(&guard).trim().to_owned()
 }
 
-async fn abort_unhealthy_child(instance: &mut RunningInstance, timeout: Duration) {
-    let _ = instance.child.start_kill();
-    let _ = tokio::time::timeout(timeout, instance.child.wait()).await;
-    instance.stderr_task.abort();
-}
-
-async fn terminate_instance(mut instance: RunningInstance, timeout: Duration) {
+async fn abort_child(instance: &mut RunningInstance, timeout: Duration) {
     let _ = instance.child.start_kill();
     let _ = tokio::time::timeout(timeout, instance.child.wait()).await;
     instance.stderr_task.abort();

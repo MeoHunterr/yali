@@ -1,24 +1,32 @@
 use std::error::Error;
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
+#[cfg(unix)]
+use yali_core::CoreError;
 use yali_core::{
-    BackendKind, CancellationToken, ChatMessage, ConversationId, CoreError, EventSink,
-    GenerationParams, InferenceProvider, InferenceRequest, MessageId, ModelDescriptor, OffloadPlan,
-    RequestId, Role, StreamEvent,
+    BackendKind, CancellationToken, ChatMessage, ConversationId, EventSink, GenerationParams,
+    InferenceProvider, InferenceRequest, MessageId, ModelDescriptor, OffloadPlan, RequestId, Role,
+    StreamEvent,
 };
 
 use crate::http_client::{EndpointConfig, bounded_event_channel};
+#[cfg(unix)]
 use crate::llama_process::{LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager};
 use crate::mock_server::{MockHttpServer, MockReply, read_http_request};
 use crate::provider::{BackendConfig, UnifiedInferenceProvider};
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
 
+#[cfg(unix)]
 static LAUNCHER_PATH: OnceLock<Result<PathBuf, String>> = OnceLock::new();
 
 #[cfg(unix)]
@@ -123,6 +131,7 @@ async fn run_mock_daemon_http(tokens: &[&str]) -> TestResult {
     }
 }
 
+#[cfg(unix)]
 fn create_dummy_gguf(name: &str) -> Result<PathBuf, std::io::Error> {
     let dir = std::env::temp_dir().join(format!("yali-gguf-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
@@ -215,6 +224,36 @@ async fn reuses_identical_llama_server_and_terminates_on_model_switch() -> TestR
 }
 
 #[cfg(unix)]
+#[tokio::test]
+async fn dropping_manager_kills_child_process_on_exit() -> TestResult {
+    let launcher = ensure_mock_launcher()?;
+    let model = create_dummy_gguf("drop-exit.gguf")?;
+    let spec = LlamaLaunchSpec::new(&model, 4096, None)?;
+
+    let url = {
+        let manager = LlamaServerManager::new(LlamaServerConfig {
+            binary_path: launcher,
+            startup_timeout: Duration::from_secs(5),
+            health_poll_interval: Duration::from_millis(25),
+            shutdown_timeout: Duration::from_secs(1),
+            extra_args: Vec::new(),
+        })?;
+        let started_url = manager
+            .ensure_running(spec, &CancellationToken::new())
+            .await?;
+        assert!(reqwest::get(format!("{started_url}/health")).await.is_ok());
+        started_url
+    };
+
+    for _ in 0..20 {
+        if reqwest::get(format!("{url}/health")).await.is_err() {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    Err("expected dropped LlamaServerManager to kill child process".into())
+}
+
 #[tokio::test]
 async fn unified_provider_routes_ollama_and_openai_endpoints() -> TestResult {
     let ollama_server = MockHttpServer::start(vec![

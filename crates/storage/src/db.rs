@@ -19,6 +19,17 @@ pub struct Database {
 
 impl Database {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StorageError> {
+        let path = path.as_ref();
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|err| {
+                CoreError::Storage(format!(
+                    "failed to create database directory {}: {err}",
+                    parent.display()
+                ))
+            })?;
+        }
         let conn = Connection::open(path)?;
         Self::from_connection(conn)
     }
@@ -64,8 +75,6 @@ impl Database {
         }
 
         let tx = self.conn.transaction()?;
-        // Use ON CONFLICT DO UPDATE rather than INSERT OR REPLACE so updating conversation
-        // metadata does not trigger ON DELETE CASCADE and wipe previously appended messages.
         tx.execute(
             "INSERT INTO conversations (
                 id, title, model_id, system_prompt, temperature, top_p,

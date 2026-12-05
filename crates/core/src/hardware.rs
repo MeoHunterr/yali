@@ -36,7 +36,6 @@ pub struct GpuDevice {
 }
 
 impl GpuDevice {
-    /// Validates GPU name and VRAM capacity bounds.
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.name.trim().is_empty() {
             return Err(CoreError::Validation(
@@ -73,7 +72,6 @@ impl HardwareProfile {
             .fold(0_u64, |acc, gpu| acc.saturating_add(gpu.free_vram_bytes))
     }
 
-    /// Validates system memory, CPU core count, and every reported GPU device.
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.available_system_ram_bytes > self.total_system_ram_bytes {
             return Err(CoreError::Validation(
@@ -101,7 +99,6 @@ pub struct OffloadPlan {
 }
 
 impl OffloadPlan {
-    /// Validates layer counts and full-VRAM fit consistency.
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.n_gpu_layers > self.total_layers {
             return Err(CoreError::Validation(

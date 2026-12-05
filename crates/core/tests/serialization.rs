@@ -169,7 +169,7 @@ fn app_commands_roundtrip_json() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-fn stream_events_and_inference_request_roundtrip_json() -> Result<(), Box<dyn Error>> {
+fn stream_events_roundtrip_json() -> Result<(), Box<dyn Error>> {
     let request_id = RequestId::new(7);
     let events = vec![
         StreamEvent::ReasoningDelta {
@@ -209,10 +209,14 @@ fn stream_events_and_inference_request_roundtrip_json() -> Result<(), Box<dyn Er
     let events_json = serde_json::to_string(&events)?;
     let decoded_events: Vec<StreamEvent> = serde_json::from_str(&events_json)?;
     assert_eq!(events, decoded_events);
+    Ok(())
+}
 
+#[test]
+fn inference_request_roundtrip_json() -> Result<(), Box<dyn Error>> {
     let conversation = sample_conversation()?;
     let request = InferenceRequest {
-        request_id,
+        request_id: RequestId::new(7),
         model: sample_model(),
         messages: conversation.messages,
         params: conversation.params,

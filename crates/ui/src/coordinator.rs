@@ -10,19 +10,55 @@ use yali_backend::{
     BackendConfig, EndpointConfig, LlamaServerConfig, MpscEventSink, UnifiedInferenceProvider,
 };
 use yali_core::{
-    BackendKind, CancellationToken, HardwareProbe, HardwareProfile, ModelDescriptor, OffloadPlan,
-    RequestId, StreamEvent,
+    BackendKind, CancellationToken, CoreError, HardwareProbe, HardwareProfile, InferenceProvider,
+    ModelDescriptor, OffloadPlan, RequestId, StreamEvent,
 };
 use yali_hardware::{SystemHardwareProbe, plan_offload};
 use yali_storage::SqliteRepository;
 
+use crate::coordinator_turns::InFlightTurn;
 use crate::message::{
     BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, StudioSettings, UiMessage,
 };
 
 pub(crate) const SETTINGS_KEY: &str = "studio_settings";
 pub(crate) const OFFLOAD_KEY: &str = "offload_plans";
-const MAX_COALESCED_DELTAS: usize = 64;
+
+pub struct CoordinatorHandle {
+    pub cmd_tx: mpsc::Sender<CoordinatorCommand>,
+    pub events_rx: futures_mpsc::Receiver<UiMessage>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl CoordinatorHandle {
+    pub async fn spawn_headless(
+        repo: SqliteRepository,
+        provider: Arc<dyn InferenceProvider>,
+    ) -> Result<Self, CoreError> {
+        let (cmd_tx, mut cmd_rx) = mpsc::channel(256);
+        let (stream_tx, mut stream_rx) = mpsc::channel(512);
+        let (output_tx, events_rx) = futures_mpsc::channel(256);
+        let sink = Arc::new(MpscEventSink::new(stream_tx));
+        let mut worker = CoordinatorWorker::new_headless(repo, provider, sink).await?;
+        let task = tokio::spawn(async move {
+            let mut output = output_tx;
+            worker
+                .run_loop(&mut cmd_rx, &mut stream_rx, &mut output)
+                .await;
+        });
+        Ok(Self {
+            cmd_tx,
+            events_rx,
+            task,
+        })
+    }
+}
+
+impl Drop for CoordinatorHandle {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
 
 pub fn subscription() -> Subscription<UiMessage> {
     Subscription::run(connect)
@@ -55,30 +91,33 @@ fn connect() -> impl futures::Stream<Item = UiMessage> {
             }
         };
 
-        loop {
-            tokio::select! {
-                biased;
-                Some(first_ev) = stream_rx.recv() => {
-                    worker.forward_coalesced_events(first_ev, &mut stream_rx, &mut output).await;
-                }
-                Some(cmd) = cmd_rx.recv() => {
-                    worker.handle_command(cmd, &mut output).await;
-                }
-                else => break,
-            }
-        }
-        let _ = worker.provider.shutdown().await;
+        worker
+            .run_loop(&mut cmd_rx, &mut stream_rx, &mut output)
+            .await;
     })
 }
 
 pub(crate) struct CoordinatorWorker {
     pub(crate) repo: SqliteRepository,
-    pub(crate) provider: UnifiedInferenceProvider,
+    pub(crate) provider: Arc<dyn InferenceProvider>,
+    pub(crate) unified_provider: Option<UnifiedInferenceProvider>,
     pub(crate) settings: StudioSettings,
     pub(crate) hardware: Option<HardwareProfile>,
     pub(crate) offload_plans: HashMap<String, OffloadPlan>,
     pub(crate) active_cancels: HashMap<RequestId, CancellationToken>,
+    pub(crate) in_flight_turns: HashMap<RequestId, InFlightTurn>,
     pub(crate) stream_sink: Arc<MpscEventSink>,
+}
+
+impl Drop for CoordinatorWorker {
+    fn drop(&mut self) {
+        for token in self.active_cancels.values() {
+            token.cancel();
+        }
+        if let Some(unified) = &self.unified_provider {
+            unified.llama_manager().kill_active_now();
+        }
+    }
 }
 
 impl CoordinatorWorker {
@@ -104,7 +143,8 @@ impl CoordinatorWorker {
             .and_then(Result::ok);
         seed_missing_offloads(&models, hardware.as_ref(), &mut offload_plans);
 
-        let provider = build_provider(&settings).map_err(|e| e.to_string())?;
+        let unified = build_provider(&settings).map_err(|e| e.to_string())?;
+        let provider: Arc<dyn InferenceProvider> = Arc::new(unified.clone());
         let snapshot = BootstrapSnapshot {
             conversations,
             models,
@@ -116,69 +156,64 @@ impl CoordinatorWorker {
             Self {
                 repo,
                 provider,
+                unified_provider: Some(unified),
                 settings,
                 hardware,
                 offload_plans,
                 active_cancels: HashMap::new(),
+                in_flight_turns: HashMap::new(),
                 stream_sink: sink,
             },
             snapshot,
         ))
     }
 
-    async fn forward_coalesced_events(
-        &mut self,
-        first: StreamEvent,
-        rx: &mut mpsc::Receiver<StreamEvent>,
-        output: &mut futures_mpsc::Sender<UiMessage>,
-    ) {
-        let mut pending = first;
-        // Drain queued chunks in a bounded batch so high-throughput streams merge adjacent text
-        // deltas without starving incoming cancellation or UI commands.
-        for _ in 0..MAX_COALESCED_DELTAS {
-            let Ok(next) = rx.try_recv() else {
-                break;
-            };
-            match (&mut pending, next) {
-                (
-                    StreamEvent::TokenDelta {
-                        request_id: r1,
-                        delta: d1,
-                    },
-                    StreamEvent::TokenDelta {
-                        request_id: r2,
-                        delta: d2,
-                    },
-                ) if *r1 == r2 => d1.push_str(&d2),
-                (
-                    StreamEvent::ReasoningDelta {
-                        request_id: r1,
-                        delta: d1,
-                    },
-                    StreamEvent::ReasoningDelta {
-                        request_id: r2,
-                        delta: d2,
-                    },
-                ) if *r1 == r2 => d1.push_str(&d2),
-                (_, other) => {
-                    self.prune_if_terminal(&pending);
-                    let _ = output.send(UiMessage::Stream(pending)).await;
-                    pending = other;
-                }
-            }
-        }
-        self.prune_if_terminal(&pending);
-        let _ = output.send(UiMessage::Stream(pending)).await;
+    async fn new_headless(
+        repo: SqliteRepository,
+        provider: Arc<dyn InferenceProvider>,
+        sink: Arc<MpscEventSink>,
+    ) -> Result<Self, CoreError> {
+        let settings = repo
+            .load_setting::<StudioSettings>(SETTINGS_KEY)
+            .await?
+            .unwrap_or_default();
+        let offload_plans = repo
+            .load_setting::<HashMap<String, OffloadPlan>>(OFFLOAD_KEY)
+            .await?
+            .unwrap_or_default();
+        Ok(Self {
+            repo,
+            provider,
+            unified_provider: None,
+            settings,
+            hardware: None,
+            offload_plans,
+            active_cancels: HashMap::new(),
+            in_flight_turns: HashMap::new(),
+            stream_sink: sink,
+        })
     }
 
-    fn prune_if_terminal(&mut self, event: &StreamEvent) {
-        if matches!(
-            event,
-            StreamEvent::Completed { .. }
-                | StreamEvent::Cancelled { .. }
-                | StreamEvent::Failed { .. }
-        ) {
-            self.active_cancels.remove(&event.request_id());
+    async fn run_loop(
+        &mut self,
+        cmd_rx: &mut mpsc::Receiver<CoordinatorCommand>,
+        stream_rx: &mut mpsc::Receiver<StreamEvent>,
+        output: &mut futures_mpsc::Sender<UiMessage>,
+    ) {
+        loop {
+            tokio::select! {
+                biased;
+                Some(first_ev) = stream_rx.recv() => {
+                    self.forward_coalesced_events(first_ev, stream_rx, output).await;
+                }
+                Some(cmd) = cmd_rx.recv() => {
+                    self.handle_command(cmd, output).await;
+                }
+                else => break,
+            }
+        }
+        if let Some(unified) = &self.unified_provider {
+            let _ = unified.shutdown().await;
         }
     }
 
@@ -299,13 +334,10 @@ fn seed_missing_offloads(
 }
 
 async fn open_repository() -> Result<SqliteRepository, String> {
-    if let Some(db_path) = resolve_database_path() {
-        if let Some(parent) = db_path.parent() {
-            let _ = tokio::fs::create_dir_all(parent).await;
-        }
-        if let Ok(repo) = SqliteRepository::connect(db_path).await {
-            return Ok(repo);
-        }
+    if let Some(db_path) = resolve_database_path()
+        && let Ok(repo) = SqliteRepository::connect(db_path).await
+    {
+        return Ok(repo);
     }
     SqliteRepository::open_in_memory().map_err(|e| e.to_string())
 }
@@ -337,7 +369,7 @@ fn resolve_database_path() -> Option<PathBuf> {
 
 pub(crate) fn build_provider(
     settings: &StudioSettings,
-) -> Result<UnifiedInferenceProvider, yali_core::CoreError> {
+) -> Result<UnifiedInferenceProvider, CoreError> {
     let mut openai = EndpointConfig::new(&settings.openai_url);
     if let Some(key) = &settings.openai_api_key {
         openai = openai.with_api_key(key);

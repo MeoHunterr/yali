@@ -93,6 +93,12 @@ pub(crate) fn handle_command(db: &mut Database, cmd: WorkerCommand) {
         WorkerCommand::SearchConversations { query, reply } => {
             let _ = reply.send(db.search_conversations(&query).map_err(Into::into));
         }
+        other => handle_registry_command(db, other),
+    }
+}
+
+fn handle_registry_command(db: &mut Database, cmd: WorkerCommand) {
+    match cmd {
         WorkerCommand::UpsertModel { model, reply } => {
             let _ = reply.send(db.upsert_model(&model).map_err(Into::into));
         }
@@ -124,5 +130,6 @@ pub(crate) fn handle_command(db: &mut Database, cmd: WorkerCommand) {
         WorkerCommand::SchemaVersion { reply } => {
             let _ = reply.send(db.schema_version().map_err(Into::into));
         }
+        _ => {}
     }
 }

@@ -33,7 +33,6 @@ pub struct GgufMetadata {
 }
 
 impl GgufMetadata {
-    /// Validates that required GGUF structural fields are present and non-zero.
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.architecture.trim().is_empty() {
             return Err(CoreError::Validation(
@@ -80,7 +79,6 @@ pub struct ModelDescriptor {
 }
 
 impl ModelDescriptor {
-    /// Validates descriptor identity, location, and optional GGUF metadata.
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.id.trim().is_empty() {
             return Err(CoreError::Validation(

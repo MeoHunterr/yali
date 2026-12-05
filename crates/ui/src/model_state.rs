@@ -1,10 +1,8 @@
-use yali_core::{AppCommand, BackendKind, GgufMetadata, HardwareProfile, OffloadPlan};
+use yali_core::{AppCommand, BackendKind};
+use yali_hardware::estimate_manual_offload;
 
 use crate::message::{CoordinatorCommand, RemoteBackendOption};
 use crate::state::AppState;
-
-const OS_VRAM_HEADROOM_BYTES: u64 = 512 * 1024 * 1024;
-const COMPUTE_BUFFER_BYTES: u64 = 256 * 1024 * 1024;
 
 impl AppState {
     pub(crate) fn apply_active_model(&mut self, model_id: String) {
@@ -64,12 +62,15 @@ impl AppState {
             .find(|m| m.id == model_id)
             .and_then(|m| m.gguf.as_ref());
         let context_length = metadata.map_or(4096, |m| m.context_length);
-        let previous = self.offload_plans.get(model_id).copied();
-        let plan = compute_manual_offload(
+        let fallback_layers = self
+            .offload_plans
+            .get(model_id)
+            .map_or(0, |p| p.total_layers);
+        let plan = estimate_manual_offload(
             metadata,
             self.hardware.as_ref(),
             context_length,
-            previous,
+            fallback_layers,
             n_gpu_layers,
         );
         self.offload_plans.insert(model_id.to_owned(), plan);
@@ -125,58 +126,5 @@ impl AppState {
             });
         }
         self.dispatch(CoordinatorCommand::DeleteModel { model_id });
-    }
-}
-
-pub(crate) fn compute_manual_offload(
-    metadata: Option<&GgufMetadata>,
-    hardware: Option<&HardwareProfile>,
-    context_length: u32,
-    previous: Option<OffloadPlan>,
-    requested_layers: u32,
-) -> OffloadPlan {
-    let total_layers = metadata
-        .map(|m| m.block_count)
-        .or_else(|| previous.map(|p| p.total_layers))
-        .unwrap_or(0);
-    let n_gpu_layers = requested_layers.min(total_layers);
-    let Some(meta) = metadata else {
-        return OffloadPlan {
-            n_gpu_layers,
-            total_layers,
-            estimated_vram_bytes: 0,
-            fits_entirely_in_vram: false,
-        };
-    };
-
-    // Match `yali_hardware::plan_offload` KV + weight layer estimation so slider adjustments stay consistent.
-    let denom = 12_u128.saturating_mul(u128::from(meta.block_count)).max(1);
-    let hidden_dim = (u128::from(meta.parameter_count) / denom).isqrt().max(512);
-    let kv_raw = 2_u128
-        .saturating_mul(hidden_dim)
-        .saturating_mul(u128::from(context_length.max(1)));
-    let kv_per_layer = u64::try_from(kv_raw).unwrap_or(u64::MAX);
-    let weight_per_layer = meta
-        .file_size_bytes
-        .div_ceil(u64::from(meta.block_count.max(1)));
-    let estimated_vram_bytes = match n_gpu_layers {
-        0 => 0,
-        n if n == total_layers => COMPUTE_BUFFER_BYTES
-            .saturating_add(meta.file_size_bytes)
-            .saturating_add(kv_per_layer.saturating_mul(u64::from(meta.block_count))),
-        n => COMPUTE_BUFFER_BYTES.saturating_add(
-            u64::from(n).saturating_mul(weight_per_layer.saturating_add(kv_per_layer)),
-        ),
-    };
-    let usable_vram = hardware.filter(|h| !h.gpus.is_empty()).map_or(0, |h| {
-        h.free_vram_bytes().saturating_sub(OS_VRAM_HEADROOM_BYTES)
-    });
-    OffloadPlan {
-        n_gpu_layers,
-        total_layers,
-        estimated_vram_bytes,
-        fits_entirely_in_vram: total_layers > 0
-            && n_gpu_layers == total_layers
-            && estimated_vram_bytes <= usable_vram,
     }
 }

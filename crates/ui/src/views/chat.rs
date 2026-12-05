@@ -238,6 +238,40 @@ fn render_assistant_card<'a>(
     viewer: &StudioMarkdownViewer<'a>,
 ) -> Element<'a, UiMessage> {
     let is_live = active_stream.is_some_and(|s| s.assistant_message_id == entry.message.id);
+    let mut items: Vec<Element<'a, UiMessage>> =
+        vec![render_assistant_header(entry, active_stream, is_live)];
+
+    if let Some(reasoning) = entry
+        .message
+        .reasoning_content
+        .as_deref()
+        .filter(|r| !r.is_empty())
+    {
+        items.push(render_reasoning_block(entry, reasoning, is_live));
+    }
+
+    if entry.message.content.is_empty() && is_live {
+        items.push(text("Generating…").size(13).color(theme::TEXT_MUTED).into());
+    } else if !entry.markdown.items().is_empty() {
+        items.push(markdown::view_with(
+            entry.markdown.items(),
+            md_settings,
+            viewer,
+        ));
+    }
+
+    container(column(items).spacing(theme::SPACE_SM))
+        .width(Fill)
+        .padding(theme::SPACE_MD)
+        .style(theme::assistant_card)
+        .into()
+}
+
+fn render_assistant_header<'a>(
+    entry: &'a MessageEntry,
+    active_stream: Option<&ActiveStream>,
+    is_live: bool,
+) -> Element<'a, UiMessage> {
     let badge_text = if let Some(s) = active_stream.filter(|_| is_live) {
         Some((format!("{:.1} tok/s", s.live_tps), theme::ACCENT))
     } else {
@@ -264,32 +298,7 @@ fn render_assistant_card<'a>(
                 .style(theme::pill_badge(tint)),
         );
     }
-
-    let mut items: Vec<Element<'a, UiMessage>> = vec![top_row.into()];
-    if let Some(reasoning) = entry
-        .message
-        .reasoning_content
-        .as_deref()
-        .filter(|r| !r.is_empty())
-    {
-        items.push(render_reasoning_block(entry, reasoning, is_live));
-    }
-
-    if entry.message.content.is_empty() && is_live {
-        items.push(text("Generating…").size(13).color(theme::TEXT_MUTED).into());
-    } else if !entry.markdown.items().is_empty() {
-        items.push(markdown::view_with(
-            entry.markdown.items(),
-            md_settings,
-            viewer,
-        ));
-    }
-
-    container(column(items).spacing(theme::SPACE_SM))
-        .width(Fill)
-        .padding(theme::SPACE_MD)
-        .style(theme::assistant_card)
-        .into()
+    top_row.into()
 }
 
 fn render_reasoning_block<'a>(

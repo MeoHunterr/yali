@@ -139,7 +139,6 @@ pub struct InferenceRequest {
 }
 
 impl InferenceRequest {
-    /// Validates request model, parameters, message history, and optional offload plan.
     pub fn validate(&self) -> Result<(), CoreError> {
         self.model.validate()?;
         self.params.validate()?;
@@ -203,7 +202,6 @@ impl CancellationToken {
     }
 }
 
-/// Future returned by [`CancellationToken::cancelled`].
 #[derive(Debug)]
 pub struct CancelledFuture {
     state: Arc<CancelState>,

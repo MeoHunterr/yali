@@ -3,12 +3,13 @@ use std::sync::Arc;
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
 use yali_core::{
-    AppCommand, CancellationToken, ChatMessage, Conversation, ConversationId, HardwareProbe,
-    InferenceProvider, InferenceRequest, MessageId, Role,
+    AppCommand, CancellationToken, ChatMessage, Conversation, ConversationId, EventSink,
+    HardwareProbe, InferenceRequest, MessageId, Role,
 };
 use yali_hardware::SystemHardwareProbe;
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY};
+use crate::coordinator_turns::InFlightTurn;
 use crate::message::{CoordinatorEvent, UiMessage};
 use crate::state::now_unix_ms;
 
@@ -148,11 +149,14 @@ impl CoordinatorWorker {
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("conversation not found: {conversation_id}"))?;
         let now = now_unix_ms().max(conv.updated_at_unix_ms);
-        let msg_id = MessageId::new(format!("msg-{now}-{}", request_id.as_u64()))
-            .map_err(|e| e.to_string())?;
+        let req_seq = request_id.as_u64();
+        let user_msg_id =
+            MessageId::new(format!("msg-user-{now}-{req_seq}")).map_err(|e| e.to_string())?;
+        let asst_msg_id =
+            MessageId::new(format!("msg-asst-{now}-{req_seq}")).map_err(|e| e.to_string())?;
         conv.messages.push(ChatMessage {
-            id: msg_id,
-            conversation_id,
+            id: user_msg_id,
+            conversation_id: conversation_id.clone(),
             role: Role::User,
             content,
             reasoning_content: None,
@@ -168,6 +172,10 @@ impl CoordinatorWorker {
             params: conv.params.clone(),
             offload_plan,
         };
+        self.in_flight_turns.insert(
+            request_id,
+            InFlightTurn::new(conversation_id, asst_msg_id, now.saturating_add(1)),
+        );
         self.start_stream(conv, request).await
     }
 
@@ -215,8 +223,8 @@ impl CoordinatorWorker {
         let cancel = CancellationToken::new();
         self.active_cancels
             .insert(request.request_id, cancel.clone());
-        let provider = self.provider.clone();
-        let sink = Arc::clone(&self.stream_sink);
+        let provider = Arc::clone(&self.provider);
+        let sink: Arc<dyn EventSink> = Arc::clone(&self.stream_sink) as Arc<dyn EventSink>;
         tokio::spawn(async move {
             let _ = provider.stream_chat(request, sink, cancel).await;
         });

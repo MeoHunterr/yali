@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 use iced::widget::text_editor;
 use yali_core::{
     AppCommand, ChatMessage, Conversation, ConversationId, GenerationParams, InferenceRequest,
@@ -10,11 +8,6 @@ use crate::message::{ActiveView, BootstrapSnapshot, CoordinatorCommand, Coordina
 use crate::state::{ActiveStream, AppState, MessageEntry, now_unix_ms};
 
 impl AppState {
-    pub(crate) fn active_model(&self) -> Option<&ModelDescriptor> {
-        let id = self.active_model_id.as_deref()?;
-        self.models.iter().find(|m| m.id == id)
-    }
-
     pub(crate) fn create_new_chat(&mut self) {
         let raw_id = self.next_unique_token("conv");
         let Ok(id) = ConversationId::new(raw_id) else {
@@ -100,7 +93,12 @@ impl AppState {
         if prompt.is_empty() {
             return;
         }
-        let Some(model) = self.active_model().cloned() else {
+        let Some(model) = self
+            .active_model_id
+            .as_deref()
+            .and_then(|id| self.models.iter().find(|m| m.id == id))
+            .cloned()
+        else {
             self.error_banner =
                 Some("Register and select a model before sending a prompt.".to_owned());
             return;
@@ -115,35 +113,23 @@ impl AppState {
         ) else {
             return;
         };
-        let Some((conv_for_storage, params, history)) = self.append_turn_messages(
-            &conv_id,
-            &model.id,
-            prompt,
-            user_id,
-            asst_id.clone(),
-            now_unix_ms(),
-        ) else {
+        let now = now_unix_ms();
+        let Some((conv_for_storage, params, messages)) =
+            self.append_turn_messages(&conv_id, &model.id, prompt, user_id, asst_id.clone(), now)
+        else {
             return;
         };
         let request_id = RequestId::new(self.allocate_request_seq());
         let offload_plan = self.offload_plans.get(&model.id).copied();
         self.composer_content = text_editor::Content::new();
         self.error_banner = None;
-        self.active_stream = Some(ActiveStream {
-            request_id,
-            conversation_id: conv_id,
-            assistant_message_id: asst_id,
-            started_at: Instant::now(),
-            first_token_at: None,
-            delta_chunks: 0,
-            live_tps: 0.0,
-        });
+        self.active_stream = Some(ActiveStream::new(request_id, conv_id, asst_id));
         self.dispatch(CoordinatorCommand::StartChatStream {
             conversation: Box::new(conv_for_storage),
             request: Box::new(InferenceRequest {
                 request_id,
                 model,
-                messages: history,
+                messages,
                 params,
                 offload_plan,
             }),
@@ -214,7 +200,7 @@ impl AppState {
 
     pub(crate) fn handle_coordinator_event(&mut self, event: CoordinatorEvent) {
         match event {
-            CoordinatorEvent::Ready(tx) => self.set_coordinator_sender(tx),
+            CoordinatorEvent::Ready(tx) => self.coordinator_tx = Some(tx),
             CoordinatorEvent::Bootstrapped(snapshot) => self.apply_bootstrap(snapshot),
             CoordinatorEvent::HardwareUpdated(profile) => self.hardware = Some(profile),
             CoordinatorEvent::ModelsUpdated {

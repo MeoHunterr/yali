@@ -109,7 +109,6 @@ impl SseParser {
                     found = Some((idx, next));
                     break;
                 }
-                // Hold a chunk-final `\r` until the next read so split `\r\n` does not emit a spurious blank line.
                 if !eof {
                     return Ok(None);
                 }

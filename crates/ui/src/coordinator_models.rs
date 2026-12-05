@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
@@ -87,8 +88,7 @@ impl CoordinatorWorker {
             .save_setting(SETTINGS_KEY, &self.settings)
             .await
             .map_err(|e| e.to_string())?;
-        let _ = self.provider.shutdown().await;
-        self.provider = build_provider(&self.settings).map_err(|e| e.to_string())?;
+        self.rebuild_unified_provider().await?;
 
         if let Some(model_id) = explicit_model_id.as_ref() {
             let descriptor = ModelDescriptor {
@@ -125,7 +125,11 @@ impl CoordinatorWorker {
         backend: BackendKind,
         allow_offline: bool,
     ) -> Result<Option<usize>, String> {
-        match self.provider.list_models_for(backend).await {
+        let list_res = match &self.unified_provider {
+            Some(unified) => unified.list_models_for(backend).await,
+            None => self.provider.list_models().await,
+        };
+        match list_res {
             Ok(discovered) => {
                 let count = discovered.len();
                 for model in discovered {
@@ -188,13 +192,16 @@ impl CoordinatorWorker {
             .save_setting(SETTINGS_KEY, &self.settings)
             .await
             .map_err(|e| e.to_string())?;
-        let _ = self.provider.shutdown().await;
-        self.provider = build_provider(&self.settings).map_err(|e| e.to_string())?;
-        let notice = match self
-            .provider
-            .health_check_for(BackendKind::LlamaServerLocal)
-            .await
-        {
+        self.rebuild_unified_provider().await?;
+        let health_res = match &self.unified_provider {
+            Some(unified) => {
+                unified
+                    .health_check_for(BackendKind::LlamaServerLocal)
+                    .await
+            }
+            None => self.provider.health_check().await,
+        };
+        let notice = match health_res {
             Ok(()) => "Saved llama-server path (binary verified)".to_owned(),
             Err(err) => format!("Saved llama-server path ({err})"),
         };
@@ -204,6 +211,16 @@ impl CoordinatorWorker {
                 notice,
             }))
             .await;
+        Ok(())
+    }
+
+    async fn rebuild_unified_provider(&mut self) -> Result<(), String> {
+        if let Some(unified) = &self.unified_provider {
+            let _ = unified.shutdown().await;
+        }
+        let next = build_provider(&self.settings).map_err(|e| e.to_string())?;
+        self.provider = Arc::new(next.clone());
+        self.unified_provider = Some(next);
         Ok(())
     }
 }
