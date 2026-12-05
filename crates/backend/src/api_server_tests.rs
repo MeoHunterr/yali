@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use yali_core::{
     ApiRequestLog, ApiServerConfig, BackendKind, CancellationToken, ChatMessage, ConversationId,
     CoreError, EventSink, GenerationParams, InferenceRequest, MessageId, ModelDescriptor,
-    OffloadPlan, RequestId, Role, StreamEvent,
+    RequestId, Role, StreamEvent,
 };
 
 use crate::api_server::LocalApiServer;
@@ -280,6 +280,8 @@ async fn chat_completions_proxies_non_streaming_json_roundtrip() -> TestResult {
 #[cfg(unix)]
 #[tokio::test]
 async fn chat_completions_starts_and_switches_gguf_models_on_demand() -> TestResult {
+    use yali_core::OffloadPlan;
+
     use crate::llama_process::{LlamaServerConfig, LlamaServerManager};
     use crate::process_tests::{create_dummy_gguf, ensure_mock_launcher};
 
