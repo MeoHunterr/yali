@@ -1,24 +1,16 @@
-use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::io::Write;
 use std::path::Path;
-use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use flate2::Compression;
-use flate2::write::GzEncoder;
-use yali_core::{
-    CoreError, EngineBackend, EngineInstallPhase, GpuDevice, GpuVendor, HardwareProfile,
-    StorageRepository, TargetOs,
-};
+use yali_core::{CoreError, EngineBackend, GpuDevice, GpuVendor, HardwareProfile, TargetOs};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 use crate::engine_installer::{
-    EngineInstaller, EngineInstallerConfig, GithubReleaseAsset, extract_engine_archive,
-    match_release_asset, sanitize_archive_path, sanitize_symlink_target,
+    GithubReleaseAsset, extract_engine_archive, match_release_asset, sanitize_archive_path,
+    sanitize_symlink_target,
 };
-use crate::mock_server::{MemoryStorage, MockHfServer, MockReply};
 
 type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
 
@@ -189,159 +181,171 @@ fn zip_extractor_rejects_traversal_and_extracts_companion_dlls() -> TestResult {
     Ok(())
 }
 
-fn build_mock_unix_tar_gz(version_text: &str) -> Result<Vec<u8>, std::io::Error> {
-    let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
-    {
-        let mut builder = tar::Builder::new(&mut enc);
-        let script = format!("#!/bin/sh\necho \"{version_text}\"\n");
-        let mut srv_hdr = tar::Header::new_gnu();
-        srv_hdr.set_size(script.len() as u64);
-        srv_hdr.set_mode(0o644);
-        srv_hdr.set_cksum();
-        builder.append_data(&mut srv_hdr, "build/bin/llama-server", script.as_bytes())?;
-
-        let lib_bytes = b"ELF-mock-libllama";
-        let mut lib_hdr = tar::Header::new_gnu();
-        lib_hdr.set_size(lib_bytes.len() as u64);
-        lib_hdr.set_mode(0o644);
-        lib_hdr.set_cksum();
-        builder.append_data(
-            &mut lib_hdr,
-            "build/bin/libllama.so.0.0.8123",
-            &lib_bytes[..],
-        )?;
-
-        let mut sym_hdr = tar::Header::new_gnu();
-        sym_hdr.set_entry_type(tar::EntryType::Symlink);
-        sym_hdr.set_size(0);
-        sym_hdr.set_mode(0o777);
-        sym_hdr.set_cksum();
-        builder.append_link(
-            &mut sym_hdr,
-            "build/bin/libllama.so.0",
-            "libllama.so.0.0.8123",
-        )?;
-        builder.finish()?;
-    }
-    enc.finish()
-}
-
 #[cfg(unix)]
-async fn start_mock_release_servers(
-    archive_bytes: Arc<Vec<u8>>,
-) -> Result<(MockHfServer, MockHfServer), std::io::Error> {
-    let asset_path = "/download/llama-b8123-bin-ubuntu-vulkan-x64.tar.gz";
-    let mut blob_routes = HashMap::new();
-    blob_routes.insert(
-        asset_path.to_owned(),
-        VecDeque::from([MockReply::RangeBlob {
-            data: Arc::clone(&archive_bytes),
-            chunk_size: 128,
-            chunk_delay: Duration::from_millis(2),
-        }]),
-    );
-    let blob_server = MockHfServer::start_routed(blob_routes).await?;
-
-    let release_json = serde_json::json!({
-        "tag_name": "b8123",
-        "assets": [
-            {
-                "name": "llama-b8123-bin-ubuntu-vulkan-x64.tar.gz",
-                "browser_download_url": format!("{}{asset_path}", blob_server.base_url),
-                "size": archive_bytes.len()
-            },
-            {
-                "name": "llama-b8123-bin-ubuntu-x64.tar.gz",
-                "browser_download_url": format!("{}/unused.tar.gz", blob_server.base_url),
-                "size": 512
-            }
-        ]
-    })
-    .to_string();
-
-    let mut api_routes = HashMap::new();
-    api_routes.insert(
-        "/repos/ggml-org/llama.cpp/releases/latest".to_owned(),
-        VecDeque::from([MockReply::Json {
-            status: "200 OK",
-            body: release_json,
-        }]),
-    );
-    let api_server = MockHfServer::start_routed(api_routes).await?;
-    Ok((blob_server, api_server))
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn installer_downloads_extracts_chmod_verifies_and_persists_binary_path() -> TestResult {
+mod unix_tests {
+    use std::collections::{HashMap, VecDeque};
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::Arc;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    let archive_bytes = Arc::new(build_mock_unix_tar_gz("version: 8123 (vulkan)")?);
-    let (_blob_srv, api_srv) = start_mock_release_servers(archive_bytes).await?;
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let install_root =
-        std::env::temp_dir().join(format!("yali-engine-inst-{}-{stamp}", std::process::id()));
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use yali_core::{EngineInstallPhase, GpuVendor, StorageRepository, TargetOs};
 
-    let storage: Arc<dyn StorageRepository> = Arc::new(MemoryStorage::default());
-    let installer = EngineInstaller::new(
-        EngineInstallerConfig {
-            releases_url: format!(
-                "{}/repos/ggml-org/llama.cpp/releases/latest",
-                api_srv.base_url
-            ),
-            install_root: install_root.clone(),
-            progress_interval: Duration::from_millis(1),
-            verify_timeout: Duration::from_secs(5),
-            target_os: TargetOs::Linux,
-        },
-        Arc::clone(&storage),
-    )?;
-    let mut rx = installer.subscribe();
-    let gpu_hw = hw_with_gpu(GpuVendor::Amd, "Radeon RX 7800 XT");
-    let installed_bin = installer.install(Some(&gpu_hw), None).await?;
+    use super::{TestResult, hw_with_gpu};
+    use crate::engine_installer::{EngineInstaller, EngineInstallerConfig};
+    use crate::mock_server::{MemoryStorage, MockHfServer, MockReply};
 
-    assert!(installed_bin.is_file());
-    assert_eq!(
-        std::fs::metadata(&installed_bin)?.permissions().mode() & 0o777,
-        0o755
-    );
-    assert!(
-        installed_bin
-            .parent()
-            .ok_or("missing parent")?
-            .join("libllama.so.0")
-            .exists()
-    );
-    assert_eq!(
-        storage.load_llama_binary_path()?.as_deref(),
-        installed_bin.to_str()
-    );
+    fn build_mock_unix_tar_gz(version_text: &str) -> Result<Vec<u8>, std::io::Error> {
+        let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
+        {
+            let mut builder = tar::Builder::new(&mut enc);
+            let script = format!("#!/bin/sh\necho \"{version_text}\"\n");
+            let mut srv_hdr = tar::Header::new_gnu();
+            srv_hdr.set_size(script.len() as u64);
+            srv_hdr.set_mode(0o644);
+            srv_hdr.set_cksum();
+            builder.append_data(&mut srv_hdr, "build/bin/llama-server", script.as_bytes())?;
 
-    let recorded_api = api_srv.recorded().await;
-    assert_eq!(
-        (
-            recorded_api.len(),
-            recorded_api[0].header("user-agent"),
-            recorded_api[0].header("accept")
-        ),
-        (
-            1,
-            Some(crate::YALI_USER_AGENT),
-            Some("application/vnd.github+json")
-        )
-    );
+            let lib_bytes = b"ELF-mock-libllama";
+            let mut lib_hdr = tar::Header::new_gnu();
+            lib_hdr.set_size(lib_bytes.len() as u64);
+            lib_hdr.set_mode(0o644);
+            lib_hdr.set_cksum();
+            builder.append_data(
+                &mut lib_hdr,
+                "build/bin/libllama.so.0.0.8123",
+                &lib_bytes[..],
+            )?;
 
-    let mut phases = Vec::new();
-    while let Ok(ev) = rx.try_recv() {
-        phases.push(ev.phase);
-        if ev.phase == EngineInstallPhase::Completed {
-            assert_eq!(ev.version_output.as_deref(), Some("version: 8123 (vulkan)"));
+            let mut sym_hdr = tar::Header::new_gnu();
+            sym_hdr.set_entry_type(tar::EntryType::Symlink);
+            sym_hdr.set_size(0);
+            sym_hdr.set_mode(0o777);
+            sym_hdr.set_cksum();
+            builder.append_link(
+                &mut sym_hdr,
+                "build/bin/libllama.so.0",
+                "libllama.so.0.0.8123",
+            )?;
+            builder.finish()?;
         }
+        enc.finish()
     }
-    assert!(
-        phases.contains(&EngineInstallPhase::Downloading)
-            && phases.contains(&EngineInstallPhase::Completed)
-    );
-    let _ = std::fs::remove_dir_all(&install_root);
-    Ok(())
+
+    async fn start_mock_release_servers(
+        archive_bytes: Arc<Vec<u8>>,
+    ) -> Result<(MockHfServer, MockHfServer), std::io::Error> {
+        let asset_path = "/download/llama-b8123-bin-ubuntu-vulkan-x64.tar.gz";
+        let mut blob_routes = HashMap::new();
+        blob_routes.insert(
+            asset_path.to_owned(),
+            VecDeque::from([MockReply::RangeBlob {
+                data: Arc::clone(&archive_bytes),
+                chunk_size: 128,
+                chunk_delay: Duration::from_millis(2),
+            }]),
+        );
+        let blob_server = MockHfServer::start_routed(blob_routes).await?;
+
+        let release_json = serde_json::json!({
+            "tag_name": "b8123",
+            "assets": [
+                {
+                    "name": "llama-b8123-bin-ubuntu-vulkan-x64.tar.gz",
+                    "browser_download_url": format!("{}{asset_path}", blob_server.base_url),
+                    "size": archive_bytes.len()
+                },
+                {
+                    "name": "llama-b8123-bin-ubuntu-x64.tar.gz",
+                    "browser_download_url": format!("{}/unused.tar.gz", blob_server.base_url),
+                    "size": 512
+                }
+            ]
+        })
+        .to_string();
+
+        let mut api_routes = HashMap::new();
+        api_routes.insert(
+            "/repos/ggml-org/llama.cpp/releases/latest".to_owned(),
+            VecDeque::from([MockReply::Json {
+                status: "200 OK",
+                body: release_json,
+            }]),
+        );
+        let api_server = MockHfServer::start_routed(api_routes).await?;
+        Ok((blob_server, api_server))
+    }
+
+    #[tokio::test]
+    async fn installer_downloads_extracts_chmod_verifies_and_persists_binary_path() -> TestResult {
+        let archive_bytes = Arc::new(build_mock_unix_tar_gz("version: 8123 (vulkan)")?);
+        let (_blob_srv, api_srv) = start_mock_release_servers(archive_bytes).await?;
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        let install_root =
+            std::env::temp_dir().join(format!("yali-engine-inst-{}-{stamp}", std::process::id()));
+
+        let storage: Arc<dyn StorageRepository> = Arc::new(MemoryStorage::default());
+        let installer = EngineInstaller::new(
+            EngineInstallerConfig {
+                releases_url: format!(
+                    "{}/repos/ggml-org/llama.cpp/releases/latest",
+                    api_srv.base_url
+                ),
+                install_root: install_root.clone(),
+                progress_interval: Duration::from_millis(1),
+                verify_timeout: Duration::from_secs(5),
+                target_os: TargetOs::Linux,
+            },
+            Arc::clone(&storage),
+        )?;
+        let mut rx = installer.subscribe();
+        let gpu_hw = hw_with_gpu(GpuVendor::Amd, "Radeon RX 7800 XT");
+        let installed_bin = installer.install(Some(&gpu_hw), None).await?;
+
+        assert!(installed_bin.is_file());
+        assert_eq!(
+            std::fs::metadata(&installed_bin)?.permissions().mode() & 0o777,
+            0o755
+        );
+        assert!(
+            installed_bin
+                .parent()
+                .ok_or("missing parent")?
+                .join("libllama.so.0")
+                .exists()
+        );
+        assert_eq!(
+            storage.load_llama_binary_path()?.as_deref(),
+            installed_bin.to_str()
+        );
+
+        let recorded_api = api_srv.recorded().await;
+        assert_eq!(
+            (
+                recorded_api.len(),
+                recorded_api[0].header("user-agent"),
+                recorded_api[0].header("accept")
+            ),
+            (
+                1,
+                Some(crate::YALI_USER_AGENT),
+                Some("application/vnd.github+json")
+            )
+        );
+
+        let mut phases = Vec::new();
+        while let Ok(ev) = rx.try_recv() {
+            phases.push(ev.phase);
+            if ev.phase == EngineInstallPhase::Completed {
+                assert_eq!(ev.version_output.as_deref(), Some("version: 8123 (vulkan)"));
+            }
+        }
+        assert!(
+            phases.contains(&EngineInstallPhase::Downloading)
+                && phases.contains(&EngineInstallPhase::Completed)
+        );
+        let _ = std::fs::remove_dir_all(&install_root);
+        Ok(())
+    }
 }

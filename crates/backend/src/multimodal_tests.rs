@@ -5,12 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-#[cfg(unix)]
-use yali_core::EventSink;
 use yali_core::{
-    BackendKind, CancellationToken, ChatMessage, ConversationId, GenerationParams, ImageAttachment,
-    InferenceProvider, InferenceRequest, MessageId, ModelDescriptor, RequestId, Role, StreamEvent,
+    BackendKind, ChatMessage, ConversationId, GenerationParams, ImageAttachment, InferenceRequest,
+    MessageId, ModelDescriptor, RequestId, Role,
 };
+#[cfg(unix)]
+use yali_core::{CancellationToken, EventSink, InferenceProvider, StreamEvent};
 
 #[cfg(unix)]
 use crate::http_client::bounded_event_channel;

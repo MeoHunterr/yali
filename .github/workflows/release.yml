@@ -46,7 +46,7 @@ jobs:
       - name: Cache appimagetool
         uses: actions/cache@v4
         with:
-          path: ~/.cache/yali-packaging
+          path: target/tools
           key: appimagetool-x86_64-v1
 
       - name: Check formatting

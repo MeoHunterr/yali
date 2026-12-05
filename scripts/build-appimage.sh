@@ -11,7 +11,7 @@ DIST_DIR="${REPO_ROOT}/dist"
 OUTPUT_APPIMAGE="${DIST_DIR}/Yali-x86_64.AppImage"
 OUTPUT_SHA256="${OUTPUT_APPIMAGE}.sha256"
 
-CACHE_DIR="${APPIMAGETOOL_CACHE_DIR:-${XDG_CACHE_HOME:-${HOME}/.cache}/yali-packaging}"
+CACHE_DIR="${APPIMAGETOOL_CACHE_DIR:-${REPO_ROOT}/target/tools}"
 APPIMAGETOOL_BIN="${CACHE_DIR}/appimagetool-x86_64.AppImage"
 APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
 
@@ -50,6 +50,9 @@ fi
 if [[ -f "${APPDIR}/${APP_ID}.png" ]]; then
   mkdir -p "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
   install -m 0644 "${APPDIR}/${APP_ID}.png" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/${APP_ID}.png"
+  ln -sf "${APP_ID}.png" "${APPDIR}/.DirIcon"
+else
+  ln -sf "${APP_ID}.svg" "${APPDIR}/.DirIcon"
 fi
 
 install -m 0644 "${PACKAGING_DIR}/${APP_ID}.metainfo.xml" "${APPDIR}/usr/share/metainfo/${APP_ID}.metainfo.xml"
