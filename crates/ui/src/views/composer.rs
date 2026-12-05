@@ -32,10 +32,10 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
 fn render_toolbar(state: &AppState) -> Element<'_, UiMessage> {
     let choices = state.model_choices();
     let selector: Element<'_, UiMessage> = if choices.is_empty() {
-        button(text("+ Configure Models").size(12))
+        button(text("+ Find / Add Models").size(12))
             .padding([6, 10])
             .style(theme::subtle_button)
-            .on_press(UiMessage::SwitchView(ActiveView::Models))
+            .on_press(UiMessage::SwitchView(ActiveView::ModelSearch))
             .into()
     } else {
         pick_list(

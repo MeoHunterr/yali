@@ -1,6 +1,7 @@
 use iced::theme::Palette;
 use iced::widget::{
-    button, container, markdown, pick_list, scrollable, slider, text_editor, text_input,
+    button, container, markdown, pick_list, progress_bar, scrollable, slider, text_editor,
+    text_input,
 };
 use iced::{Background, Color, Font, Padding, Shadow, Theme, border, color};
 
@@ -346,5 +347,13 @@ pub fn studio_scrollable(_theme: &Theme, _status: scrollable::Status) -> scrolla
             shadow: Shadow::default(),
             icon: TEXT_PRIMARY,
         },
+    }
+}
+
+pub fn studio_progress_bar(tint: Color) -> impl Fn(&Theme) -> progress_bar::Style {
+    move |_theme: &Theme| progress_bar::Style {
+        background: Background::Color(BG_ELEVATED),
+        bar: Background::Color(tint),
+        border: border::rounded(4.0),
     }
 }

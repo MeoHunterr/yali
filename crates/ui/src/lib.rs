@@ -1,7 +1,9 @@
 pub mod coordinator;
+mod coordinator_hub;
 mod coordinator_models;
 mod coordinator_ops;
 mod coordinator_turns;
+pub mod hub_state;
 pub mod message;
 mod model_state;
 pub mod state;
@@ -10,6 +12,8 @@ pub mod theme;
 mod transitions;
 pub mod views;
 
+#[cfg(test)]
+mod hub_state_tests;
 #[cfg(test)]
 mod state_tests;
 

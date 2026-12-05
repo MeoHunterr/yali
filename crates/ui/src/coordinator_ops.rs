@@ -65,6 +65,24 @@ impl CoordinatorWorker {
                 self.dispatch_core_send(request_id, conversation_id, model_id, content)
                     .await
             }
+            other => self.handle_hub_core_command(other).await,
+        }
+    }
+
+    async fn handle_hub_core_command(&self, cmd: AppCommand) -> Result<(), String> {
+        match cmd {
+            AppCommand::SearchHub { query } => {
+                self.dispatch_hub_search(query);
+                Ok(())
+            }
+            AppCommand::InspectHubModel { repo_id } => {
+                self.dispatch_hub_inspect(repo_id);
+                Ok(())
+            }
+            AppCommand::PauseDownload { download_id } => self.pause_download(download_id).await,
+            AppCommand::ResumeDownload { download_id } => self.resume_download(download_id).await,
+            AppCommand::CancelDownload { download_id } => self.cancel_download(download_id).await,
+            _ => Ok(()),
         }
     }
 

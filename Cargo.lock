@@ -4992,6 +4992,7 @@ dependencies = [
  "yali-backend",
  "yali-core",
  "yali-hardware",
+ "yali-hub",
  "yali-storage",
 ]
 

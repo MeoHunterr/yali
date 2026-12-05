@@ -16,6 +16,7 @@ tracing-subscriber.workspace = true
 yali-backend.workspace = true
 yali-core.workspace = true
 yali-hardware.workspace = true
+yali-hub.workspace = true
 yali-storage.workspace = true
 
 [lints]

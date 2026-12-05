@@ -201,7 +201,7 @@ impl AppState {
     pub(crate) fn handle_coordinator_event(&mut self, event: CoordinatorEvent) {
         match event {
             CoordinatorEvent::Ready(tx) => self.coordinator_tx = Some(tx),
-            CoordinatorEvent::Bootstrapped(snapshot) => self.apply_bootstrap(snapshot),
+            CoordinatorEvent::Bootstrapped(snapshot) => self.apply_bootstrap(*snapshot),
             CoordinatorEvent::HardwareUpdated(profile) => self.hardware = Some(profile),
             CoordinatorEvent::ModelsUpdated {
                 models,
@@ -242,8 +242,11 @@ impl AppState {
                 self.status_notice = Some(notice);
             }
             CoordinatorEvent::Error(err) => {
+                self.hub.search_loading = false;
+                self.hub.details_loading = false;
                 self.error_banner = Some(err);
             }
+            other => self.handle_hub_coordinator_event(other),
         }
     }
 
@@ -252,6 +255,11 @@ impl AppState {
         self.models = snapshot.models;
         self.offload_plans = snapshot.offload_plans.into_iter().collect();
         self.hardware = snapshot.hardware;
+        self.hub.downloads = snapshot.downloads;
+        self.hub.hf_token_configured = snapshot.hf_token.is_some();
+        self.hf_token_input = snapshot.hf_token.unwrap_or_default();
+        self.default_models_dir_input
+            .clone_from(&snapshot.settings.default_models_dir);
         self.llama_binary_input
             .clone_from(&snapshot.settings.llama_binary_path);
         self.remote_url_input

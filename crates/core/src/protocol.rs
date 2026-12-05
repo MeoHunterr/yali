@@ -8,8 +8,10 @@ use std::task::{Context, Poll, Waker};
 use serde::{Deserialize, Serialize};
 
 use crate::chat::{ChatMessage, ConversationId, GenerationParams, TokenMetrics};
+use crate::download::DownloadId;
 use crate::error::CoreError;
 use crate::hardware::OffloadPlan;
+use crate::hub::HubSearchQuery;
 use crate::model::{BackendKind, ModelDescriptor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -86,6 +88,21 @@ pub enum AppCommand {
         model_id: String,
     },
     ProbeHardware,
+    SearchHub {
+        query: HubSearchQuery,
+    },
+    InspectHubModel {
+        repo_id: String,
+    },
+    PauseDownload {
+        download_id: DownloadId,
+    },
+    ResumeDownload {
+        download_id: DownloadId,
+    },
+    CancelDownload {
+        download_id: DownloadId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

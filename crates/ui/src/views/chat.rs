@@ -128,10 +128,10 @@ fn render_header(state: &AppState) -> Element<'_, UiMessage> {
                 .color(theme::TEXT_PRIMARY),
             space::horizontal(),
             speed_badge,
-            button(text("Models & Settings").size(12))
+            button(text("Model Search").size(12))
                 .padding([5, 10])
                 .style(theme::subtle_button)
-                .on_press(UiMessage::SwitchView(ActiveView::Models)),
+                .on_press(UiMessage::SwitchView(ActiveView::ModelSearch)),
         ]
         .spacing(theme::SPACE_SM)
         .align_y(Center),

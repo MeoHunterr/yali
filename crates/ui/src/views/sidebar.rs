@@ -37,24 +37,16 @@ fn render_top_controls(state: &AppState) -> Element<'_, UiMessage> {
         weight: font::Weight::Bold,
         ..Font::default()
     };
-    let (toggle_target, toggle_label) = match state.active_view {
-        ActiveView::Chat => (
-            ActiveView::Models,
-            format!("Models ({})", state.models.len()),
-        ),
-        ActiveView::Models => (ActiveView::Chat, "Chat".to_owned()),
-    };
-
     let brand_row = row![
-        text("YALI")
-            .size(16)
+        text("Conversations")
+            .size(15)
             .font(bold_font)
             .color(theme::TEXT_PRIMARY),
         space::horizontal(),
-        button(text(toggle_label).size(12))
-            .padding([5, 10])
+        button(text!("Models ({})", state.models.len()).size(11.5))
+            .padding([4, 9])
             .style(theme::subtle_button)
-            .on_press(UiMessage::SwitchView(toggle_target)),
+            .on_press(UiMessage::SwitchView(ActiveView::Library)),
     ]
     .align_y(Center);
 

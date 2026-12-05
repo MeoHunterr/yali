@@ -11,6 +11,7 @@ use yali_core::{
 };
 
 use crate::coordinator;
+use crate::hub_state::HubState;
 use crate::message::{
     ActiveView, CoordinatorCommand, ModelChoice, RemoteBackendOption, StudioSettings, UiMessage,
 };
@@ -89,6 +90,9 @@ pub struct AppState {
     pub remote_url_input: String,
     pub remote_api_key_input: String,
     pub remote_model_id_input: String,
+    pub hf_token_input: String,
+    pub default_models_dir_input: String,
+    pub hub: HubState,
     pub(crate) coordinator_tx: Option<mpsc::Sender<CoordinatorCommand>>,
     next_id_seq: u64,
 }
@@ -112,6 +116,9 @@ impl Default for AppState {
             remote_url_input: settings.ollama_url.clone(),
             remote_api_key_input: String::new(),
             remote_model_id_input: String::new(),
+            hf_token_input: String::new(),
+            default_models_dir_input: settings.default_models_dir.clone(),
+            hub: HubState::default(),
             settings,
             composer_content: text_editor::Content::new(),
             active_stream: None,
@@ -256,6 +263,9 @@ impl AppState {
                 self.apply_active_model(choice.id);
                 Task::none()
             }
+            msg @ (UiMessage::HubSearchQueryChanged(_) | UiMessage::HubCopyRepoId(_)) => {
+                self.handle_hub_task_message(msg)
+            }
             other => {
                 self.handle_sync_message(other);
                 Task::none()
@@ -265,7 +275,7 @@ impl AppState {
 
     fn handle_sync_message(&mut self, message: UiMessage) {
         match message {
-            UiMessage::SwitchView(view) => self.active_view = view,
+            UiMessage::SwitchView(view) => self.switch_view(view),
             UiMessage::NewChat => self.create_new_chat(),
             UiMessage::SelectConversation(id) => self.select_conversation(id),
             UiMessage::DeleteConversation(id) => self.delete_conversation(id),
@@ -336,7 +346,9 @@ impl AppState {
             UiMessage::DeleteModel(model_id) => self.remove_model(model_id),
             UiMessage::Coordinator(ev) => self.handle_coordinator_event(ev),
             UiMessage::Stream(ev) => self.handle_stream_event(ev),
-            _ => {}
+            other => {
+                let _ = self.handle_hub_task_message(other);
+            }
         }
     }
 

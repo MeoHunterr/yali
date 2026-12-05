@@ -1,21 +1,23 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
 use iced::{Subscription, stream};
 use tokio::sync::mpsc;
-use yali_backend::{
-    BackendConfig, EndpointConfig, LlamaServerConfig, MpscEventSink, UnifiedInferenceProvider,
-};
+use yali_backend::{MpscEventSink, UnifiedInferenceProvider};
 use yali_core::{
-    BackendKind, CancellationToken, CoreError, HardwareProbe, HardwareProfile, InferenceProvider,
-    ModelDescriptor, OffloadPlan, RequestId, StreamEvent,
+    CancellationToken, CoreError, HardwareProbe, HardwareProfile, InferenceProvider, OffloadPlan,
+    RequestId, StreamEvent,
 };
-use yali_hardware::{SystemHardwareProbe, plan_offload};
+use yali_hardware::SystemHardwareProbe;
+use yali_hub::{DownloadManager, HubClient};
 use yali_storage::SqliteRepository;
 
+use crate::coordinator_hub::{init_hub_services, spawn_download_event_bridge};
+use crate::coordinator_models::{
+    build_provider, load_bootstrap_repo_data, open_repository, seed_missing_offloads,
+};
 use crate::coordinator_turns::InFlightTurn;
 use crate::message::{
     BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, StudioSettings, UiMessage,
@@ -37,13 +39,14 @@ impl CoordinatorHandle {
     ) -> Result<Self, CoreError> {
         let (cmd_tx, mut cmd_rx) = mpsc::channel(256);
         let (stream_tx, mut stream_rx) = mpsc::channel(512);
+        let (hub_tx, mut hub_rx) = mpsc::channel(256);
         let (output_tx, events_rx) = futures_mpsc::channel(256);
         let sink = Arc::new(MpscEventSink::new(stream_tx));
-        let mut worker = CoordinatorWorker::new_headless(repo, provider, sink).await?;
+        let mut worker = CoordinatorWorker::new_headless(repo, provider, sink, hub_tx).await?;
         let task = tokio::spawn(async move {
             let mut output = output_tx;
             worker
-                .run_loop(&mut cmd_rx, &mut stream_rx, &mut output)
+                .run_loop(&mut cmd_rx, &mut stream_rx, &mut hub_rx, &mut output)
                 .await;
         });
         Ok(Self {
@@ -72,13 +75,14 @@ fn connect() -> impl futures::Stream<Item = UiMessage> {
             .await;
 
         let (stream_tx, mut stream_rx) = mpsc::channel(512);
+        let (hub_tx, mut hub_rx) = mpsc::channel(256);
         let sink: Arc<MpscEventSink> = Arc::new(MpscEventSink::new(stream_tx));
 
-        let mut worker = match CoordinatorWorker::bootstrap(sink).await {
+        let mut worker = match CoordinatorWorker::bootstrap(sink, hub_tx).await {
             Ok((worker, snapshot)) => {
                 let _ = output
                     .send(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
-                        snapshot,
+                        Box::new(snapshot),
                     )))
                     .await;
                 worker
@@ -92,7 +96,7 @@ fn connect() -> impl futures::Stream<Item = UiMessage> {
         };
 
         worker
-            .run_loop(&mut cmd_rx, &mut stream_rx, &mut output)
+            .run_loop(&mut cmd_rx, &mut stream_rx, &mut hub_rx, &mut output)
             .await;
     })
 }
@@ -107,6 +111,9 @@ pub(crate) struct CoordinatorWorker {
     pub(crate) active_cancels: HashMap<RequestId, CancellationToken>,
     pub(crate) in_flight_turns: HashMap<RequestId, InFlightTurn>,
     pub(crate) stream_sink: Arc<MpscEventSink>,
+    pub(crate) hub_client: HubClient,
+    pub(crate) download_manager: DownloadManager,
+    pub(crate) hub_events_tx: mpsc::Sender<CoordinatorEvent>,
 }
 
 impl Drop for CoordinatorWorker {
@@ -121,27 +128,30 @@ impl Drop for CoordinatorWorker {
 }
 
 impl CoordinatorWorker {
-    async fn bootstrap(sink: Arc<MpscEventSink>) -> Result<(Self, BootstrapSnapshot), String> {
+    async fn bootstrap(
+        sink: Arc<MpscEventSink>,
+        hub_events_tx: mpsc::Sender<CoordinatorEvent>,
+    ) -> Result<(Self, BootstrapSnapshot), String> {
         let repo = open_repository().await?;
-        let settings = repo
-            .load_setting::<StudioSettings>(SETTINGS_KEY)
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        let mut offload_plans = repo
-            .load_setting::<HashMap<String, OffloadPlan>>(OFFLOAD_KEY)
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_default();
-        let conversations = repo.list_conversations().await.unwrap_or_default();
-        let models = repo.list_models().await.unwrap_or_default();
+        let (settings, mut offload_plans, conversations, models, hf_token) =
+            load_bootstrap_repo_data(&repo).await;
         let hardware = tokio::task::spawn_blocking(|| SystemHardwareProbe.probe())
             .await
             .ok()
             .and_then(Result::ok);
         seed_missing_offloads(&models, hardware.as_ref(), &mut offload_plans);
+
+        let (hub_client, download_manager) =
+            init_hub_services(&repo, hf_token.clone()).map_err(|e| e.to_string())?;
+        let downloads = download_manager
+            .restore_persisted()
+            .await
+            .unwrap_or_default();
+        spawn_download_event_bridge(
+            download_manager.subscribe(),
+            hub_events_tx.clone(),
+            hardware.clone(),
+        );
 
         let unified = build_provider(&settings).map_err(|e| e.to_string())?;
         let provider: Arc<dyn InferenceProvider> = Arc::new(unified.clone());
@@ -151,27 +161,31 @@ impl CoordinatorWorker {
             offload_plans: offload_plans.iter().map(|(k, v)| (k.clone(), *v)).collect(),
             hardware: hardware.clone(),
             settings: settings.clone(),
+            downloads,
+            hf_token,
         };
-        Ok((
-            Self {
-                repo,
-                provider,
-                unified_provider: Some(unified),
-                settings,
-                hardware,
-                offload_plans,
-                active_cancels: HashMap::new(),
-                in_flight_turns: HashMap::new(),
-                stream_sink: sink,
-            },
-            snapshot,
-        ))
+        let worker = Self {
+            repo,
+            provider,
+            unified_provider: Some(unified),
+            settings,
+            hardware,
+            offload_plans,
+            active_cancels: HashMap::new(),
+            in_flight_turns: HashMap::new(),
+            stream_sink: sink,
+            hub_client,
+            download_manager,
+            hub_events_tx,
+        };
+        Ok((worker, snapshot))
     }
 
     async fn new_headless(
         repo: SqliteRepository,
         provider: Arc<dyn InferenceProvider>,
         sink: Arc<MpscEventSink>,
+        hub_events_tx: mpsc::Sender<CoordinatorEvent>,
     ) -> Result<Self, CoreError> {
         let settings = repo
             .load_setting::<StudioSettings>(SETTINGS_KEY)
@@ -181,6 +195,7 @@ impl CoordinatorWorker {
             .load_setting::<HashMap<String, OffloadPlan>>(OFFLOAD_KEY)
             .await?
             .unwrap_or_default();
+        let (hub_client, download_manager) = init_hub_services(&repo, None)?;
         Ok(Self {
             repo,
             provider,
@@ -191,6 +206,9 @@ impl CoordinatorWorker {
             active_cancels: HashMap::new(),
             in_flight_turns: HashMap::new(),
             stream_sink: sink,
+            hub_client,
+            download_manager,
+            hub_events_tx,
         })
     }
 
@@ -198,6 +216,7 @@ impl CoordinatorWorker {
         &mut self,
         cmd_rx: &mut mpsc::Receiver<CoordinatorCommand>,
         stream_rx: &mut mpsc::Receiver<StreamEvent>,
+        hub_rx: &mut mpsc::Receiver<CoordinatorEvent>,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) {
         loop {
@@ -205,6 +224,9 @@ impl CoordinatorWorker {
                 biased;
                 Some(first_ev) = stream_rx.recv() => {
                     self.forward_coalesced_events(first_ev, stream_rx, output).await;
+                }
+                Some(hub_ev) = hub_rx.recv() => {
+                    self.forward_hub_event(hub_ev, output).await;
                 }
                 Some(cmd) = cmd_rx.recv() => {
                     self.handle_command(cmd, output).await;
@@ -254,6 +276,21 @@ impl CoordinatorWorker {
                 conversation,
                 request,
             } => self.start_stream(*conversation, *request).await,
+            CoordinatorCommand::StartHubDownload {
+                download_id,
+                summary,
+                option,
+            } => {
+                self.start_hub_download(download_id, *summary, *option)
+                    .await
+            }
+            CoordinatorCommand::SaveHubSettings {
+                hf_token,
+                default_models_dir,
+            } => {
+                self.save_hub_settings(hf_token, default_models_dir, output)
+                    .await
+            }
             other => self.execute_registry_command(other, output).await,
         }
     }
@@ -309,79 +346,4 @@ impl CoordinatorWorker {
             _ => Ok(()),
         }
     }
-}
-
-fn seed_missing_offloads(
-    models: &[ModelDescriptor],
-    hardware: Option<&HardwareProfile>,
-    offload_plans: &mut HashMap<String, OffloadPlan>,
-) {
-    for model in models {
-        if let Some(gguf) = &model.gguf
-            && !offload_plans.contains_key(&model.id)
-        {
-            let computed = hardware
-                .and_then(|hw| plan_offload(hw, gguf, gguf.context_length).ok())
-                .unwrap_or(OffloadPlan {
-                    n_gpu_layers: 0,
-                    total_layers: gguf.block_count,
-                    estimated_vram_bytes: 0,
-                    fits_entirely_in_vram: false,
-                });
-            offload_plans.insert(model.id.clone(), computed);
-        }
-    }
-}
-
-async fn open_repository() -> Result<SqliteRepository, String> {
-    if let Some(db_path) = resolve_database_path()
-        && let Ok(repo) = SqliteRepository::connect(db_path).await
-    {
-        return Ok(repo);
-    }
-    SqliteRepository::open_in_memory().map_err(|e| e.to_string())
-}
-
-fn resolve_database_path() -> Option<PathBuf> {
-    if let Ok(override_path) = std::env::var("YALI_DB_PATH")
-        && !override_path.trim().is_empty()
-    {
-        return Some(PathBuf::from(override_path));
-    }
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
-        && !xdg.trim().is_empty()
-    {
-        return Some(Path::new(&xdg).join("yali").join("yali.db"));
-    }
-    if cfg!(target_os = "windows")
-        && let Ok(appdata) = std::env::var("LOCALAPPDATA")
-        && !appdata.trim().is_empty()
-    {
-        return Some(Path::new(&appdata).join("yali").join("yali.db"));
-    }
-    let home = std::env::var("HOME").ok()?;
-    if cfg!(target_os = "macos") {
-        Some(Path::new(&home).join("Library/Application Support/yali/yali.db"))
-    } else {
-        Some(Path::new(&home).join(".local/share/yali/yali.db"))
-    }
-}
-
-pub(crate) fn build_provider(
-    settings: &StudioSettings,
-) -> Result<UnifiedInferenceProvider, CoreError> {
-    let mut openai = EndpointConfig::new(&settings.openai_url);
-    if let Some(key) = &settings.openai_api_key {
-        openai = openai.with_api_key(key);
-    }
-    UnifiedInferenceProvider::new(BackendConfig {
-        default_kind: BackendKind::LlamaServerLocal,
-        llama_server: LlamaServerConfig {
-            binary_path: PathBuf::from(&settings.llama_binary_path),
-            ..LlamaServerConfig::default()
-        },
-        local_models_dir: None,
-        ollama: EndpointConfig::new(&settings.ollama_url),
-        openai_compatible: openai,
-    })
 }

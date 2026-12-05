@@ -1,64 +1,66 @@
 use iced::font::{self, Font};
-use iced::widget::{
-    button, checkbox, column, container, pick_list, row, scrollable, space, text, text_input,
-};
+use iced::widget::{button, checkbox, column, container, row, scrollable, space, text, text_input};
 use iced::{Center, Element, Fill};
-use yali_core::BackendKind;
 
-use crate::message::{ActiveView, RemoteBackendOption, UiMessage};
+use crate::message::{ActiveView, LibraryTab, UiMessage};
 use crate::state::AppState;
 use crate::theme;
+use crate::views::hub::downloads;
 use crate::views::model_cards::render_registered_models;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
-    let header = render_header();
-    let mut content = column![
-        render_local_gguf_section(state),
-        render_remote_endpoint_section(state),
-        render_registered_models(state),
-    ]
-    .spacing(theme::SPACE_LG)
-    .padding(theme::SPACE_LG)
-    .width(Fill);
+    let header = render_header(state);
+    let body: Element<'_, UiMessage> = match state.hub.library_tab {
+        LibraryTab::Installed => render_installed_tab(state),
+        LibraryTab::Downloads => downloads::full_list_view(state),
+    };
 
     if let Some(banner) = render_feedback_banner(state) {
-        content = column![banner, content]
-            .spacing(theme::SPACE_SM)
-            .width(Fill);
-    }
-
-    column![
-        header,
-        scrollable(content)
+        column![header, banner, body]
             .width(Fill)
             .height(Fill)
-            .style(theme::studio_scrollable),
-    ]
-    .width(Fill)
-    .height(Fill)
-    .into()
+            .into()
+    } else {
+        column![header, body].width(Fill).height(Fill).into()
+    }
 }
 
-fn render_header() -> Element<'static, UiMessage> {
+fn render_header(state: &AppState) -> Element<'_, UiMessage> {
     let bold_font = Font {
         weight: font::Weight::Semibold,
         ..Font::default()
     };
+    let installed_tab = button(text!("Installed ({})", state.models.len()).size(12))
+        .padding([5, 12])
+        .style(if state.hub.library_tab == LibraryTab::Installed {
+            theme::primary_button
+        } else {
+            theme::subtle_button
+        })
+        .on_press(UiMessage::SelectLibraryTab(LibraryTab::Installed));
+
+    let downloads_tab = button(text!("Downloads ({})", state.hub.downloads.len()).size(12))
+        .padding([5, 12])
+        .style(if state.hub.library_tab == LibraryTab::Downloads {
+            theme::primary_button
+        } else {
+            theme::subtle_button
+        })
+        .on_press(UiMessage::SelectLibraryTab(LibraryTab::Downloads));
+
     container(
         row![
-            text("Models & Inference Backends")
+            text("Model Library")
                 .size(15)
                 .font(bold_font)
                 .color(theme::TEXT_PRIMARY),
+            installed_tab,
+            downloads_tab,
             space::horizontal(),
-            button(text("Refresh Hardware").size(12))
-                .padding([5, 10])
-                .style(theme::subtle_button)
-                .on_press(UiMessage::ProbeHardware),
-            button(text("← Back to Chat").size(12))
+            button(text("Browse Model Search").size(12))
                 .padding([5, 12])
-                .style(theme::primary_button)
-                .on_press(UiMessage::SwitchView(ActiveView::Chat)),
+                .style(theme::subtle_button)
+                .on_press(UiMessage::SwitchView(ActiveView::ModelSearch)),
         ]
         .spacing(theme::SPACE_SM)
         .align_y(Center),
@@ -67,6 +69,22 @@ fn render_header() -> Element<'static, UiMessage> {
     .padding([10, 16])
     .style(theme::header_bar)
     .into()
+}
+
+fn render_installed_tab(state: &AppState) -> Element<'_, UiMessage> {
+    let content = column![
+        render_local_gguf_section(state),
+        render_registered_models(state),
+    ]
+    .spacing(theme::SPACE_LG)
+    .padding(theme::SPACE_LG)
+    .width(Fill);
+
+    scrollable(content)
+        .width(Fill)
+        .height(Fill)
+        .style(theme::studio_scrollable)
+        .into()
 }
 
 fn render_feedback_banner(state: &AppState) -> Option<Element<'_, UiMessage>> {
@@ -104,7 +122,6 @@ fn render_feedback_banner(state: &AppState) -> Option<Element<'_, UiMessage>> {
 }
 
 fn render_local_gguf_section(state: &AppState) -> Element<'_, UiMessage> {
-    let bin_row = render_llama_binary_row(state);
     let gguf_row = row![
         text_input("/absolute/path/to/model.gguf", &state.gguf_path_input)
             .on_input(UiMessage::GgufPathInputChanged)
@@ -137,10 +154,9 @@ fn render_local_gguf_section(state: &AppState) -> Element<'_, UiMessage> {
 
     container(
         column![
-            text("Local GGUF & llama-server")
+            text("Register Local GGUF File")
                 .size(14)
                 .color(theme::TEXT_PRIMARY),
-            bin_row,
             gguf_row,
             controls_row,
         ]
@@ -150,103 +166,4 @@ fn render_local_gguf_section(state: &AppState) -> Element<'_, UiMessage> {
     .padding(theme::SPACE_MD)
     .style(theme::surface_card)
     .into()
-}
-
-fn render_llama_binary_row(state: &AppState) -> Element<'_, UiMessage> {
-    row![
-        text("llama-server binary:")
-            .size(12.5)
-            .color(theme::TEXT_SECONDARY),
-        text_input("llama-server", &state.llama_binary_input)
-            .on_input(UiMessage::LlamaBinaryInputChanged)
-            .on_submit(UiMessage::SaveLlamaBinaryPath)
-            .size(13)
-            .padding([6, 10])
-            .style(theme::studio_text_input),
-        button(text("Save Binary").size(12))
-            .padding([6, 12])
-            .style(theme::subtle_button)
-            .on_press(UiMessage::SaveLlamaBinaryPath),
-    ]
-    .spacing(theme::SPACE_SM)
-    .align_y(Center)
-    .into()
-}
-
-fn render_remote_endpoint_section(state: &AppState) -> Element<'_, UiMessage> {
-    let kind_picker = pick_list(
-        RemoteBackendOption::ALL,
-        Some(state.remote_backend_input),
-        UiMessage::RemoteBackendSelected,
-    )
-    .text_size(13)
-    .padding([6, 10])
-    .style(theme::studio_pick_list);
-
-    let url_input = text_input("http://127.0.0.1:11434", &state.remote_url_input)
-        .on_input(UiMessage::RemoteUrlInputChanged)
-        .size(13)
-        .padding([6, 10])
-        .style(theme::studio_text_input);
-
-    let extra_row = render_remote_credentials_row(state);
-    let action_row = row![
-        space::horizontal(),
-        button(text("Sync Models").size(12))
-            .padding([6, 12])
-            .style(theme::subtle_button)
-            .on_press(UiMessage::RefreshBackendModels(
-                state.remote_backend_input.0,
-            )),
-        button(text("Save & Sync Endpoint").size(12.5))
-            .padding([7, 14])
-            .style(theme::primary_button)
-            .on_press(UiMessage::SaveRemoteEndpoint),
-    ]
-    .spacing(theme::SPACE_SM)
-    .align_y(Center);
-
-    container(
-        column![
-            text("Ollama & OpenAI-Compatible Endpoints")
-                .size(14)
-                .color(theme::TEXT_PRIMARY),
-            row![kind_picker, url_input]
-                .spacing(theme::SPACE_SM)
-                .align_y(Center),
-            extra_row,
-            action_row,
-        ]
-        .spacing(theme::SPACE_SM),
-    )
-    .width(Fill)
-    .padding(theme::SPACE_MD)
-    .style(theme::surface_card)
-    .into()
-}
-
-fn render_remote_credentials_row(state: &AppState) -> Element<'_, UiMessage> {
-    let model_input = text_input(
-        "Explicit model ID (optional, e.g. qwen2.5:7b)",
-        &state.remote_model_id_input,
-    )
-    .on_input(UiMessage::RemoteModelIdInputChanged)
-    .size(13)
-    .padding([6, 10])
-    .style(theme::studio_text_input);
-
-    if state.remote_backend_input.0 == BackendKind::OpenAiCompatible {
-        let key_input = text_input("Bearer API Key (optional)", &state.remote_api_key_input)
-            .on_input(UiMessage::RemoteApiKeyInputChanged)
-            .secure(true)
-            .size(13)
-            .padding([6, 10])
-            .style(theme::studio_text_input);
-        row![model_input, key_input]
-            .spacing(theme::SPACE_SM)
-            .align_y(Center)
-            .into()
-    } else {
-        row![model_input].align_y(Center).into()
-    }
 }

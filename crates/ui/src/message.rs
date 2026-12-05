@@ -1,17 +1,51 @@
 use std::fmt;
+use std::path::Path;
 
 use iced::widget::{markdown, text_editor};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use yali_core::{
-    AppCommand, BackendKind, ChatMessage, Conversation, ConversationId, HardwareProfile,
-    InferenceRequest, MessageId, ModelDescriptor, OffloadPlan, StreamEvent,
+    AppCommand, BackendKind, ChatMessage, Conversation, ConversationId, DownloadId, DownloadJob,
+    HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery, HubSortOrder,
+    InferenceRequest, MessageId, ModelCapability, ModelDescriptor, OffloadPlan, QuantOption,
+    StreamEvent,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveView {
     Chat,
-    Models,
+    ModelSearch,
+    Library,
+    Settings,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LibraryTab {
+    Installed,
+    Downloads,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HubSortOption(pub HubSortOrder);
+
+impl HubSortOption {
+    pub const ALL: [Self; 4] = [
+        Self(HubSortOrder::Trending),
+        Self(HubSortOrder::MostDownloads),
+        Self(HubSortOrder::MostLikes),
+        Self(HubSortOrder::RecentlyUpdated),
+    ];
+}
+
+impl fmt::Display for HubSortOption {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            HubSortOrder::Trending => f.write_str("Trending"),
+            HubSortOrder::MostDownloads => f.write_str("Most Downloads"),
+            HubSortOrder::MostLikes => f.write_str("Most Likes"),
+            HubSortOrder::RecentlyUpdated => f.write_str("Recently Updated"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -67,6 +101,8 @@ pub struct StudioSettings {
     pub openai_url: String,
     pub openai_api_key: Option<String>,
     pub active_model_id: Option<String>,
+    #[serde(default = "default_models_dir")]
+    pub default_models_dir: String,
 }
 
 impl Default for StudioSettings {
@@ -77,8 +113,37 @@ impl Default for StudioSettings {
             openai_url: "https://api.openai.com/v1".to_owned(),
             openai_api_key: None,
             active_model_id: None,
+            default_models_dir: default_models_dir(),
         }
     }
+}
+
+pub fn default_models_dir() -> String {
+    if let Ok(override_dir) = std::env::var("YALI_MODELS_DIR")
+        && !override_dir.trim().is_empty()
+    {
+        return override_dir;
+    }
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
+        && !xdg.trim().is_empty()
+    {
+        return Path::new(&xdg)
+            .join("yali")
+            .join("models")
+            .to_string_lossy()
+            .into_owned();
+    }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.trim().is_empty()
+    {
+        let base = if cfg!(target_os = "macos") {
+            Path::new(&home).join("Library/Application Support/yali/models")
+        } else {
+            Path::new(&home).join(".local/share/yali/models")
+        };
+        return base.to_string_lossy().into_owned();
+    }
+    "./models".to_owned()
 }
 
 #[derive(Debug, Clone)]
@@ -88,6 +153,8 @@ pub struct BootstrapSnapshot {
     pub offload_plans: Vec<(String, OffloadPlan)>,
     pub hardware: Option<HardwareProfile>,
     pub settings: StudioSettings,
+    pub downloads: Vec<DownloadJob>,
+    pub hf_token: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -127,12 +194,21 @@ pub enum CoordinatorCommand {
         conversation: Box<Conversation>,
         request: Box<InferenceRequest>,
     },
+    StartHubDownload {
+        download_id: DownloadId,
+        summary: Box<HubModelSummary>,
+        option: Box<QuantOption>,
+    },
+    SaveHubSettings {
+        hf_token: Option<String>,
+        default_models_dir: String,
+    },
 }
 
 #[derive(Debug, Clone)]
 pub enum CoordinatorEvent {
     Ready(mpsc::Sender<CoordinatorCommand>),
-    Bootstrapped(BootstrapSnapshot),
+    Bootstrapped(Box<BootstrapSnapshot>),
     HardwareUpdated(HardwareProfile),
     ModelsUpdated {
         models: Vec<ModelDescriptor>,
@@ -152,12 +228,24 @@ pub enum CoordinatorEvent {
         settings: StudioSettings,
         notice: String,
     },
+    HubSearchResults {
+        query: HubSearchQuery,
+        results: Vec<HubModelSummary>,
+    },
+    HubModelDetailsLoaded(Box<HubModelDetails>),
+    DownloadUpdated(Box<DownloadJob>),
+    HubSettingsSaved {
+        hf_token_configured: bool,
+        default_models_dir: String,
+        notice: String,
+    },
     Error(String),
 }
 
 #[derive(Debug, Clone)]
 pub enum UiMessage {
     SwitchView(ActiveView),
+    SelectLibraryTab(LibraryTab),
     NewChat,
     SelectConversation(ConversationId),
     DeleteConversation(ConversationId),
@@ -175,7 +263,10 @@ pub enum UiMessage {
     GgufNameInputChanged(String),
     GgufReasoningToggled(bool),
     RegisterGgufModel,
-    ModelGpuLayersChanged { model_id: String, n_gpu_layers: u32 },
+    ModelGpuLayersChanged {
+        model_id: String,
+        n_gpu_layers: u32,
+    },
     CommitModelGpuLayers(String),
     LlamaBinaryInputChanged(String),
     SaveLlamaBinaryPath,
@@ -187,6 +278,29 @@ pub enum UiMessage {
     RefreshBackendModels(BackendKind),
     UseModelInChat(String),
     DeleteModel(String),
+    HubSearchQueryChanged(String),
+    HubSearchDebounceFired(u64),
+    HubSearchSubmit,
+    HubFitsDeviceToggled(bool),
+    HubCapabilityToggled(ModelCapability),
+    HubSortChanged(HubSortOption),
+    HubClearFilters,
+    HubSelectModel(String),
+    HubSelectQuant(String),
+    HubCopyRepoId(String),
+    HubStartDownload {
+        repo_id: String,
+        quant_label: String,
+    },
+    ToggleDownloadDrawer,
+    PauseDownload(DownloadId),
+    ResumeDownload(DownloadId),
+    CancelDownload(DownloadId),
+    OpenDownloadedInChat(String),
+    HfTokenInputChanged(String),
+    DefaultModelsDirInputChanged(String),
+    SaveHubSettings,
+    ClearHfToken,
     Coordinator(CoordinatorEvent),
     Stream(StreamEvent),
 }

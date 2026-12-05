@@ -1,10 +1,10 @@
 use std::error::Error;
 
 use yali_core::{
-    AppCommand, BackendKind, ChatMessage, Conversation, ConversationId, CoreError,
-    GenerationParams, GgufMetadata, GpuDevice, GpuVendor, HardwareProfile, InferenceRequest,
-    MessageId, ModelDescriptor, OffloadPlan, RequestId, Role, StreamEvent, TokenMetrics,
-    UsageStats,
+    AppCommand, BackendKind, ChatMessage, Conversation, ConversationId, CoreError, DownloadId,
+    GenerationParams, GgufMetadata, GpuDevice, GpuVendor, HardwareProfile, HubSearchQuery,
+    InferenceRequest, MessageId, ModelDescriptor, OffloadPlan, RequestId, Role, StreamEvent,
+    TokenMetrics, UsageStats,
 };
 
 fn sample_model() -> ModelDescriptor {
@@ -160,6 +160,21 @@ fn app_commands_roundtrip_json() -> Result<(), Box<dyn Error>> {
             model_id: "llama3".to_owned(),
         },
         AppCommand::ProbeHardware,
+        AppCommand::SearchHub {
+            query: HubSearchQuery::default(),
+        },
+        AppCommand::InspectHubModel {
+            repo_id: "Qwen/Qwen2.5-7B-GGUF".to_owned(),
+        },
+        AppCommand::PauseDownload {
+            download_id: DownloadId::new("dl-1")?,
+        },
+        AppCommand::ResumeDownload {
+            download_id: DownloadId::new("dl-1")?,
+        },
+        AppCommand::CancelDownload {
+            download_id: DownloadId::new("dl-1")?,
+        },
     ];
 
     let json = serde_json::to_string(&commands)?;

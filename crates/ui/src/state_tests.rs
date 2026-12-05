@@ -56,13 +56,15 @@ fn booted_state() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
         fits_entirely_in_vram: true,
     };
     let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
-        BootstrapSnapshot {
+        Box::new(BootstrapSnapshot {
             conversations: Vec::new(),
             models: vec![model.clone()],
             offload_plans: vec![(model.id, plan)],
             hardware: Some(sample_hardware(16)),
             settings: StudioSettings::default(),
-        },
+            downloads: Vec::new(),
+            hf_token: None,
+        }),
     )));
     (state, rx)
 }
