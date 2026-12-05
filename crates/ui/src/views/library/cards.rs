@@ -1,5 +1,5 @@
-use iced::widget::{column, container, progress_bar, row, slider, space, text};
-use iced::{Center, Color, Element, Fill, Font};
+use iced::widget::{column, container, progress_bar, row, slider};
+use iced::{Center, Color, Element, Fill, Font, Length};
 use yali_core::{GgufMetadata, ModelDescriptor, OffloadPlan};
 
 use crate::icons::{Icon, icon};
@@ -8,15 +8,21 @@ use crate::message::{UiMessage, format_bytes_gib};
 use crate::state::AppState;
 use crate::theme;
 use crate::views::widgets::{
-    Tone, empty_state, hairline_h, icon_button, icon_label_button, icon_tag, section_label, tag,
+    Tone, card, count_pill, empty_state, hairline_h, icon_button, icon_label_button, icon_tag,
+    single_line, split_row, tag, wrapped,
 };
 
 pub(crate) fn installed_models(state: &AppState) -> Element<'_, UiMessage> {
+    let count = Some(count_pill(state.models.len().to_string()));
     if state.models.is_empty() {
-        return empty_state(
-            Icon::Folder,
-            "No models yet",
-            "Download a GGUF from Model Search, register a local file below, or connect an Ollama / OpenAI endpoint in Settings.",
+        return card(
+            "Installed Models",
+            count,
+            empty_state(
+                Icon::Folder,
+                "No models yet",
+                "Download a GGUF from Model Search, register a local file below, or connect an Ollama / OpenAI endpoint in Settings.",
+            ),
         );
     }
     let mut rows = column![].width(Fill);
@@ -26,19 +32,16 @@ pub(crate) fn installed_models(state: &AppState) -> Element<'_, UiMessage> {
         }
         rows = rows.push(model_row(state, model));
     }
-    column![section_label("INSTALLED MODELS"), rows]
-        .spacing(theme::SPACE_SM)
-        .width(Fill)
-        .into()
+    card("Installed Models", count, rows)
 }
 
 fn model_row<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<'a, UiMessage> {
     let mut body = column![
         model_header(state, model),
-        text(&model.location)
+        wrapped(&model.location)
             .size(11)
             .font(Font::MONOSPACE)
-            .color(theme::TEXT_MUTED),
+            .color(theme::p().text_muted),
     ]
     .spacing(6);
     if let Some(gguf) = &model.gguf {
@@ -54,35 +57,43 @@ fn model_row<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<'a,
             });
         body = body.push(offload_controls(&model.id, gguf, plan, state));
     }
-    container(body).width(Fill).padding([14, 0]).into()
+    container(body).width(Fill).padding([12, 0]).into()
 }
 
 fn model_header<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<'a, UiMessage> {
+    let pal = theme::p();
     let is_active = state.active_model_id.as_deref() == Some(model.id.as_str());
-    let mut top = row![
-        icon(
-            Icon::Cpu,
-            theme::ICON_MD,
-            if is_active {
-                theme::ACCENT
-            } else {
-                theme::TEXT_MUTED
-            }
-        ),
-        text(&model.display_name)
-            .size(13.5)
-            .font(theme::SEMIBOLD)
-            .color(theme::TEXT_PRIMARY),
-        tag(model_badge(model), theme::TEXT_SECONDARY),
-    ]
-    .spacing(theme::SPACE_SM)
-    .align_y(Center);
+    let mut tags = row![tag(model_badge(model), pal.text_secondary)]
+        .spacing(6)
+        .align_y(Center);
     if model.supports_reasoning {
-        top = top.push(icon_tag(Icon::Sparkles, "Reasoning", theme::TEXT_SECONDARY));
+        tags = tags.push(icon_tag(Icon::Sparkles, "Reasoning", pal.text_secondary));
     }
     if model.is_vision_capable() {
-        top = top.push(icon_tag(Icon::Eye, "Vision", theme::TEXT_SECONDARY));
+        tags = tags.push(icon_tag(Icon::Eye, "Vision", pal.text_secondary));
     }
+    let info = column![
+        row![
+            icon(
+                Icon::Cpu,
+                theme::ICON_MD,
+                if is_active {
+                    pal.accent
+                } else {
+                    pal.text_muted
+                }
+            ),
+            wrapped(&model.display_name)
+                .size(13.5)
+                .font(theme::SEMIBOLD)
+                .color(pal.text),
+        ]
+        .spacing(theme::SPACE_SM)
+        .align_y(Center),
+        tags.wrap(),
+    ]
+    .spacing(6);
+
     let use_btn = if is_active {
         icon_label_button(Icon::Check, "Active", Tone::Ghost, None)
     } else {
@@ -93,14 +104,17 @@ fn model_header<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<
             Some(UiMessage::UseModelInChat(model.id.clone())),
         )
     };
-    top.push(space::horizontal())
-        .push(use_btn)
-        .push(icon_button(
+    let controls = row![
+        use_btn,
+        icon_button(
             Icon::Trash,
             "Remove model",
             Some(UiMessage::DeleteModel(model.id.clone())),
-        ))
-        .into()
+        )
+    ]
+    .spacing(4)
+    .align_y(Center);
+    split_row(info, controls)
 }
 
 fn offload_controls<'a>(
@@ -109,6 +123,7 @@ fn offload_controls<'a>(
     plan: OffloadPlan,
     state: &'a AppState,
 ) -> Element<'a, UiMessage> {
+    let pal = theme::p();
     let meta_line = format!(
         "{} · {} · {:.2}B params · {} layers · {} ctx · {}",
         gguf.architecture,
@@ -125,6 +140,27 @@ fn offload_controls<'a>(
     } else {
         (plan.estimated_vram_bytes as f64 / free_vram as f64).clamp(0.0, 1.0) as f32
     };
+    column![
+        split_row(
+            wrapped(meta_line).size(12).color(pal.text_secondary),
+            single_line(fit_label)
+                .size(11.5)
+                .font(theme::SEMIBOLD)
+                .color(fit_color),
+        ),
+        layer_row(model_id, plan, fit_color, vram_ratio),
+    ]
+    .spacing(6)
+    .into()
+}
+
+fn layer_row(
+    model_id: &str,
+    plan: OffloadPlan,
+    fit_color: Color,
+    vram_ratio: f32,
+) -> Element<'static, UiMessage> {
+    let pal = theme::p();
     let id_for_change = model_id.to_owned();
     let layer_slider = slider(0..=plan.total_layers, plan.n_gpu_layers, move |n| {
         UiMessage::ModelGpuLayersChanged {
@@ -134,29 +170,29 @@ fn offload_controls<'a>(
     })
     .on_release(UiMessage::CommitModelGpuLayers(model_id.to_owned()))
     .style(theme::studio_slider);
-
-    column![
-        text(meta_line).size(12).color(theme::TEXT_SECONDARY),
-        row![
-            text!("n_gpu_layers {} / {}", plan.n_gpu_layers, plan.total_layers)
-                .size(11.5)
-                .font(Font::MONOSPACE)
-                .color(theme::TEXT_PRIMARY),
-            container(layer_slider).width(Fill),
-            progress_bar(0.0..=1.0, vram_ratio)
-                .length(56)
-                .girth(3)
-                .style(theme::studio_progress_bar(fit_color)),
-            text!("{} VRAM", format_bytes_gib(plan.estimated_vram_bytes))
-                .size(11.5)
-                .font(Font::MONOSPACE)
-                .color(theme::TEXT_SECONDARY),
-            text(fit_label).size(11.5).color(fit_color),
-        ]
-        .spacing(theme::SPACE_MD)
-        .align_y(Center),
+    row![
+        single_line(format!(
+            "n_gpu_layers {} / {}",
+            plan.n_gpu_layers, plan.total_layers
+        ))
+        .size(11.5)
+        .font(Font::MONOSPACE)
+        .color(pal.text),
+        container(layer_slider).width(Fill),
+        progress_bar(0.0..=1.0, vram_ratio)
+            .length(Length::Fixed(56.0))
+            .girth(4)
+            .style(theme::studio_progress_bar(fit_color)),
+        single_line(format!(
+            "{} VRAM",
+            format_bytes_gib(plan.estimated_vram_bytes)
+        ))
+        .size(11.5)
+        .font(Font::MONOSPACE)
+        .color(pal.text_secondary),
     ]
-    .spacing(6)
+    .spacing(theme::SPACE_MD)
+    .align_y(Center)
     .into()
 }
 
@@ -165,7 +201,7 @@ fn classify_vram_fit(plan: OffloadPlan, state: &AppState) -> (&'static str, Colo
     if plan.fits_entirely_in_vram {
         ("Full VRAM fit", theme::SUCCESS)
     } else if plan.n_gpu_layers == 0 {
-        ("CPU only", theme::TEXT_MUTED)
+        ("CPU only", theme::p().text_muted)
     } else if free_vram > 0 && plan.estimated_vram_bytes > free_vram {
         ("Exceeds free VRAM", theme::DANGER)
     } else {

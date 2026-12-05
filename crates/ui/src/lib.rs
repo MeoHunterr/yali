@@ -32,6 +32,8 @@ mod server_state_tests;
 mod state_tests;
 #[cfg(test)]
 mod studio_state_tests;
+#[cfg(test)]
+mod theme_nav_tests;
 
 use tracing_subscriber::EnvFilter;
 

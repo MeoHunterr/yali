@@ -41,7 +41,7 @@ impl<'a> markdown::Viewer<'a, UiMessage> for StudioMarkdownViewer<'a> {
                 space::horizontal(),
                 button(
                     row![
-                        icon(copy_icon, 12.0, theme::TEXT_SECONDARY),
+                        icon(copy_icon, 12.0, theme::p().text_secondary),
                         text(copy_label).size(11)
                     ]
                     .spacing(5)
@@ -74,8 +74,9 @@ pub(crate) fn render_entry<'a>(
     match entry.message.role {
         Role::User => render_user_message(state, entry),
         Role::System => text!("System · {}", entry.message.content)
+            .wrapping(text::Wrapping::WordOrGlyph)
             .size(12)
-            .color(theme::TEXT_MUTED)
+            .color(theme::p().text_muted)
             .into(),
         Role::Assistant => render_assistant_message(state, entry, md_settings, viewer),
     }
@@ -122,13 +123,14 @@ fn render_user_message<'a>(state: &'a AppState, entry: &'a MessageEntry) -> Elem
             .message
             .images
             .iter()
-            .map(|img| icon_tag(Icon::Eye, img.filename.as_str(), theme::TEXT_SECONDARY));
+            .map(|img| icon_tag(Icon::Eye, img.filename.as_str(), theme::p().text_secondary));
         body = body.push(row(tags).spacing(6));
     }
     body = body.push(
         text(&entry.message.content)
             .size(14.5)
-            .color(theme::TEXT_PRIMARY),
+            .wrapping(text::Wrapping::WordOrGlyph)
+            .color(theme::p().text),
     );
     let bubble = row![
         space::horizontal().width(iced::FillPortion(1)),
@@ -202,20 +204,20 @@ fn render_assistant_message<'a>(
     let is_live = live_stream.is_some();
 
     let metrics = match live_stream {
-        Some(s) => Some((format!("{:.1} tok/s", s.live_tps), theme::ACCENT)),
+        Some(s) => Some((format!("{:.1} tok/s", s.live_tps), theme::p().accent)),
         None => entry.message.metrics.as_ref().map(|m| {
             (
                 format!(
                     "{:.1} tok/s · {} tok",
                     m.tokens_per_second, m.completion_tokens
                 ),
-                theme::TEXT_MUTED,
+                theme::p().text_muted,
             )
         }),
     };
     let mut header = row![
-        icon(Icon::Sparkles, 13.0, theme::ACCENT),
-        text("Assistant").size(12).color(theme::TEXT_SECONDARY),
+        icon(Icon::Sparkles, 13.0, theme::p().accent),
+        text("Assistant").size(12).color(theme::p().text_secondary),
     ]
     .spacing(6)
     .align_y(Center);
@@ -233,7 +235,7 @@ fn render_assistant_message<'a>(
         items = items.push(render_reasoning_block(entry, reasoning, is_live));
     }
     if entry.message.content.is_empty() && is_live {
-        items = items.push(text("Generating…").size(13.5).color(theme::TEXT_MUTED));
+        items = items.push(text("Generating…").size(13.5).color(theme::p().text_muted));
     } else if !entry.markdown.items().is_empty() {
         items = items.push(markdown::view_with(
             entry.markdown.items(),
@@ -284,8 +286,8 @@ fn render_reasoning_block<'a>(
     };
     let toggle = button(
         row![
-            icon(chevron, 12.0, theme::TEXT_MUTED),
-            text(status).size(12).color(theme::TEXT_SECONDARY),
+            icon(chevron, 12.0, theme::p().text_muted),
+            text(status).size(12).color(theme::p().text_secondary),
         ]
         .spacing(6)
         .align_y(Center),
@@ -304,7 +306,7 @@ fn render_reasoning_block<'a>(
             text(reasoning)
                 .size(12.5)
                 .font(Font::MONOSPACE)
-                .color(theme::TEXT_SECONDARY),
+                .color(theme::p().text_secondary),
         )
         .width(Fill)
         .padding([10, 12])

@@ -163,7 +163,10 @@ impl AppState {
 
     fn handle_hub_sync_message(&mut self, message: UiMessage) {
         match message {
-            UiMessage::SelectLibraryTab(tab) => self.hub.library_tab = tab,
+            UiMessage::SelectLibraryTab(tab) => {
+                self.hub.library_tab = tab;
+                self.switch_view(ActiveView::Library);
+            }
             UiMessage::HubSearchDebounceFired(rev) => {
                 if rev == self.hub.search_revision {
                     self.trigger_hub_search();

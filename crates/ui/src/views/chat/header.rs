@@ -7,21 +7,28 @@ use crate::layout_state::model_badge;
 use crate::message::UiMessage;
 use crate::state::AppState;
 use crate::theme;
-use crate::views::widgets::{HEADER_HEIGHT, hairline_h, icon_button, truncate, with_tooltip};
+use crate::views::widgets::{Tone, icon_button, icon_label_button, truncate, with_tooltip};
+
+pub const TOOLBAR_HEIGHT: f32 = 44.0;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
-    let title = state
-        .active_conversation()
-        .map(|c| c.title.trim())
-        .filter(|t| !t.is_empty())
-        .unwrap_or("New Chat");
-
     let left = container(
-        text(truncate(title, 40))
-            .size(13.5)
-            .font(theme::SEMIBOLD)
-            .color(theme::TEXT_PRIMARY)
-            .wrapping(text::Wrapping::None),
+        row![
+            toggle_button(
+                Icon::SidebarToggle,
+                "Conversations",
+                "Toggle conversations  Ctrl+B",
+                state.layout.conversations_open,
+                UiMessage::ToggleConversations,
+            ),
+            with_tooltip(
+                icon_label_button(Icon::Plus, "New", Tone::Subtle, Some(UiMessage::NewChat)),
+                "New chat  Ctrl+N",
+                tooltip::Position::Bottom,
+            ),
+        ]
+        .spacing(theme::SPACE_SM)
+        .align_y(Center),
     )
     .width(Fill)
     .align_x(Alignment::Start);
@@ -30,19 +37,41 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         .width(Fill)
         .align_x(Alignment::End);
 
-    iced::widget::column![
-        container(
-            row![left, switcher_pill(state), right]
-                .spacing(theme::SPACE_MD)
-                .align_y(Center),
-        )
-        .width(Fill)
-        .height(HEADER_HEIGHT)
-        .padding([0.0, theme::SPACE_LG])
-        .center_y(HEADER_HEIGHT),
-        hairline_h(),
-    ]
+    container(
+        row![left, switcher_pill(state), right]
+            .spacing(theme::SPACE_MD)
+            .align_y(Center),
+    )
+    .width(Fill)
+    .height(TOOLBAR_HEIGHT)
+    .center_y(TOOLBAR_HEIGHT)
     .into()
+}
+
+fn toggle_button<'a>(
+    kind: Icon,
+    label: &'a str,
+    tip: &'a str,
+    is_open: bool,
+    on_press: UiMessage,
+) -> Element<'a, UiMessage> {
+    let tint = if is_open {
+        theme::p().accent_hover
+    } else {
+        theme::p().text_secondary
+    };
+    let btn = button(
+        row![
+            icon(kind, theme::ICON_SM, tint),
+            text(label).size(12.5).font(theme::SEMIBOLD)
+        ]
+        .spacing(6)
+        .align_y(Center),
+    )
+    .padding([7, 12])
+    .style(theme::chip_button(is_open))
+    .on_press(on_press);
+    with_tooltip(btn, tip, tooltip::Position::Bottom)
 }
 
 fn trailing_actions(state: &AppState) -> Element<'_, UiMessage> {
@@ -50,7 +79,7 @@ fn trailing_actions(state: &AppState) -> Element<'_, UiMessage> {
     let last_message = state.active_entries.last().map(|e| e.message.id.clone());
     let can_fork = !state.is_streaming() && last_message.is_some();
 
-    let mut actions = row![].spacing(2).align_y(Center);
+    let mut actions = row![].spacing(4).align_y(Center);
     if let Some(stream) = &state.active_stream {
         actions = actions.push(
             container(
@@ -58,8 +87,8 @@ fn trailing_actions(state: &AppState) -> Element<'_, UiMessage> {
                     .size(11)
                     .font(Font::MONOSPACE),
             )
-            .padding([3, 8])
-            .style(theme::pill(theme::ACCENT)),
+            .padding([3, 10])
+            .style(theme::pill(theme::p().accent)),
         );
     }
     actions
@@ -80,33 +109,26 @@ fn trailing_actions(state: &AppState) -> Element<'_, UiMessage> {
                 .filter(|_| can_fork)
                 .map(UiMessage::ForkConversationHere),
         ))
-        .push(inspector_toggle(state.layout.inspector_open))
+        .push(toggle_button(
+            Icon::Sliders,
+            "Parameters",
+            "Toggle parameters  Ctrl+I",
+            state.layout.inspector_open,
+            UiMessage::ToggleInspector,
+        ))
         .into()
-}
-
-fn inspector_toggle<'a>(is_open: bool) -> Element<'a, UiMessage> {
-    let tint = if is_open {
-        theme::ACCENT_HOVER
-    } else {
-        theme::TEXT_SECONDARY
-    };
-    let btn = button(container(icon(Icon::ExternalSplit, theme::ICON_MD, tint)).center(28))
-        .padding(0)
-        .style(theme::row_button(is_open))
-        .on_press(UiMessage::ToggleInspector);
-    with_tooltip(btn, "Toggle inspector", tooltip::Position::Bottom)
 }
 
 type PillParts<'a> = (Row<'a, UiMessage>, UiMessage, &'static str);
 
 fn pill_parts(state: &AppState) -> PillParts<'_> {
-    let chevron = icon(Icon::ChevronDown, 12.0, theme::TEXT_MUTED);
+    let chevron = icon(Icon::ChevronDown, 12.0, theme::p().text_muted);
     if let Some(model) = state.active_model() {
         let content = row![
-            icon(Icon::Cpu, theme::ICON_SM, theme::ACCENT),
+            icon(Icon::Cpu, theme::ICON_SM, theme::p().accent),
             text(truncate(&model.display_name, 34))
                 .size(12.5)
-                .color(theme::TEXT_PRIMARY)
+                .color(theme::p().text)
                 .wrapping(text::Wrapping::None),
             container(text(model_badge(model)).size(10.5).font(Font::MONOSPACE))
                 .padding([1, 6])
@@ -120,13 +142,11 @@ fn pill_parts(state: &AppState) -> PillParts<'_> {
         )
     } else if let Some(model) = state.reloadable_model() {
         let content = row![
-            icon(Icon::Refresh, theme::ICON_SM, theme::ACCENT),
-            text("Reload last model")
-                .size(12.5)
-                .color(theme::TEXT_PRIMARY),
+            icon(Icon::Refresh, theme::ICON_SM, theme::p().accent),
+            text("Reload last model").size(12.5).color(theme::p().text),
             text(truncate(&model.display_name, 22))
                 .size(12)
-                .color(theme::TEXT_MUTED)
+                .color(theme::p().text_muted)
                 .wrapping(text::Wrapping::None),
         ];
         (
@@ -136,10 +156,10 @@ fn pill_parts(state: &AppState) -> PillParts<'_> {
         )
     } else {
         let content = row![
-            icon(Icon::Cpu, theme::ICON_SM, theme::TEXT_MUTED),
+            icon(Icon::Cpu, theme::ICON_SM, theme::p().text_muted),
             text("Select a model")
                 .size(12.5)
-                .color(theme::TEXT_SECONDARY),
+                .color(theme::p().text_secondary),
             chevron,
         ];
         (

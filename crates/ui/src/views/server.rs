@@ -1,4 +1,4 @@
-use iced::widget::{checkbox, column, container, row, scrollable, space, text, text_input};
+use iced::widget::{checkbox, column, container, row, scrollable, text, text_input};
 use iced::{Center, Color, Element, Fill, Font, Length};
 use yali_core::ApiRequestLog;
 
@@ -6,129 +6,205 @@ use crate::icons::Icon;
 use crate::message::UiMessage;
 use crate::state::AppState;
 use crate::theme;
+use crate::views::resources::system_resources_card;
 use crate::views::widgets::{
-    Tone, dot, empty_state, hairline_h, icon_button, icon_label_button, labeled_field,
-    section_label, view_header,
+    Tone, card, count_pill, dot, empty_state, hairline_h, icon_button, icon_label_button,
+    labeled_field, page_header, scroll_page, single_line, split_row, status_pill, tag, two_column,
+    wrapped,
 };
 
 const LOG_COLUMNS: [(&str, f32); 7] = [
-    ("TIME", 104.0),
-    ("METHOD", 64.0),
+    ("TIME", 96.0),
+    ("METHOD", 56.0),
     ("PATH", 0.0),
-    ("MODEL", 180.0),
-    ("STATUS", 56.0),
-    ("LATENCY", 72.0),
-    ("TOK/S", 64.0),
+    ("MODEL", 150.0),
+    ("STATUS", 52.0),
+    ("LATENCY", 68.0),
+    ("TOK/S", 52.0),
 ];
+const ROUTES: [&str; 3] = ["GET /health", "GET /v1/models", "POST /v1/chat/completions"];
+const LOG_MAX_HEIGHT: f32 = 360.0;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     let running = state.server.status.running;
-    let toggle = if running {
-        icon_label_button(
-            Icon::StopSquare,
-            "Stop server",
-            Tone::Danger,
-            Some(UiMessage::ToggleApiServer),
+    let (status, toggle) = if running {
+        (
+            status_pill("Running", theme::SUCCESS),
+            icon_label_button(
+                Icon::StopSquare,
+                "Stop server",
+                Tone::Danger,
+                Some(UiMessage::ToggleApiServer),
+            ),
         )
     } else {
-        icon_label_button(
-            Icon::Play,
-            "Start server",
-            Tone::Primary,
-            Some(UiMessage::ToggleApiServer),
+        (
+            status_pill("Stopped", theme::p().text_muted),
+            icon_label_button(
+                Icon::Play,
+                "Start server",
+                Tone::Primary,
+                Some(UiMessage::ToggleApiServer),
+            ),
         )
     };
-    let subtitle = if running {
-        format!("Running on 127.0.0.1:{}", state.server.status.port)
-    } else {
-        "Stopped".to_owned()
-    };
-    let body = scrollable(
-        column![endpoint_section(state), hairline_h(), request_log(state)]
-            .spacing(theme::SPACE_XL)
-            .padding([theme::SPACE_LG, theme::SPACE_XL])
-            .width(Fill),
+    let left = column![endpoint_card(state), request_log_card(state)].spacing(theme::GRID_GAP);
+    let right =
+        column![system_resources_card(state), server_info_card(state)].spacing(theme::GRID_GAP);
+    scroll_page(
+        page_header("Model Server", Some(status), toggle),
+        two_column(left, right, (7, 3)),
     )
-    .height(Fill)
-    .style(theme::studio_scrollable);
-
-    column![view_header("Model Server", Some(subtitle), toggle), body]
-        .width(Fill)
-        .height(Fill)
-        .into()
 }
 
-fn endpoint_section(state: &AppState) -> Element<'_, UiMessage> {
+fn endpoint_card(state: &AppState) -> Element<'_, UiMessage> {
+    let pal = theme::p();
     let copied = state.server.copied_endpoint;
     let tint = if state.server.status.running {
         theme::SUCCESS
     } else {
-        theme::TEXT_MUTED
+        pal.text_muted
     };
-    let endpoint = container(
+    let routes = row(ROUTES.iter().map(|r| tag(*r, pal.text_secondary)))
+        .spacing(6)
+        .wrap();
+    let url_box = container(split_row(
         row![
             dot(tint),
-            text(state.server.endpoint_url())
+            single_line(state.server.endpoint_url())
                 .size(13)
                 .font(Font::MONOSPACE)
-                .color(theme::TEXT_PRIMARY),
-            space::horizontal(),
-            icon_button(
-                if copied { Icon::Check } else { Icon::Copy },
-                if copied { "Copied" } else { "Copy base URL" },
-                Some(UiMessage::CopyServerEndpoint),
-            ),
+                .color(pal.text),
         ]
         .spacing(theme::SPACE_SM)
         .align_y(Center),
-    )
-    .padding(theme::pad(4.0, 4.0, 4.0, 12.0))
-    .style(theme::code_shell);
+        icon_button(
+            if copied { Icon::Check } else { Icon::Copy },
+            if copied { "Copied" } else { "Copy base URL" },
+            Some(UiMessage::CopyServerEndpoint),
+        ),
+    ))
+    .padding(theme::pad(5.0, 6.0, 5.0, 14.0))
+    .style(theme::recessed_box);
 
-    column![
-        section_label("OPENAI-COMPATIBLE ENDPOINT"),
-        text("GET /health · GET /v1/models · POST /v1/chat/completions (SSE & JSON). GGUF models start on demand.")
-            .size(12)
-            .color(theme::TEXT_MUTED),
-        endpoint,
-        config_row(state),
-    ]
-    .spacing(theme::SPACE_MD)
-    .into()
+    card(
+        "OpenAI-Compatible Endpoint",
+        None,
+        column![
+            routes,
+            url_box,
+            config_row(state),
+            wrapped("Streams SSE and JSON responses. GGUF models start on demand.")
+                .size(11.5)
+                .color(pal.text_muted),
+        ]
+        .spacing(theme::SPACE_MD),
+    )
 }
 
 fn config_row(state: &AppState) -> Element<'_, UiMessage> {
     row![
-        labeled_field(
+        container(labeled_field(
             "Port",
             text_input("11435", &state.server.port_input)
                 .on_input(UiMessage::ServerPortInputChanged)
                 .size(12.5)
-                .padding([7, 10])
+                .padding([8, 10])
                 .style(theme::studio_text_input),
-        ),
+        ))
+        .width(Length::Fixed(120.0)),
         labeled_field(
             "Bearer API key (optional)",
             text_input("sk-local-…", &state.server.api_key_input)
                 .on_input(UiMessage::ServerApiKeyInputChanged)
                 .secure(true)
                 .size(12.5)
-                .padding([7, 10])
+                .padding([8, 10])
                 .style(theme::studio_text_input),
         ),
-        column![
-            space::vertical().height(18),
+        container(
             checkbox(state.server.enable_cors)
                 .label("Allow CORS (*)")
-                .size(15)
+                .size(16)
                 .text_size(12.5)
+                .style(theme::studio_checkbox)
                 .on_toggle(UiMessage::ServerCorsToggled),
-        ]
+        )
+        .padding(theme::pad(22.0, 0.0, 0.0, 0.0))
         .width(Length::Shrink),
     ]
     .spacing(theme::SPACE_LG)
     .align_y(Center)
     .into()
+}
+
+fn request_log_card(state: &AppState) -> Element<'_, UiMessage> {
+    let count = state.server.logs.len();
+    let trailing = row![
+        count_pill(count.to_string()),
+        icon_label_button(
+            Icon::Trash,
+            "Clear",
+            Tone::Ghost,
+            (count > 0).then_some(UiMessage::ClearServerLogs),
+        ),
+    ]
+    .spacing(theme::SPACE_SM)
+    .align_y(Center);
+
+    let body: Element<'_, UiMessage> = if state.server.logs.is_empty() {
+        empty_state(
+            Icon::Server,
+            "No requests yet",
+            "Start the server and point any OpenAI SDK or tool at the base URL above.",
+        )
+    } else {
+        let columns = row(LOG_COLUMNS
+            .iter()
+            .map(|(label, width)| log_cell(*label, *width, theme::p().text_muted)))
+        .spacing(theme::SPACE_MD)
+        .padding([6, 8]);
+        let rows = column(state.server.logs.iter().map(log_row)).width(Fill);
+        column![
+            columns,
+            hairline_h(),
+            container(scrollable(rows).style(theme::studio_scrollable)).max_height(LOG_MAX_HEIGHT),
+        ]
+        .into()
+    };
+    card("Live Request Log", Some(trailing.into()), body)
+}
+
+fn server_info_card(state: &AppState) -> Element<'_, UiMessage> {
+    let pal = theme::p();
+    let model_line = state.active_model().map_or_else(
+        || "GGUF models start on demand.".to_owned(),
+        |m| format!("Active model: {}", m.display_name),
+    );
+    let auth = if state.server.api_key_input.trim().is_empty() {
+        "No bearer auth"
+    } else {
+        "Bearer auth enabled"
+    };
+    let cors = if state.server.enable_cors {
+        "CORS: *"
+    } else {
+        "CORS disabled"
+    };
+    card(
+        "Server Info",
+        None,
+        column![
+            text!("{} requests logged", state.server.logs.len())
+                .size(12.5)
+                .color(pal.text),
+            wrapped(model_line).size(12).color(pal.text_secondary),
+            single_line(format!("{auth} · {cors}"))
+                .size(11.5)
+                .color(pal.text_muted),
+        ]
+        .spacing(theme::SPACE_SM),
+    )
 }
 
 fn log_cell<'a>(
@@ -142,58 +218,18 @@ fn log_cell<'a>(
         Length::Fill
     };
     container(
-        text(content)
+        single_line(content)
             .size(11.5)
             .font(Font::MONOSPACE)
-            .color(color)
-            .wrapping(text::Wrapping::None),
+            .color(color),
     )
     .width(length)
     .clip(true)
     .into()
 }
 
-fn request_log(state: &AppState) -> Element<'_, UiMessage> {
-    let count = state.server.logs.len();
-    let header = row![
-        section_label("LIVE REQUEST LOG"),
-        text(count.to_string()).size(11).color(theme::TEXT_MUTED),
-        space::horizontal(),
-        icon_label_button(
-            Icon::Trash,
-            "Clear",
-            Tone::Ghost,
-            (count > 0).then_some(UiMessage::ClearServerLogs),
-        ),
-    ]
-    .spacing(theme::SPACE_SM)
-    .align_y(Center);
-
-    if state.server.logs.is_empty() {
-        return column![
-            header,
-            empty_state(
-                Icon::Server,
-                "No requests yet",
-                "Start the server and point any OpenAI SDK or tool at the base URL above.",
-            ),
-        ]
-        .into();
-    }
-
-    let columns = row(LOG_COLUMNS
-        .iter()
-        .map(|(label, width)| log_cell(*label, *width, theme::TEXT_MUTED)))
-    .spacing(theme::SPACE_MD)
-    .padding([6, 8]);
-    let mut table = column![columns, hairline_h()].width(Fill);
-    for entry in &state.server.logs {
-        table = table.push(log_row(entry));
-    }
-    column![header, table].spacing(theme::SPACE_SM).into()
-}
-
 fn log_row(entry: &ApiRequestLog) -> Element<'_, UiMessage> {
+    let pal = theme::p();
     let status_color = match entry.status {
         200..=299 => theme::SUCCESS,
         400..=499 => theme::WARNING,
@@ -208,22 +244,22 @@ fn log_row(entry: &ApiRequestLog) -> Element<'_, UiMessage> {
         log_cell(
             format_hms_millis(entry.timestamp_unix_ms),
             widths[0],
-            theme::TEXT_MUTED
+            pal.text_muted
         ),
-        log_cell(entry.method.as_str(), widths[1], theme::ACCENT_HOVER),
-        log_cell(entry.path.as_str(), widths[2], theme::TEXT_PRIMARY),
+        log_cell(entry.method.as_str(), widths[1], pal.accent_hover),
+        log_cell(entry.path.as_str(), widths[2], pal.text),
         log_cell(
             entry.model.as_deref().unwrap_or("—"),
             widths[3],
-            theme::TEXT_SECONDARY
+            pal.text_secondary
         ),
         log_cell(entry.status.to_string(), widths[4], status_color),
         log_cell(
             format!("{} ms", entry.latency_ms),
             widths[5],
-            theme::TEXT_SECONDARY
+            pal.text_secondary
         ),
-        log_cell(tps, widths[6], theme::TEXT_SECONDARY),
+        log_cell(tps, widths[6], pal.text_secondary),
     ]
     .spacing(theme::SPACE_MD)
     .padding([5, 8])

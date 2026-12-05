@@ -1,5 +1,6 @@
 mod cards;
 mod composer;
+mod conversations;
 mod header;
 mod inspector;
 mod switcher;
@@ -13,22 +14,37 @@ use crate::state::AppState;
 use crate::theme;
 use crate::views::chat::cards::{StudioMarkdownViewer, render_entry};
 use crate::views::engine_card;
-use crate::views::widgets::{Tone, hairline_v, icon_label_button};
+use crate::views::widgets::{Tone, icon_label_button, wrapped};
 
 pub(crate) const FEED_MAX_WIDTH: f32 = 780.0;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
-    let center = column![feed(state), composer::view(state)]
+    let center = container(
+        column![feed(state), composer::view(state)]
+            .width(Fill)
+            .height(Fill),
+    )
+    .width(Fill)
+    .height(Fill)
+    .style(theme::card);
+    let mut workspace = row![].spacing(theme::GRID_GAP).height(Fill);
+    if state.layout.conversations_open {
+        workspace = workspace.push(conversations::view(state));
+    }
+    workspace = workspace.push(center);
+    if state.layout.inspector_open {
+        workspace = workspace.push(inspector::view(state));
+    }
+    let base = column![header::view(state), workspace]
+        .spacing(theme::SPACE_MD)
+        .padding(theme::pad(
+            theme::SPACE_MD,
+            theme::SPACE_XL,
+            theme::SPACE_LG,
+            theme::SPACE_XL,
+        ))
         .width(Fill)
         .height(Fill);
-    let body: Element<'_, UiMessage> = if state.layout.inspector_open {
-        row![center, hairline_v(), inspector::view(state)]
-            .height(Fill)
-            .into()
-    } else {
-        center.into()
-    };
-    let base = column![header::view(state), body].width(Fill).height(Fill);
 
     if state.layout.model_switcher_open {
         stack![base, switcher::backdrop(), switcher::view(state)]
@@ -82,14 +98,14 @@ fn welcome(state: &AppState) -> Element<'_, UiMessage> {
     };
 
     let mut content = column![
-        icon(Icon::Sparkles, 26.0, theme::ACCENT),
+        icon(Icon::Sparkles, 26.0, theme::p().accent),
         text("Start a conversation")
             .size(20)
             .font(theme::SEMIBOLD)
-            .color(theme::TEXT_PRIMARY),
-        text(hint)
+            .color(theme::p().text),
+        wrapped(hint)
             .size(13)
-            .color(theme::TEXT_SECONDARY)
+            .color(theme::p().text_secondary)
             .align_x(Center),
         welcome_actions(state),
     ]

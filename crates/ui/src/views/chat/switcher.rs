@@ -9,8 +9,9 @@ use crate::layout_state::model_badge;
 use crate::message::{ActiveView, ModelChoice, UiMessage, format_bytes_gib};
 use crate::state::AppState;
 use crate::theme;
+use crate::views::chat::header::TOOLBAR_HEIGHT;
 use crate::views::widgets::{
-    HEADER_HEIGHT, Tone, hairline_h, icon_label_button, section_label, truncate,
+    Tone, hairline_h, icon_label_button, section_label, split_row, wrapped,
 };
 
 const PANEL_WIDTH: f32 = 460.0;
@@ -29,7 +30,7 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         text("Ctrl+L")
             .size(10.5)
             .font(Font::MONOSPACE)
-            .color(theme::TEXT_MUTED),
+            .color(theme::p().text_muted),
     ]
     .align_y(Center)
     .padding([theme::SPACE_XS, theme::SPACE_SM]);
@@ -47,7 +48,7 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         .width(Fill)
         .align_x(Alignment::Center)
         .padding(Padding {
-            top: HEADER_HEIGHT - 4.0,
+            top: theme::SPACE_MD + TOOLBAR_HEIGHT + 4.0,
             ..Padding::ZERO
         })
         .into()
@@ -58,7 +59,7 @@ fn model_list(state: &AppState) -> Element<'_, UiMessage> {
         container(
             text("No models registered yet. Download one from Model Search or add a local GGUF in Library.")
                 .size(12.5)
-                .color(theme::TEXT_MUTED),
+                .color(theme::p().text_muted),
         )
         .padding(theme::SPACE_MD)
         .into()
@@ -115,10 +116,10 @@ fn model_meta(model: &ModelDescriptor) -> String {
 fn model_row(model: &ModelDescriptor, is_active: bool) -> Element<'_, UiMessage> {
     let mut trailing = row![].spacing(6).align_y(Center);
     if model.is_vision_capable() {
-        trailing = trailing.push(icon(Icon::Eye, 13.0, theme::TEXT_MUTED));
+        trailing = trailing.push(icon(Icon::Eye, 13.0, theme::p().text_muted));
     }
     if model.supports_reasoning {
-        trailing = trailing.push(icon(Icon::Sparkles, 13.0, theme::TEXT_MUTED));
+        trailing = trailing.push(icon(Icon::Sparkles, 13.0, theme::p().text_muted));
     }
     trailing = trailing.push(
         container(text(model_badge(model)).size(10.5).font(Font::MONOSPACE))
@@ -126,29 +127,24 @@ fn model_row(model: &ModelDescriptor, is_active: bool) -> Element<'_, UiMessage>
             .style(theme::neutral_pill),
     );
     if is_active {
-        trailing = trailing.push(icon(Icon::Check, theme::ICON_SM, theme::ACCENT));
+        trailing = trailing.push(icon(Icon::Check, theme::ICON_SM, theme::p().accent));
     }
 
     let title_color = if is_active {
-        theme::ACCENT_HOVER
+        theme::p().accent_hover
     } else {
-        theme::TEXT_PRIMARY
+        theme::p().text
     };
-    button(
-        row![
-            column![
-                text(truncate(&model.display_name, 40))
-                    .size(13)
-                    .color(title_color),
-                text(model_meta(model)).size(11).color(theme::TEXT_MUTED),
-            ]
-            .spacing(2),
-            space::horizontal(),
-            trailing,
+    button(split_row(
+        column![
+            wrapped(&model.display_name).size(13).color(title_color),
+            wrapped(model_meta(model))
+                .size(11)
+                .color(theme::p().text_muted),
         ]
-        .spacing(theme::SPACE_SM)
-        .align_y(Center),
-    )
+        .spacing(2),
+        trailing,
+    ))
     .width(Fill)
     .padding([7, 10])
     .style(theme::row_button(is_active))

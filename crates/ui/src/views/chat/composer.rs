@@ -63,9 +63,9 @@ fn attachment_chips(state: &AppState) -> Element<'_, UiMessage> {
             };
             container(
                 row![
-                    icon(kind, 12.0, theme::TEXT_SECONDARY),
-                    text(label).size(11.5).color(theme::TEXT_PRIMARY),
-                    button(icon(Icon::XClose, 11.0, theme::TEXT_MUTED))
+                    icon(kind, 12.0, theme::p().text_secondary),
+                    text(label).size(11.5).color(theme::p().text),
+                    button(icon(Icon::XClose, 11.0, theme::p().text_muted))
                         .padding(3)
                         .style(theme::ghost_button)
                         .on_press(UiMessage::RemoveAttachment(idx)),
@@ -115,8 +115,10 @@ fn toolbar(state: &AppState) -> Element<'_, UiMessage> {
     };
     let preset_badge = button(
         row![
-            icon(Icon::Sliders, 12.0, theme::TEXT_MUTED),
-            text(preset_label).size(11.5).color(theme::TEXT_SECONDARY),
+            icon(Icon::Sliders, 12.0, theme::p().text_muted),
+            text(preset_label)
+                .size(11.5)
+                .color(theme::p().text_secondary),
         ]
         .spacing(6)
         .align_y(Center),
@@ -138,7 +140,7 @@ fn toolbar(state: &AppState) -> Element<'_, UiMessage> {
     .spacing(4)
     .align_y(Center);
     if allow_images {
-        left = left.push(icon_tag(Icon::Eye, "Vision", theme::TEXT_SECONDARY));
+        left = left.push(icon_tag(Icon::Eye, "Vision", theme::p().text_secondary));
     }
 
     row![
@@ -154,7 +156,7 @@ fn toolbar(state: &AppState) -> Element<'_, UiMessage> {
 
 fn send_or_stop(state: &AppState) -> Element<'_, UiMessage> {
     if state.is_streaming() {
-        let btn = button(container(icon(Icon::StopSquare, 12.0, theme::TEXT_PRIMARY)).center(30))
+        let btn = button(container(icon(Icon::StopSquare, 12.0, theme::p().text)).center(30))
             .padding(0)
             .style(theme::stop_button)
             .on_press(UiMessage::CancelStream);
@@ -164,9 +166,9 @@ fn send_or_stop(state: &AppState) -> Element<'_, UiMessage> {
         || !state.studio.pending_attachments.is_empty();
     let can_send = has_payload && state.active_model_id.is_some();
     let tint = if can_send {
-        theme::ON_ACCENT
+        theme::p().on_accent
     } else {
-        theme::TEXT_MUTED
+        theme::p().text_muted
     };
     let btn = button(container(icon(Icon::ArrowUp, theme::ICON_MD, tint)).center(30))
         .padding(0)
@@ -178,7 +180,7 @@ fn send_or_stop(state: &AppState) -> Element<'_, UiMessage> {
 fn context_meter(state: &AppState) -> Element<'_, UiMessage> {
     let meter = state.context_meter();
     let tint = match meter.level {
-        ContextLevel::Normal => theme::TEXT_MUTED,
+        ContextLevel::Normal => theme::p().text_muted,
         ContextLevel::Warning => theme::WARNING,
         ContextLevel::Critical => theme::DANGER,
     };

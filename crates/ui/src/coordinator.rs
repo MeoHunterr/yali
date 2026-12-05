@@ -86,6 +86,9 @@ fn connect() -> impl futures::Stream<Item = UiMessage> {
                         Box::new(snapshot),
                     )))
                     .await;
+                let mode = worker.repo.load_theme_mode().await.unwrap_or_default();
+                let loaded = CoordinatorEvent::ThemeModeLoaded(mode);
+                let _ = output.send(UiMessage::Coordinator(loaded)).await;
                 worker
             }
             Err(err) => {

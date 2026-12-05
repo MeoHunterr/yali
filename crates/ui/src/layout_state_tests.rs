@@ -3,7 +3,7 @@ use yali_core::{
     AppCommand, BackendKind, GgufMetadata, ModelDescriptor, SamplingProfile, SystemPromptPreset,
 };
 
-use crate::layout_state::{SidebarContext, model_badge, shortcut_message};
+use crate::layout_state::{NAV_TABS, model_badge, shortcut_message};
 use crate::message::{
     ActiveView, BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, LibraryTab, ModelChoice,
     StudioSettings, UiMessage,
@@ -77,7 +77,11 @@ fn drain(rx: &mut mpsc::Receiver<CoordinatorCommand>) -> Vec<CoordinatorCommand>
 fn keyboard_shortcuts_map_to_layout_messages() {
     assert!(matches!(
         shortcut_message(Some('b')),
-        Some(UiMessage::ToggleSidebar)
+        Some(UiMessage::ToggleConversations)
+    ));
+    assert!(matches!(
+        shortcut_message(Some('i')),
+        Some(UiMessage::ToggleInspector)
     ));
     assert!(matches!(
         shortcut_message(Some('l')),
@@ -92,17 +96,17 @@ fn keyboard_shortcuts_map_to_layout_messages() {
 }
 
 #[test]
-fn sidebar_collapse_and_inspector_drawer_toggle() {
+fn conversations_drawer_and_parameters_column_toggle() {
     let (mut state, _rx) = layout_boot();
-    assert!(!state.layout.sidebar_collapsed);
+    assert!(state.layout.conversations_open);
     assert!(!state.layout.inspector_open);
 
-    let _ = state.update(UiMessage::ToggleSidebar);
-    assert!(state.layout.sidebar_collapsed);
+    let _ = state.update(UiMessage::ToggleConversations);
+    assert!(!state.layout.conversations_open);
     let _ = state.update(UiMessage::SwitchView(ActiveView::Library));
-    assert!(state.layout.sidebar_collapsed);
-    let _ = state.update(UiMessage::ToggleSidebar);
-    assert!(!state.layout.sidebar_collapsed);
+    assert!(!state.layout.conversations_open);
+    let _ = state.update(UiMessage::ToggleConversations);
+    assert!(state.layout.conversations_open);
 
     let _ = state.update(UiMessage::ToggleInspector);
     assert!(state.layout.inspector_open);
@@ -210,13 +214,16 @@ fn escape_cancels_stream_only_when_switcher_closed() {
 }
 
 #[test]
-fn contextual_sidebar_follows_active_view() {
+fn top_bar_tabs_switch_views_and_trigger_hub_search() {
     let (mut state, mut rx) = layout_boot();
-    assert_eq!(state.sidebar_context(), SidebarContext::Chats);
-
+    assert_eq!(state.active_view, ActiveView::Chat);
     drain(&mut rx);
+
+    for target in NAV_TABS {
+        let _ = state.update(UiMessage::SwitchView(target));
+        assert_eq!(state.active_view, target);
+    }
     let _ = state.update(UiMessage::SwitchView(ActiveView::ModelSearch));
-    assert_eq!(state.sidebar_context(), SidebarContext::SearchFilters);
     assert!(
         drain(&mut rx)
             .iter()
@@ -224,17 +231,11 @@ fn contextual_sidebar_follows_active_view() {
     );
 
     let _ = state.update(UiMessage::SwitchView(ActiveView::Library));
-    assert_eq!(state.sidebar_context(), SidebarContext::LibraryTabs);
     let _ = state.update(UiMessage::SelectLibraryTab(LibraryTab::Downloads));
     assert_eq!(state.hub.library_tab, LibraryTab::Downloads);
-    assert_eq!(state.sidebar_context(), SidebarContext::LibraryTabs);
-
-    let _ = state.update(UiMessage::SwitchView(ActiveView::Server));
-    assert_eq!(state.sidebar_context(), SidebarContext::ServerStatus);
     let _ = state.update(UiMessage::SwitchView(ActiveView::Settings));
-    assert_eq!(state.sidebar_context(), SidebarContext::SettingsInfo);
+    assert_eq!(state.active_view, ActiveView::Settings);
 
     let _ = state.update(UiMessage::NewChat);
     assert_eq!(state.active_view, ActiveView::Chat);
-    assert_eq!(state.sidebar_context(), SidebarContext::Chats);
 }

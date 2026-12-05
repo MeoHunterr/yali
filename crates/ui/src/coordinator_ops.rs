@@ -92,6 +92,11 @@ impl CoordinatorWorker {
             }
             AppCommand::StartApiServer { config } => self.start_api_server(config, output).await,
             AppCommand::StopApiServer => self.stop_api_server(output).await,
+            AppCommand::SetThemeMode { mode } => self
+                .repo
+                .save_theme_mode(mode)
+                .await
+                .map_err(|e| e.to_string()),
             _ => Ok(()),
         }
     }

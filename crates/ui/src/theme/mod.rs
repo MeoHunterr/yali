@@ -1,29 +1,12 @@
 mod controls;
+mod palette;
 
 pub use controls::*;
+pub use palette::{DARK, LIGHT, Palette, mode, p, palette_for, set_mode};
 
-use iced::theme::Palette;
 use iced::widget::{container, markdown, rule};
 use iced::{Background, Color, Font, Padding, Shadow, Theme, Vector, border, color, font};
-
-pub const BG_SHELL: Color = color!(0x111113);
-pub const BG_CANVAS: Color = color!(0x161619);
-pub const BG_ELEVATED: Color = color!(0x1E1E22);
-pub const BG_HOVER: Color = color!(0x26262B);
-pub const BG_CODE: Color = color!(0x111113);
-
-pub const HAIRLINE: Color = color!(0x27272C);
-pub const HAIRLINE_STRONG: Color = color!(0x3A3A41);
-
-pub const TEXT_PRIMARY: Color = color!(0xF4F4F6);
-pub const TEXT_SECONDARY: Color = color!(0xA1A1AA);
-pub const TEXT_MUTED: Color = color!(0x71717A);
-
-pub const ACCENT: Color = color!(0xF59E0B);
-pub const ACCENT_HOVER: Color = color!(0xFBBF24);
-pub const ACCENT_PRESSED: Color = color!(0xD97706);
-pub const ACCENT_SOFT: Color = color!(0xF59E0B, 0.13);
-pub const ON_ACCENT: Color = color!(0x111113);
+use yali_core::ThemeMode;
 
 pub const SUCCESS: Color = color!(0x10B981);
 pub const WARNING: Color = color!(0xF59E0B);
@@ -34,15 +17,22 @@ pub const SPACE_SM: f32 = 8.0;
 pub const SPACE_MD: f32 = 12.0;
 pub const SPACE_LG: f32 = 16.0;
 pub const SPACE_XL: f32 = 24.0;
+pub const GRID_GAP: f32 = 20.0;
 
-pub const RADIUS: f32 = 6.0;
-pub const RADIUS_DOCK: f32 = 10.0;
+pub const RADIUS: f32 = 8.0;
+pub const RADIUS_CARD: f32 = 12.0;
+pub const RADIUS_PILL: f32 = 999.0;
 
 pub const ICON_SM: f32 = 14.0;
 pub const ICON_MD: f32 = 16.0;
 
 pub const SEMIBOLD: Font = Font {
     weight: font::Weight::Semibold,
+    ..Font::DEFAULT
+};
+
+pub const BOLD: Font = Font {
+    weight: font::Weight::Bold,
     ..Font::DEFAULT
 };
 
@@ -55,13 +45,18 @@ pub const fn pad(top: f32, right: f32, bottom: f32, left: f32) -> Padding {
     }
 }
 
-pub fn studio_theme() -> Theme {
+pub fn app_theme(mode: ThemeMode) -> Theme {
+    let pal = palette_for(mode);
+    let name = match mode {
+        ThemeMode::Dark => "Yali Dark",
+        ThemeMode::Light => "Yali Light",
+    };
     Theme::custom(
-        "Yali Carbon Obsidian",
-        Palette {
-            background: BG_CANVAS,
-            text: TEXT_PRIMARY,
-            primary: ACCENT,
+        name,
+        iced::theme::Palette {
+            background: pal.canvas,
+            text: pal.text,
+            primary: pal.accent,
             success: SUCCESS,
             warning: WARNING,
             danger: DANGER,
@@ -70,29 +65,25 @@ pub fn studio_theme() -> Theme {
 }
 
 pub fn markdown_settings() -> markdown::Settings {
+    let pal = p();
     let style = markdown::Style {
         font: Font::default(),
         inline_code_highlight: markdown::Highlight {
-            background: BG_ELEVATED.into(),
+            background: pal.recessed.into(),
             border: border::rounded(4.0),
         },
-        inline_code_padding: Padding {
-            top: 1.0,
-            right: 4.0,
-            bottom: 1.0,
-            left: 4.0,
-        },
-        inline_code_color: ACCENT_HOVER,
+        inline_code_padding: pad(1.0, 4.0, 1.0, 4.0),
+        inline_code_color: pal.accent_pressed,
         inline_code_font: Font::MONOSPACE,
         code_block_font: Font::MONOSPACE,
-        link_color: ACCENT_HOVER,
+        link_color: pal.accent_hover,
     };
     markdown::Settings::with_text_size(14.5, style)
 }
 
 pub fn hairline(_theme: &Theme) -> rule::Style {
     rule::Style {
-        color: HAIRLINE,
+        color: p().border,
         radius: border::Radius::default(),
         fill_mode: rule::FillMode::Full,
         snap: true,
@@ -102,119 +93,148 @@ pub fn hairline(_theme: &Theme) -> rule::Style {
 fn fill(bg: Color) -> container::Style {
     container::Style {
         background: Some(Background::Color(bg)),
-        text_color: Some(TEXT_PRIMARY),
+        text_color: Some(p().text),
         ..container::Style::default()
     }
 }
 
-pub fn shell(_theme: &Theme) -> container::Style {
-    fill(BG_SHELL)
+fn soft_shadow(blur: f32, dy: f32) -> Shadow {
+    Shadow {
+        color: p().shadow,
+        offset: Vector::new(0.0, dy),
+        blur_radius: blur,
+    }
 }
 
 pub fn canvas(_theme: &Theme) -> container::Style {
-    fill(BG_CANVAS)
+    fill(p().canvas)
+}
+
+pub fn top_bar(_theme: &Theme) -> container::Style {
+    fill(p().surface)
+}
+
+pub fn card(_theme: &Theme) -> container::Style {
+    container::Style {
+        border: border::rounded(RADIUS_CARD).width(1.0).color(p().border),
+        ..fill(p().surface)
+    }
+}
+
+pub fn recessed_box(_theme: &Theme) -> container::Style {
+    container::Style {
+        border: border::rounded(RADIUS).width(1.0).color(p().border),
+        ..fill(p().recessed)
+    }
+}
+
+pub fn nav_track(_theme: &Theme) -> container::Style {
+    container::Style {
+        border: border::rounded(RADIUS_PILL)
+            .width(1.0)
+            .color(p().track_border),
+        ..fill(p().track)
+    }
 }
 
 pub fn elevated(_theme: &Theme) -> container::Style {
     container::Style {
-        border: border::rounded(RADIUS),
-        ..fill(BG_ELEVATED)
+        border: border::rounded(RADIUS).width(1.0).color(p().border),
+        ..fill(p().surface)
     }
 }
 
 pub fn composer_dock(_theme: &Theme) -> container::Style {
     container::Style {
-        border: border::rounded(RADIUS_DOCK).width(1.0).color(HAIRLINE),
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
-            offset: Vector::new(0.0, 6.0),
-            blur_radius: 18.0,
-        },
-        ..fill(BG_ELEVATED)
+        border: border::rounded(RADIUS_CARD).width(1.0).color(p().border),
+        shadow: soft_shadow(18.0, 6.0),
+        ..fill(p().surface)
     }
 }
 
 pub fn popover(_theme: &Theme) -> container::Style {
     container::Style {
-        border: border::rounded(RADIUS_DOCK)
+        border: border::rounded(RADIUS_CARD)
             .width(1.0)
-            .color(HAIRLINE_STRONG),
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.55),
-            offset: Vector::new(0.0, 10.0),
-            blur_radius: 28.0,
-        },
-        ..fill(BG_ELEVATED)
+            .color(p().border_strong),
+        shadow: soft_shadow(28.0, 10.0),
+        ..fill(p().surface)
     }
 }
 
 pub fn tooltip_box(_theme: &Theme) -> container::Style {
     container::Style {
-        border: border::rounded(RADIUS).width(1.0).color(HAIRLINE_STRONG),
-        text_color: Some(TEXT_SECONDARY),
-        ..fill(BG_HOVER)
+        border: border::rounded(RADIUS).width(1.0).color(p().border_strong),
+        text_color: Some(p().text_secondary),
+        ..fill(p().surface)
     }
 }
 
 pub fn user_bubble(_theme: &Theme) -> container::Style {
     container::Style {
-        border: border::rounded(RADIUS_DOCK),
-        ..fill(BG_ELEVATED)
+        border: border::rounded(RADIUS_CARD).width(1.0).color(p().border),
+        ..fill(p().surface)
     }
 }
 
 pub fn code_shell(_theme: &Theme) -> container::Style {
     container::Style {
-        border: border::rounded(RADIUS).width(1.0).color(HAIRLINE),
-        ..fill(BG_CODE)
+        border: border::rounded(RADIUS).width(1.0).color(p().border),
+        ..fill(p().recessed)
     }
 }
 
 pub fn code_header(_theme: &Theme) -> container::Style {
     container::Style {
-        text_color: Some(TEXT_MUTED),
+        text_color: Some(p().text_muted),
         ..container::Style::default()
     }
 }
 
 pub fn reasoning_panel(_theme: &Theme) -> container::Style {
     container::Style {
-        text_color: Some(TEXT_SECONDARY),
+        text_color: Some(p().text_secondary),
         border: border::rounded(RADIUS),
-        ..fill(BG_SHELL)
+        ..fill(p().recessed)
     }
 }
 
 pub fn toast_box(is_error: bool) -> impl Fn(&Theme) -> container::Style {
     move |_theme: &Theme| container::Style {
-        border: border::rounded(RADIUS).width(1.0).color(if is_error {
+        border: border::rounded(RADIUS_CARD).width(1.0).color(if is_error {
             DANGER
         } else {
-            HAIRLINE_STRONG
+            p().border_strong
         }),
-        shadow: Shadow {
-            color: Color::from_rgba(0.0, 0.0, 0.0, 0.5),
-            offset: Vector::new(0.0, 6.0),
-            blur_radius: 16.0,
-        },
-        ..fill(BG_ELEVATED)
+        shadow: soft_shadow(20.0, 8.0),
+        ..fill(p().surface)
     }
 }
 
 pub fn pill(tint: Color) -> impl Fn(&Theme) -> container::Style {
     move |_theme: &Theme| container::Style {
-        background: Some(Background::Color(Color { a: 0.12, ..tint })),
+        background: Some(Background::Color(Color { a: 0.13, ..tint })),
         text_color: Some(tint),
-        border: border::rounded(RADIUS),
+        border: border::rounded(RADIUS_PILL),
         ..container::Style::default()
     }
 }
 
 pub fn neutral_pill(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(BG_HOVER)),
-        text_color: Some(TEXT_SECONDARY),
-        border: border::rounded(RADIUS),
+        background: Some(Background::Color(p().recessed)),
+        text_color: Some(p().text_secondary),
+        border: border::rounded(RADIUS_PILL).width(1.0).color(p().border),
+        ..container::Style::default()
+    }
+}
+
+pub fn accent_badge(_theme: &Theme) -> container::Style {
+    container::Style {
+        background: Some(Background::Color(p().accent)),
+        text_color: Some(p().on_accent),
+        border: border::rounded(RADIUS_PILL),
+        shadow: soft_shadow(6.0, 2.0),
         ..container::Style::default()
     }
 }
@@ -222,14 +242,14 @@ pub fn neutral_pill(_theme: &Theme) -> container::Style {
 pub fn status_dot(tint: Color) -> impl Fn(&Theme) -> container::Style {
     move |_theme: &Theme| container::Style {
         background: Some(Background::Color(tint)),
-        border: border::rounded(999.0),
+        border: border::rounded(RADIUS_PILL),
         ..container::Style::default()
     }
 }
 
 pub fn active_row(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(ACCENT_SOFT)),
+        background: Some(Background::Color(p().accent_soft)),
         border: border::rounded(RADIUS),
         ..container::Style::default()
     }

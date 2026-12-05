@@ -1,42 +1,41 @@
-use yali_core::{BackendKind, ModelDescriptor};
+use yali_core::{AppCommand, BackendKind, ModelDescriptor, ThemeMode};
 
 use crate::message::{ActiveView, CoordinatorCommand, UiMessage};
 use crate::state::AppState;
+use crate::theme;
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct LayoutState {
-    pub sidebar_collapsed: bool,
+    pub conversations_open: bool,
     pub inspector_open: bool,
     pub model_switcher_open: bool,
     pub ejected_model_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SidebarContext {
-    Chats,
-    SearchFilters,
-    LibraryTabs,
-    ServerStatus,
-    SettingsInfo,
-}
-
-impl SidebarContext {
-    pub fn for_view(view: ActiveView) -> Self {
-        match view {
-            ActiveView::Chat => Self::Chats,
-            ActiveView::ModelSearch => Self::SearchFilters,
-            ActiveView::Library => Self::LibraryTabs,
-            ActiveView::Server => Self::ServerStatus,
-            ActiveView::Settings => Self::SettingsInfo,
+impl Default for LayoutState {
+    fn default() -> Self {
+        Self {
+            conversations_open: true,
+            inspector_open: false,
+            model_switcher_open: false,
+            ejected_model_id: None,
         }
     }
 }
 
+pub const NAV_TABS: [ActiveView; 4] = [
+    ActiveView::Chat,
+    ActiveView::ModelSearch,
+    ActiveView::Library,
+    ActiveView::Server,
+];
+
 pub(crate) fn shortcut_message(key: Option<char>) -> Option<UiMessage> {
     match key? {
         'n' => Some(UiMessage::NewChat),
-        'b' => Some(UiMessage::ToggleSidebar),
+        'b' => Some(UiMessage::ToggleConversations),
         'l' => Some(UiMessage::ToggleModelSwitcher),
+        'i' => Some(UiMessage::ToggleInspector),
         _ => None,
     }
 }
@@ -51,10 +50,6 @@ pub fn model_badge(model: &ModelDescriptor) -> String {
 }
 
 impl AppState {
-    pub fn sidebar_context(&self) -> SidebarContext {
-        SidebarContext::for_view(self.active_view)
-    }
-
     pub fn active_model(&self) -> Option<&ModelDescriptor> {
         let id = self.active_model_id.as_deref()?;
         self.models.iter().find(|m| m.id == id)
@@ -68,14 +63,26 @@ impl AppState {
         self.models.iter().find(|m| m.id == id)
     }
 
+    pub(crate) fn apply_loaded_theme_mode(&mut self, mode: ThemeMode) {
+        self.theme_mode = mode;
+        theme::set_mode(mode);
+    }
+
+    fn change_theme_mode(&mut self, mode: ThemeMode) {
+        self.apply_loaded_theme_mode(mode);
+        self.dispatch(CoordinatorCommand::Core(AppCommand::SetThemeMode { mode }));
+    }
+
     pub(crate) fn handle_layout_message(&mut self, msg: UiMessage) -> bool {
         match msg {
-            UiMessage::ToggleSidebar => {
-                self.layout.sidebar_collapsed = !self.layout.sidebar_collapsed;
+            UiMessage::ToggleConversations => {
+                self.layout.conversations_open = !self.layout.conversations_open;
             }
             UiMessage::ToggleInspector => {
                 self.layout.inspector_open = !self.layout.inspector_open;
             }
+            UiMessage::ToggleTheme => self.change_theme_mode(self.theme_mode.toggle()),
+            UiMessage::SetThemeMode(mode) => self.change_theme_mode(mode),
             UiMessage::ToggleModelSwitcher => self.toggle_model_switcher(),
             UiMessage::CloseModelSwitcher => self.layout.model_switcher_open = false,
             UiMessage::EjectModel => self.eject_active_model(),

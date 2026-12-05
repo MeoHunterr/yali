@@ -1,4 +1,4 @@
-use iced::widget::{column, container, progress_bar, row, scrollable, space, text};
+use iced::widget::{column, container, progress_bar, row, scrollable, text};
 use iced::{Center, Color, Element, Fill, Font};
 use yali_core::{DownloadJob, DownloadState};
 
@@ -8,24 +8,24 @@ use crate::state::AppState;
 use crate::theme;
 use crate::views::hub::{format_eta, format_size_gb, format_speed_mbps};
 use crate::views::widgets::{
-    Tone, empty_state, hairline_h, icon_button, icon_label_button, section_label, tag,
+    Tone, card, count_pill, empty_state, hairline_h, icon_button, icon_label_button, single_line,
+    split_row, tag, wrapped,
 };
 
-const DRAWER_HEIGHT: f32 = 220.0;
+const DRAWER_LIST_HEIGHT: f32 = 190.0;
 
 pub fn drawer_view(state: &AppState) -> Element<'_, UiMessage> {
     let active = state.hub.active_download_count();
-    let header = row![
-        section_label("DOWNLOADS"),
-        text!("{active} active · {} total", state.hub.downloads.len())
-            .size(11.5)
-            .color(theme::TEXT_MUTED),
-        space::horizontal(),
+    let trailing = row![
+        count_pill(format!(
+            "{active} active · {} total",
+            state.hub.downloads.len()
+        )),
         icon_label_button(
             Icon::Library,
             "Open in Library",
             Tone::Ghost,
-            Some(UiMessage::SwitchView(ActiveView::Library)),
+            Some(UiMessage::SelectLibraryTab(LibraryTab::Downloads)),
         ),
         icon_button(
             Icon::XClose,
@@ -35,29 +35,27 @@ pub fn drawer_view(state: &AppState) -> Element<'_, UiMessage> {
     ]
     .spacing(theme::SPACE_SM)
     .align_y(Center);
-
-    container(
-        column![header, jobs_body(state)]
-            .spacing(theme::SPACE_SM)
-            .padding([theme::SPACE_SM, theme::SPACE_LG])
-            .width(Fill)
-            .height(Fill),
+    card(
+        "Downloads",
+        Some(trailing.into()),
+        jobs_list(state, Some(DRAWER_LIST_HEIGHT)),
     )
-    .width(Fill)
-    .height(DRAWER_HEIGHT)
-    .style(theme::shell)
-    .into()
 }
 
-pub fn full_list_view(state: &AppState) -> Element<'_, UiMessage> {
-    container(jobs_body(state))
-        .width(Fill)
-        .height(Fill)
-        .padding([theme::SPACE_LG, theme::SPACE_XL])
-        .into()
-}
-
-fn jobs_body(state: &AppState) -> Element<'_, UiMessage> {
+pub fn jobs_list(state: &AppState, max_height: Option<f32>) -> Element<'_, UiMessage> {
+    if state.hub.downloads.is_empty() && max_height.is_some() {
+        return split_row(
+            wrapped("No downloads yet. Browse Hugging Face GGUF models to grab a quantization that fits.")
+                .size(12.5)
+                .color(theme::p().text_muted),
+            icon_label_button(
+                Icon::Search,
+                "Open Model Search",
+                Tone::Primary,
+                Some(UiMessage::SwitchView(ActiveView::ModelSearch)),
+            ),
+        );
+    }
     if state.hub.downloads.is_empty() {
         return column![
             empty_state(
@@ -82,13 +80,16 @@ fn jobs_body(state: &AppState) -> Element<'_, UiMessage> {
         }
         rows = rows.push(download_row(job));
     }
-    scrollable(rows)
-        .height(Fill)
-        .style(theme::studio_scrollable)
-        .into()
+    match max_height {
+        Some(limit) => container(scrollable(rows).style(theme::studio_scrollable))
+            .max_height(limit)
+            .into(),
+        None => rows.into(),
+    }
 }
 
 fn download_row(job: &DownloadJob) -> Element<'_, UiMessage> {
+    let pal = theme::p();
     let (state_label, state_color) = download_state_style(job.state);
     let pct = if job.total_bytes == 0 {
         0.0_f32
@@ -96,31 +97,29 @@ fn download_row(job: &DownloadJob) -> Element<'_, UiMessage> {
         ((job.downloaded_bytes as f64 / job.total_bytes as f64) * 100.0).clamp(0.0, 100.0) as f32
     };
 
-    let header = row![
-        text(&job.repo_id).size(13).color(theme::TEXT_PRIMARY),
-        tag(job.quant_label.as_str(), theme::TEXT_SECONDARY),
-        text(state_label).size(11.5).color(state_color),
-        space::horizontal(),
-        job_actions(job),
+    let info = row![
+        container(wrapped(&job.repo_id).size(13).color(pal.text)).width(Fill),
+        tag(job.quant_label.as_str(), pal.text_secondary),
+        single_line(state_label).size(11.5).color(state_color),
     ]
     .spacing(theme::SPACE_SM)
     .align_y(Center);
 
     let mut content = column![
-        header,
+        split_row(info, job_actions(job)),
         progress_bar(0.0..=100.0, pct)
             .length(Fill)
-            .girth(3)
+            .girth(4)
             .style(theme::studio_progress_bar(state_color)),
-        text(telemetry_line(job, pct))
+        single_line(telemetry_line(job, pct))
             .size(11)
             .font(Font::MONOSPACE)
-            .color(theme::TEXT_MUTED),
+            .color(pal.text_muted),
     ]
     .spacing(6)
     .width(Fill);
     if let Some(err) = &job.error {
-        content = content.push(text(err).size(11).color(theme::DANGER));
+        content = content.push(wrapped(err).size(11).color(theme::DANGER));
     }
     container(content).padding([10, 0]).into()
 }
@@ -152,9 +151,9 @@ fn job_actions(job: &DownloadJob) -> Element<'_, UiMessage> {
         ]
         .spacing(2)
         .into(),
-        DownloadState::Verifying => text("Verifying SHA-256 & GGUF…")
+        DownloadState::Verifying => text("Verifying…")
             .size(11.5)
-            .color(theme::TEXT_SECONDARY)
+            .color(theme::p().text_secondary)
             .into(),
         DownloadState::Completed => icon_label_button(
             Icon::Chat,
@@ -193,13 +192,14 @@ fn telemetry_line(job: &DownloadJob, pct: f32) -> String {
 }
 
 fn download_state_style(state: DownloadState) -> (&'static str, Color) {
+    let pal = theme::p();
     match state {
-        DownloadState::Queued => ("Queued", theme::TEXT_SECONDARY),
-        DownloadState::Downloading => ("Downloading", theme::ACCENT),
-        DownloadState::Paused => ("Paused", theme::TEXT_MUTED),
-        DownloadState::Verifying => ("Verifying", theme::ACCENT),
+        DownloadState::Queued => ("Queued", pal.text_secondary),
+        DownloadState::Downloading => ("Downloading", pal.accent),
+        DownloadState::Paused => ("Paused", pal.text_muted),
+        DownloadState::Verifying => ("Verifying", pal.accent),
         DownloadState::Completed => ("Completed", theme::SUCCESS),
         DownloadState::Failed => ("Failed", theme::DANGER),
-        DownloadState::Cancelled => ("Cancelled", theme::TEXT_MUTED),
+        DownloadState::Cancelled => ("Cancelled", pal.text_muted),
     }
 }

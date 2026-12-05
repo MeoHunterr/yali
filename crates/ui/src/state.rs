@@ -7,15 +7,15 @@ use iced::{Subscription, Task, Theme};
 use tokio::sync::mpsc;
 use yali_core::{
     AppCommand, BackendKind, ChatMessage, Conversation, ConversationId, HardwareProfile, MessageId,
-    ModelDescriptor, OffloadPlan, RequestId,
+    ModelDescriptor, OffloadPlan, RequestId, ThemeMode,
 };
 
 use crate::coordinator;
 use crate::hub_state::HubState;
 use crate::layout_state::{LayoutState, shortcut_message};
 use crate::message::{
-    ActiveView, CoordinatorCommand, ModelChoice, RemoteBackendOption, StudioSettings, Toast,
-    ToastKind, UiMessage,
+    ActiveView, CoordinatorCommand, CoordinatorEvent, ModelChoice, RemoteBackendOption,
+    StudioSettings, Toast, ToastKind, UiMessage,
 };
 use crate::server_state::ServerUiState;
 use crate::studio_state::StudioUxState;
@@ -99,6 +99,7 @@ pub struct AppState {
     pub server: ServerUiState,
     pub studio: StudioUxState,
     pub layout: LayoutState,
+    pub theme_mode: ThemeMode,
     pub(crate) coordinator_tx: Option<mpsc::Sender<CoordinatorCommand>>,
     next_id_seq: u64,
 }
@@ -128,6 +129,7 @@ impl Default for AppState {
             server: ServerUiState::default(),
             studio: StudioUxState::default(),
             layout: LayoutState::default(),
+            theme_mode: ThemeMode::default(),
             settings,
             composer_content: text_editor::Content::new(),
             active_stream: None,
@@ -144,7 +146,9 @@ impl Default for AppState {
 
 impl AppState {
     pub fn boot() -> (Self, Task<UiMessage>) {
-        (Self::default(), Task::none())
+        let state = Self::default();
+        theme::set_mode(state.theme_mode);
+        (state, Task::none())
     }
 
     #[cfg(test)]
@@ -163,7 +167,7 @@ impl AppState {
     }
 
     pub fn theme(&self) -> Theme {
-        theme::studio_theme()
+        theme::app_theme(self.theme_mode)
     }
 
     pub fn subscription(&self) -> Subscription<UiMessage> {
@@ -317,6 +321,9 @@ impl AppState {
 
     fn handle_secondary_message(&mut self, message: UiMessage) {
         match message {
+            UiMessage::Coordinator(CoordinatorEvent::ThemeModeLoaded(mode)) => {
+                self.apply_loaded_theme_mode(mode);
+            }
             UiMessage::Coordinator(ev) => self.handle_coordinator_event(ev),
             UiMessage::Stream(ev) => self.handle_stream_event(ev),
             other => {

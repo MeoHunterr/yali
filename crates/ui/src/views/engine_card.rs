@@ -1,5 +1,5 @@
-use iced::widget::{column, container, pick_list, progress_bar, row, space, text};
-use iced::{Center, Element, Fill};
+use iced::widget::{column, container, pick_list, progress_bar, row};
+use iced::{Center, Color, Element, Fill};
 use yali_core::{EngineInstallPhase, EngineInstallProgress};
 
 use crate::icons::Icon;
@@ -7,57 +7,70 @@ use crate::message::{ActiveView, UiMessage, format_bytes_gib};
 use crate::server_state::EngineBackendOption;
 use crate::state::AppState;
 use crate::theme;
-use crate::views::widgets::{Tone, icon_label_button, tag};
+use crate::views::widgets::{
+    Tone, card, icon_label_button, single_line, split_row, status_pill, wrapped,
+};
 
-pub fn settings_card(state: &AppState) -> Element<'_, UiMessage> {
-    let installing = state.server.is_installing_engine();
-    let (badge_label, badge_color) = if installing {
-        ("Installing…", theme::ACCENT)
+pub fn runtime_status(state: &AppState) -> (&'static str, Color) {
+    if state.server.is_installing_engine() {
+        ("Installing…", theme::p().accent)
     } else if state.server.engine_configured {
-        ("Engine Ready", theme::SUCCESS)
+        ("Engine ready", theme::SUCCESS)
     } else if !state.settings.llama_binary_path.trim().is_empty() {
-        ("Binary Not Found", theme::WARNING)
+        ("Binary not found", theme::WARNING)
     } else {
-        ("Not Configured", theme::WARNING)
-    };
+        ("Not configured", theme::WARNING)
+    }
+}
 
-    let backend_picker = pick_list(
+fn backend_picker(state: &AppState) -> Element<'_, UiMessage> {
+    pick_list(
         EngineBackendOption::ALL,
         Some(state.server.engine_backend),
         |opt| UiMessage::EngineBackendSelected(opt.0),
     )
-    .text_size(13)
-    .padding([6, 10])
-    .style(theme::studio_pick_list);
+    .text_size(12.5)
+    .padding([7, 10])
+    .style(theme::studio_pick_list)
+    .into()
+}
 
-    let install_btn = icon_label_button(
-        Icon::Download,
-        "Install / update",
-        Tone::Primary,
-        (!installing).then_some(UiMessage::InstallEngine),
-    );
-
-    let mut body = column![
-        row![
-            text("llama.cpp engine").size(13.5).color(theme::TEXT_PRIMARY),
-            space::horizontal(),
-            tag(badge_label, badge_color),
-        ]
-        .align_y(Center),
-        text("Downloads the official ggml-org/llama.cpp release binary and companion shared libraries.")
-            .size(12)
-            .color(theme::TEXT_MUTED),
-        row![backend_picker, install_btn]
-            .spacing(theme::SPACE_SM)
-            .align_y(Center),
+pub fn runtime_card<'a>(
+    state: &'a AppState,
+    extra: Option<Element<'a, UiMessage>>,
+) -> Element<'a, UiMessage> {
+    let installing = state.server.is_installing_engine();
+    let (label, tint) = runtime_status(state);
+    let controls = row![
+        backend_picker(state),
+        icon_label_button(
+            Icon::Download,
+            "Install / update",
+            Tone::Primary,
+            (!installing).then_some(UiMessage::InstallEngine),
+        ),
     ]
-    .spacing(theme::SPACE_SM);
+    .spacing(theme::SPACE_SM)
+    .align_y(Center);
 
+    let mut body = column![split_row(
+        wrapped("Official ggml-org/llama.cpp llama-server with companion shared libraries.")
+            .size(12)
+            .color(theme::p().text_secondary),
+        controls,
+    )]
+    .spacing(theme::SPACE_MD);
     if let Some(progress) = &state.server.engine_install {
         body = body.push(render_install_progress(progress));
     }
-
-    body.into()
+    if let Some(more) = extra {
+        body = body.push(more);
+    }
+    card(
+        "Local Inference Runtime",
+        Some(status_pill(label, tint)),
+        body,
+    )
 }
 
 pub fn contextual_install_card(state: &AppState) -> Option<Element<'_, UiMessage>> {
@@ -65,58 +78,44 @@ pub fn contextual_install_card(state: &AppState) -> Option<Element<'_, UiMessage
     if state.server.engine_configured && !installing {
         return None;
     }
-
-    let picker = pick_list(
-        EngineBackendOption::ALL,
-        Some(state.server.engine_backend),
-        |opt| UiMessage::EngineBackendSelected(opt.0),
-    )
-    .text_size(12)
-    .padding([5, 8])
-    .style(theme::studio_pick_list);
-
-    let install_btn = icon_label_button(
-        Icon::Download,
-        "Install llama-server",
-        Tone::Primary,
-        (!installing).then_some(UiMessage::InstallEngine),
-    );
-
-    let mut content = column![
-        row![
-            column![
-                text("Local GGUF runtime required")
-                    .size(13)
-                    .color(theme::TEXT_PRIMARY),
-                text("Install official llama.cpp in one click or point to an existing binary.")
-                    .size(11.5)
-                    .color(theme::TEXT_MUTED),
-            ]
-            .spacing(2),
-            space::horizontal(),
-            picker,
-            install_btn,
-            icon_label_button(
-                Icon::Settings,
-                "Settings",
-                Tone::Ghost,
-                Some(UiMessage::SwitchView(ActiveView::Settings)),
-            ),
-        ]
-        .spacing(theme::SPACE_SM)
-        .align_y(Center),
+    let pal = theme::p();
+    let info = column![
+        single_line("Local GGUF runtime required")
+            .size(13)
+            .font(theme::SEMIBOLD)
+            .color(pal.text),
+        wrapped("Install official llama.cpp in one click or point to an existing binary.")
+            .size(11.5)
+            .color(pal.text_muted),
     ]
-    .spacing(theme::SPACE_XS);
+    .spacing(2);
+    let controls = row![
+        backend_picker(state),
+        icon_label_button(
+            Icon::Download,
+            "Install",
+            Tone::Primary,
+            (!installing).then_some(UiMessage::InstallEngine),
+        ),
+        icon_label_button(
+            Icon::Settings,
+            "Settings",
+            Tone::Ghost,
+            Some(UiMessage::SwitchView(ActiveView::Settings)),
+        ),
+    ]
+    .spacing(theme::SPACE_SM)
+    .align_y(Center);
 
+    let mut content = column![split_row(info, controls)].spacing(theme::SPACE_SM);
     if let Some(progress) = &state.server.engine_install {
         content = content.push(render_install_progress(progress));
     }
-
     Some(
         container(content)
             .width(Fill)
             .padding(theme::SPACE_MD)
-            .style(theme::elevated)
+            .style(theme::card)
             .into(),
     )
 }
@@ -124,24 +123,23 @@ pub fn contextual_install_card(state: &AppState) -> Option<Element<'_, UiMessage
 fn render_install_progress(progress: &EngineInstallProgress) -> Element<'_, UiMessage> {
     let summary = format_progress_line(progress);
     let pct = compute_progress_percent(progress);
-
     if progress.phase.is_active() {
         column![
-            text(summary).size(12).color(theme::TEXT_SECONDARY),
+            wrapped(summary).size(12).color(theme::p().text_secondary),
             progress_bar(0.0..=100.0, pct)
                 .length(Fill)
-                .girth(4)
-                .style(theme::studio_progress_bar(theme::ACCENT)),
+                .girth(6)
+                .style(theme::studio_progress_bar(theme::p().accent)),
         ]
-        .spacing(4)
+        .spacing(6)
         .into()
     } else {
         let color = match progress.phase {
             EngineInstallPhase::Completed => theme::SUCCESS,
             EngineInstallPhase::Failed => theme::DANGER,
-            _ => theme::TEXT_SECONDARY,
+            _ => theme::p().text_secondary,
         };
-        text(summary).size(12).color(color).into()
+        wrapped(summary).size(12).color(color).into()
     }
 }
 

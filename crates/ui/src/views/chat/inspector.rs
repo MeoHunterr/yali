@@ -1,38 +1,21 @@
 use iced::widget::{
     column, container, pick_list, row, scrollable, slider, space, text, text_input,
 };
-use iced::{Center, Element, Fill, Font};
+use iced::{Center, Element, Fill, Font, Length};
 use yali_core::{GenerationParams, OffloadPlan};
 
 use crate::icons::Icon;
 use crate::message::{PromptPresetChoice, SamplingChoice, UiMessage};
 use crate::state::AppState;
 use crate::theme;
-use crate::views::widgets::{
-    HEADER_HEIGHT, Tone, hairline_h, icon_button, section_label, text_button,
-};
+use crate::views::resources::system_resources_card;
+use crate::views::widgets::{Tone, card, hairline_h, icon_button, section_label, text_button};
 
-const DRAWER_WIDTH: f32 = 280.0;
+pub const PARAMETERS_WIDTH: f32 = 300.0;
 const MIN_CTX: u32 = 512;
 const DEFAULT_CTX_CEILING: u32 = 32_768;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
-    let header = container(
-        row![
-            text("Inspector").size(13).font(theme::SEMIBOLD),
-            space::horizontal(),
-            icon_button(
-                Icon::XClose,
-                "Close inspector",
-                Some(UiMessage::ToggleInspector)
-            ),
-        ]
-        .align_y(Center),
-    )
-    .height(HEADER_HEIGHT - 1.0)
-    .padding([0.0, theme::SPACE_MD])
-    .center_y(HEADER_HEIGHT - 1.0);
-
     let body = column![
         prompt_section(state),
         hairline_h(),
@@ -40,22 +23,27 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         hairline_h(),
         runtime_section(state),
     ]
-    .spacing(theme::SPACE_LG)
-    .padding(theme::SPACE_LG);
-
+    .spacing(theme::SPACE_LG);
+    let params = card(
+        "Parameters & Presets",
+        Some(icon_button(
+            Icon::XClose,
+            "Close parameters  Ctrl+I",
+            Some(UiMessage::ToggleInspector),
+        )),
+        body,
+    );
     container(
-        column![
-            header,
-            hairline_h(),
-            scrollable(body)
-                .height(Fill)
-                .style(theme::studio_scrollable)
-        ]
-        .height(Fill),
+        scrollable(
+            column![params, system_resources_card(state)]
+                .spacing(theme::GRID_GAP)
+                .padding(theme::pad(0.0, theme::SPACE_SM, 0.0, 0.0)),
+        )
+        .height(Fill)
+        .style(theme::studio_scrollable),
     )
-    .width(DRAWER_WIDTH)
+    .width(Length::Fixed(PARAMETERS_WIDTH))
     .height(Fill)
-    .style(theme::shell)
     .into()
 }
 
@@ -128,12 +116,12 @@ fn value_row<'a>(
 ) -> Element<'a, UiMessage> {
     column![
         row![
-            text(name).size(12).color(theme::TEXT_SECONDARY),
+            text(name).size(12).color(theme::p().text_secondary),
             space::horizontal(),
             text(value)
                 .size(11.5)
                 .font(Font::MONOSPACE)
-                .color(theme::TEXT_PRIMARY),
+                .color(theme::p().text),
         ]
         .align_y(Center),
         control,
@@ -269,7 +257,7 @@ fn runtime_section(state: &AppState) -> Element<'_, UiMessage> {
         .push(
             row![
                 column![
-                    text("max_tokens").size(12).color(theme::TEXT_SECONDARY),
+                    text("max_tokens").size(12).color(theme::p().text_secondary),
                     text_input("auto", &state.studio.max_tokens_input)
                         .on_input(UiMessage::MaxTokensInputChanged)
                         .size(12)
@@ -278,7 +266,7 @@ fn runtime_section(state: &AppState) -> Element<'_, UiMessage> {
                 ]
                 .spacing(6),
                 column![
-                    text("seed").size(12).color(theme::TEXT_SECONDARY),
+                    text("seed").size(12).color(theme::p().text_secondary),
                     text_input("random", &state.studio.seed_input)
                         .on_input(UiMessage::SeedInputChanged)
                         .size(12)

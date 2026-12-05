@@ -1,18 +1,19 @@
 pub mod downloads;
+mod filters;
 pub mod inspector;
 pub mod results;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use iced::widget::row;
-use iced::{Color, Element, Fill, FillPortion};
+use iced::widget::{column, row};
+use iced::{Color, Element, Fill};
 use yali_core::{FitVerdict, ModelCapability};
 
 use crate::icons::Icon;
 use crate::message::UiMessage;
 use crate::state::AppState;
 use crate::theme;
-use crate::views::widgets::hairline_v;
+use crate::views::widgets::{count_pill, page_header, single_line, two_column};
 
 pub const ALL_CAPABILITIES: [ModelCapability; 4] = [
     ModelCapability::Vision,
@@ -22,14 +23,28 @@ pub const ALL_CAPABILITIES: [ModelCapability; 4] = [
 ];
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
-    row![
-        iced::widget::container(results::view(state)).width(FillPortion(5)),
-        hairline_v(),
-        iced::widget::container(inspector::view(state)).width(FillPortion(6)),
-    ]
-    .width(Fill)
-    .height(Fill)
-    .into()
+    let source = if state.hub.search_loading {
+        "Updating…"
+    } else {
+        "huggingface.co"
+    };
+    let header = page_header(
+        "Model Search",
+        Some(count_pill("GGUF")),
+        single_line(source).size(12).color(theme::p().text_muted),
+    );
+    let split = row![two_column(
+        results::view(state),
+        inspector::view(state),
+        (5, 7)
+    )]
+    .height(Fill);
+    column![header, filters::filter_card(state), split]
+        .spacing(theme::GRID_GAP)
+        .padding([theme::SPACE_XL, theme::SPACE_XL])
+        .width(Fill)
+        .height(Fill)
+        .into()
 }
 
 pub(crate) struct FitStyle {
@@ -42,7 +57,7 @@ pub(crate) fn fit_verdict_style(verdict: FitVerdict) -> FitStyle {
     let (label, tint, bar_level) = match verdict {
         FitVerdict::FitsInVram => ("Fits in VRAM", theme::SUCCESS, 1.0),
         FitVerdict::PartialGpuOffload => ("Partial offload", theme::WARNING, 0.66),
-        FitVerdict::FitsInSystemRam => ("System RAM only", theme::TEXT_SECONDARY, 0.4),
+        FitVerdict::FitsInSystemRam => ("System RAM only", theme::p().text_secondary, 0.4),
         FitVerdict::LikelyTooLarge => ("Too large", theme::DANGER, 0.15),
     };
     FitStyle {

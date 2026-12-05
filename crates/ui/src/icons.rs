@@ -37,10 +37,12 @@ pub enum Icon {
     Eject,
     Pencil,
     Heart,
+    Sun,
+    Moon,
 }
 
 impl Icon {
-    pub const ALL: [Self; 32] = [
+    pub const ALL: [Self; 34] = [
         Self::Chat,
         Self::Search,
         Self::Library,
@@ -73,6 +75,8 @@ impl Icon {
         Self::Eject,
         Self::Pencil,
         Self::Heart,
+        Self::Sun,
+        Self::Moon,
     ];
 
     fn geometry(self) -> &'static str {
@@ -87,7 +91,7 @@ impl Icon {
     }
 }
 
-const GEOMETRY: [&str; 32] = [
+const GEOMETRY: [&str; 34] = [
     r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
     r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>"#,
     r#"<path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/>"#,
@@ -120,6 +124,8 @@ const GEOMETRY: [&str; 32] = [
     r#"<path d="M5 19h14"/><path d="M12 5l7 9H5z"/>"#,
     r#"<path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/>"#,
     r#"<path d="M19 14c1.5-1.5 3-3.2 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.8 0-3 .5-4.5 2-1.5-1.5-2.7-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4 3 5.5l7 7z"/>"#,
+    r#"<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>"#,
+    r#"<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9z"/>"#,
 ];
 
 const SETTINGS_GEOMETRY: &str = r#"<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>"#;
@@ -134,6 +140,15 @@ fn build_handle(icon: Icon) -> svg::Handle {
         icon.geometry()
     );
     svg::Handle::from_memory(document.into_bytes())
+}
+
+const BRAND_MARK_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 1.6 21 6.8 12 12 3 6.8z" fill="#FBBF24"/><path d="M3 6.8 12 12v10.4L3 17.2z" fill="#F59E0B"/><path d="M21 6.8 12 12v10.4l9-5.2z" fill="#B45309"/><path d="M12 1.6 21 6.8v10.4L12 22.4 3 17.2V6.8z" fill="none" stroke="#FCD34D" stroke-opacity="0.55" stroke-width="0.8" stroke-linejoin="round"/></svg>"##;
+
+static BRAND_HANDLE: LazyLock<svg::Handle> =
+    LazyLock::new(|| svg::Handle::from_memory(BRAND_MARK_SVG.as_bytes()));
+
+pub fn brand_mark<'a>(size: f32) -> Svg<'a, Theme> {
+    svg(BRAND_HANDLE.clone()).width(size).height(size)
 }
 
 pub fn icon<'a>(kind: Icon, size: f32, tint: Color) -> Svg<'a, Theme> {

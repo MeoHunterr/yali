@@ -5,7 +5,7 @@ use yali_core::{
     ConversationId, DownloadId, DownloadJob, EngineBackend, EngineInstallProgress, ExportFormat,
     HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery, InferenceRequest, MessageId,
     ModelCapability, ModelDescriptor, OffloadPlan, PendingAttachment, QuantOption, SamplingProfile,
-    StreamEvent, SystemPromptPreset,
+    StreamEvent, SystemPromptPreset, ThemeMode,
 };
 
 pub use crate::message_types::{
@@ -150,6 +150,7 @@ pub enum CoordinatorEvent {
         target: FilePickerTarget,
         path: String,
     },
+    ThemeModeLoaded(ThemeMode),
     Error(String),
 }
 
@@ -177,7 +178,9 @@ pub enum UiMessage {
     RegenerateResponse(MessageId),
     ForkConversationHere(MessageId),
     ExportConversation(ExportFormat),
-    ToggleSidebar,
+    ToggleConversations,
+    ToggleTheme,
+    SetThemeMode(ThemeMode),
     ToggleInspector,
     ToggleModelSwitcher,
     CloseModelSwitcher,
