@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.meohunterr.yali</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <name>Yali</name>
+  <summary>Pure Rust, native, GPU-rendered Local AI Studio</summary>
+  <description>
+    <p>
+      Yali (Yet Another Local Inference) is a native, GPU-accelerated Local AI Studio built in pure Rust with iced and wgpu — zero Electron, zero Tauri, and zero WebView.
+    </p>
+    <p>
+      Run local GGUF models with automatic VRAM layer-offload calculation, browse and download quantizations from Hugging Face with hardware fit checks, install llama-server with one click, and expose a local OpenAI-compatible HTTP API server.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.meohunterr.yali.desktop</launchable>
+  <url type="homepage">https://github.com/MeoHunterr/yali</url>
+  <url type="bugtracker">https://github.com/MeoHunterr/yali/issues</url>
+  <developer id="io.github.meohunterr">
+    <name>MeoHunterr</name>
+  </developer>
+  <provides>
+    <binary>yali</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.2.0" date="2026-12-05"/>
+  </releases>
+</component>

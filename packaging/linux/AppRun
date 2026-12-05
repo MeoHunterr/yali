@@ -1,0 +1,11 @@
+#!/usr/bin/env sh
+set -eu
+
+APPDIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+export APPDIR
+export PATH="${APPDIR}/usr/bin:${PATH}"
+export XDG_DATA_DIRS="${APPDIR}/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+
+# Preserve host Vulkan, Wayland, X11, and Mesa/NVIDIA driver environment variables
+# so iced/wgpu dlopens the native GPU stack on immutable and standard distros.
+exec "${APPDIR}/usr/bin/yali" "$@"

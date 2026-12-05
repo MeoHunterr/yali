@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Yali
+GenericName=Local AI Studio
+Comment=Pure Rust, native, GPU-rendered Local AI Studio
+Exec=yali
+Icon=io.github.meohunterr.yali
+Terminal=false
+Categories=Development;
+Keywords=AI;LLM;GGUF;Ollama;Inference;Chat;Local;
+StartupNotify=true
+StartupWMClass=yali
