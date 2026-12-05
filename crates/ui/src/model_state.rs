@@ -15,6 +15,8 @@ impl AppState {
         }
         self.active_model_id = Some(model_id.clone());
         self.settings.active_model_id = Some(model_id.clone());
+        self.layout.ejected_model_id = None;
+        self.layout.model_switcher_open = false;
         self.dispatch(CoordinatorCommand::SaveActiveModel {
             model_id: Some(model_id.clone()),
         });
@@ -150,12 +152,13 @@ impl AppState {
         for (id, plan) in offload_plans {
             self.offload_plans.insert(id, plan);
         }
-        if self.active_model_id.is_none()
-            || !self
-                .models
-                .iter()
-                .any(|m| Some(m.id.as_str()) == self.active_model_id.as_deref())
-        {
+        let active_missing = self
+            .active_model_id
+            .as_deref()
+            .is_some_and(|id| !self.models.iter().any(|m| m.id == id));
+        let idle_without_eject =
+            self.active_model_id.is_none() && self.layout.ejected_model_id.is_none();
+        if active_missing || idle_without_eject {
             self.active_model_id = self.models.first().map(|m| m.id.clone());
         }
         if let Some(msg) = notice {

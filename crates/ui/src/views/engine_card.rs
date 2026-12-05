@@ -1,11 +1,13 @@
-use iced::widget::{button, column, container, pick_list, progress_bar, row, space, text};
+use iced::widget::{column, container, pick_list, progress_bar, row, space, text};
 use iced::{Center, Element, Fill};
 use yali_core::{EngineInstallPhase, EngineInstallProgress};
 
+use crate::icons::Icon;
 use crate::message::{ActiveView, UiMessage, format_bytes_gib};
 use crate::server_state::EngineBackendOption;
 use crate::state::AppState;
 use crate::theme;
+use crate::views::widgets::{Tone, icon_label_button, tag};
 
 pub fn settings_card(state: &AppState) -> Element<'_, UiMessage> {
     let installing = state.server.is_installing_engine();
@@ -28,32 +30,26 @@ pub fn settings_card(state: &AppState) -> Element<'_, UiMessage> {
     .padding([6, 10])
     .style(theme::studio_pick_list);
 
-    let install_btn = button(text("Install / Update Engine Automatically").size(12.5))
-        .padding([7, 14])
-        .style(theme::primary_button)
-        .on_press_maybe((!installing).then_some(UiMessage::InstallEngine));
+    let install_btn = icon_label_button(
+        Icon::Download,
+        "Install / update",
+        Tone::Primary,
+        (!installing).then_some(UiMessage::InstallEngine),
+    );
 
     let mut body = column![
         row![
-            text("Install / Update Engine Automatically")
-                .size(14)
-                .color(theme::TEXT_PRIMARY),
+            text("llama.cpp engine").size(13.5).color(theme::TEXT_PRIMARY),
             space::horizontal(),
-            container(text(badge_label).size(11))
-                .padding([2, 8])
-                .style(theme::pill_badge(badge_color)),
+            tag(badge_label, badge_color),
         ]
         .align_y(Center),
-        text("Downloads official ggml-org/llama.cpp release binary + companion shared libraries")
+        text("Downloads the official ggml-org/llama.cpp release binary and companion shared libraries.")
             .size(12)
-            .color(theme::TEXT_SECONDARY),
-        row![
-            text("Backend:").size(12.5).color(theme::TEXT_SECONDARY),
-            backend_picker,
-            install_btn,
-        ]
-        .spacing(theme::SPACE_SM)
-        .align_y(Center),
+            .color(theme::TEXT_MUTED),
+        row![backend_picker, install_btn]
+            .spacing(theme::SPACE_SM)
+            .align_y(Center),
     ]
     .spacing(theme::SPACE_SM);
 
@@ -61,11 +57,7 @@ pub fn settings_card(state: &AppState) -> Element<'_, UiMessage> {
         body = body.push(render_install_progress(progress));
     }
 
-    container(body)
-        .width(Fill)
-        .padding(theme::SPACE_MD)
-        .style(theme::surface_card)
-        .into()
+    body.into()
 }
 
 pub fn contextual_install_card(state: &AppState) -> Option<Element<'_, UiMessage>> {
@@ -83,10 +75,12 @@ pub fn contextual_install_card(state: &AppState) -> Option<Element<'_, UiMessage
     .padding([5, 8])
     .style(theme::studio_pick_list);
 
-    let install_btn = button(text("Install llama-server").size(12))
-        .padding([6, 12])
-        .style(theme::primary_button)
-        .on_press_maybe((!installing).then_some(UiMessage::InstallEngine));
+    let install_btn = icon_label_button(
+        Icon::Download,
+        "Install llama-server",
+        Tone::Primary,
+        (!installing).then_some(UiMessage::InstallEngine),
+    );
 
     let mut content = column![
         row![
@@ -94,18 +88,20 @@ pub fn contextual_install_card(state: &AppState) -> Option<Element<'_, UiMessage
                 text("Local GGUF runtime required")
                     .size(13)
                     .color(theme::TEXT_PRIMARY),
-                text("Install official llama.cpp in 1 click or point to an existing binary in Settings.")
+                text("Install official llama.cpp in one click or point to an existing binary.")
                     .size(11.5)
-                    .color(theme::TEXT_SECONDARY),
+                    .color(theme::TEXT_MUTED),
             ]
             .spacing(2),
             space::horizontal(),
             picker,
             install_btn,
-            button(text("Settings").size(11.5))
-                .padding([5, 10])
-                .style(theme::subtle_button)
-                .on_press(UiMessage::SwitchView(ActiveView::Settings)),
+            icon_label_button(
+                Icon::Settings,
+                "Settings",
+                Tone::Ghost,
+                Some(UiMessage::SwitchView(ActiveView::Settings)),
+            ),
         ]
         .spacing(theme::SPACE_SM)
         .align_y(Center),
@@ -120,7 +116,7 @@ pub fn contextual_install_card(state: &AppState) -> Option<Element<'_, UiMessage
         container(content)
             .width(Fill)
             .padding(theme::SPACE_MD)
-            .style(theme::surface_card)
+            .style(theme::elevated)
             .into(),
     )
 }
@@ -132,11 +128,10 @@ fn render_install_progress(progress: &EngineInstallProgress) -> Element<'_, UiMe
     if progress.phase.is_active() {
         column![
             text(summary).size(12).color(theme::TEXT_SECONDARY),
-            container(
-                progress_bar(0.0..=100.0, pct).style(theme::studio_progress_bar(theme::ACCENT))
-            )
-            .height(6)
-            .width(Fill),
+            progress_bar(0.0..=100.0, pct)
+                .length(Fill)
+                .girth(4)
+                .style(theme::studio_progress_bar(theme::ACCENT)),
         ]
         .spacing(4)
         .into()

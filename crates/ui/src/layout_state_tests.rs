@@ -1,0 +1,240 @@
+use tokio::sync::mpsc;
+use yali_core::{
+    AppCommand, BackendKind, GgufMetadata, ModelDescriptor, SamplingProfile, SystemPromptPreset,
+};
+
+use crate::layout_state::{SidebarContext, model_badge, shortcut_message};
+use crate::message::{
+    ActiveView, BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, LibraryTab, ModelChoice,
+    StudioSettings, UiMessage,
+};
+use crate::state::AppState;
+
+fn layout_models() -> Vec<ModelDescriptor> {
+    vec![
+        ModelDescriptor {
+            id: "llama-q4".to_owned(),
+            display_name: "Llama 3 8B".to_owned(),
+            backend: BackendKind::LlamaServerLocal,
+            location: "/models/llama.gguf".to_owned(),
+            gguf: Some(GgufMetadata {
+                architecture: "llama".to_owned(),
+                parameter_count: 8_000_000_000,
+                quantization: "Q4_K_M".to_owned(),
+                block_count: 32,
+                context_length: 8192,
+                file_size_bytes: 4_800_000_000,
+            }),
+            mmproj_path: None,
+            supports_reasoning: false,
+            supports_vision: false,
+        },
+        ModelDescriptor {
+            id: "qwen-ollama".to_owned(),
+            display_name: "Qwen 2.5".to_owned(),
+            backend: BackendKind::Ollama,
+            location: "http://127.0.0.1:11434".to_owned(),
+            gguf: None,
+            mmproj_path: None,
+            supports_reasoning: true,
+            supports_vision: false,
+        },
+    ]
+}
+
+fn layout_boot() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
+    let (tx, rx) = mpsc::channel(64);
+    let mut state = AppState::with_command_channel(tx);
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
+        Box::new(BootstrapSnapshot {
+            conversations: Vec::new(),
+            models: layout_models(),
+            offload_plans: Vec::new(),
+            hardware: None,
+            settings: StudioSettings {
+                active_model_id: Some("llama-q4".to_owned()),
+                ..StudioSettings::default()
+            },
+            downloads: Vec::new(),
+            hf_token: None,
+            llama_binary_available: true,
+            prompt_presets: SystemPromptPreset::builtin_presets(),
+            sampling_profiles: SamplingProfile::builtin_profiles(),
+        }),
+    )));
+    (state, rx)
+}
+
+fn drain(rx: &mut mpsc::Receiver<CoordinatorCommand>) -> Vec<CoordinatorCommand> {
+    let mut out = Vec::new();
+    while let Ok(cmd) = rx.try_recv() {
+        out.push(cmd);
+    }
+    out
+}
+
+#[test]
+fn keyboard_shortcuts_map_to_layout_messages() {
+    assert!(matches!(
+        shortcut_message(Some('b')),
+        Some(UiMessage::ToggleSidebar)
+    ));
+    assert!(matches!(
+        shortcut_message(Some('l')),
+        Some(UiMessage::ToggleModelSwitcher)
+    ));
+    assert!(matches!(
+        shortcut_message(Some('n')),
+        Some(UiMessage::NewChat)
+    ));
+    assert!(shortcut_message(Some('x')).is_none());
+    assert!(shortcut_message(None).is_none());
+}
+
+#[test]
+fn sidebar_collapse_and_inspector_drawer_toggle() {
+    let (mut state, _rx) = layout_boot();
+    assert!(!state.layout.sidebar_collapsed);
+    assert!(!state.layout.inspector_open);
+
+    let _ = state.update(UiMessage::ToggleSidebar);
+    assert!(state.layout.sidebar_collapsed);
+    let _ = state.update(UiMessage::SwitchView(ActiveView::Library));
+    assert!(state.layout.sidebar_collapsed);
+    let _ = state.update(UiMessage::ToggleSidebar);
+    assert!(!state.layout.sidebar_collapsed);
+
+    let _ = state.update(UiMessage::ToggleInspector);
+    assert!(state.layout.inspector_open);
+    let _ = state.update(UiMessage::ToggleInspector);
+    assert!(!state.layout.inspector_open);
+}
+
+#[test]
+fn model_switcher_opens_from_any_view_and_closes_on_selection() {
+    let (mut state, mut rx) = layout_boot();
+    let _ = state.update(UiMessage::SwitchView(ActiveView::Server));
+    let _ = state.update(UiMessage::ToggleModelSwitcher);
+    assert_eq!(state.active_view, ActiveView::Chat);
+    assert!(state.layout.model_switcher_open);
+
+    let _ = state.update(UiMessage::EscapePressed);
+    assert!(!state.layout.model_switcher_open);
+
+    let _ = state.update(UiMessage::ToggleModelSwitcher);
+    assert!(state.layout.model_switcher_open);
+    let _ = state.update(UiMessage::ToggleModelSwitcher);
+    assert!(!state.layout.model_switcher_open);
+
+    let _ = state.update(UiMessage::ToggleModelSwitcher);
+    let choice = ModelChoice::from_descriptor(&layout_models()[1]);
+    drain(&mut rx);
+    let _ = state.update(UiMessage::SelectActiveModel(choice));
+    assert!(!state.layout.model_switcher_open);
+    assert_eq!(state.active_model_id.as_deref(), Some("qwen-ollama"));
+    assert!(drain(&mut rx).iter().any(|cmd| matches!(
+        cmd,
+        CoordinatorCommand::SaveActiveModel { model_id: Some(id) } if id == "qwen-ollama"
+    )));
+
+    let _ = state.update(UiMessage::ToggleModelSwitcher);
+    let _ = state.update(UiMessage::CloseModelSwitcher);
+    assert!(!state.layout.model_switcher_open);
+    let _ = state.update(UiMessage::ToggleModelSwitcher);
+    let _ = state.update(UiMessage::SwitchView(ActiveView::ModelSearch));
+    assert!(!state.layout.model_switcher_open);
+}
+
+#[test]
+fn eject_and_reload_last_model_round_trip() {
+    let (mut state, mut rx) = layout_boot();
+    assert_eq!(
+        state.active_model().map(model_badge).as_deref(),
+        Some("Q4_K_M")
+    );
+    drain(&mut rx);
+
+    let _ = state.update(UiMessage::ToggleModelSwitcher);
+    let _ = state.update(UiMessage::EjectModel);
+    assert!(state.active_model_id.is_none());
+    assert!(!state.layout.model_switcher_open);
+    assert_eq!(
+        state.reloadable_model().map(|m| m.id.as_str()),
+        Some("llama-q4")
+    );
+    assert!(
+        drain(&mut rx)
+            .iter()
+            .any(|cmd| matches!(cmd, CoordinatorCommand::SaveActiveModel { model_id: None }))
+    );
+
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::ModelsUpdated {
+        models: layout_models(),
+        offload_plans: Vec::new(),
+        notice: None,
+    }));
+    assert!(
+        state.active_model_id.is_none(),
+        "model refresh must not silently reload an ejected model"
+    );
+
+    let _ = state.update(UiMessage::ReloadLastModel);
+    assert_eq!(state.active_model_id.as_deref(), Some("llama-q4"));
+    assert!(state.reloadable_model().is_none());
+    assert!(state.layout.ejected_model_id.is_none());
+
+    let _ = state.update(UiMessage::EjectModel);
+    let _ = state.update(UiMessage::EjectModel);
+    assert_eq!(state.layout.ejected_model_id.as_deref(), Some("llama-q4"));
+}
+
+#[test]
+fn escape_cancels_stream_only_when_switcher_closed() {
+    let (mut state, mut rx) = layout_boot();
+    state.set_prompt_text("hello");
+    let _ = state.update(UiMessage::SubmitPrompt);
+    assert!(state.is_streaming());
+    drain(&mut rx);
+
+    let _ = state.update(UiMessage::ToggleModelSwitcher);
+    let _ = state.update(UiMessage::EscapePressed);
+    assert!(!state.layout.model_switcher_open);
+    assert!(state.is_streaming());
+
+    let _ = state.update(UiMessage::EscapePressed);
+    assert!(!state.is_streaming());
+    assert!(drain(&mut rx).iter().any(|cmd| matches!(
+        cmd,
+        CoordinatorCommand::Core(AppCommand::CancelGeneration { .. })
+    )));
+}
+
+#[test]
+fn contextual_sidebar_follows_active_view() {
+    let (mut state, mut rx) = layout_boot();
+    assert_eq!(state.sidebar_context(), SidebarContext::Chats);
+
+    drain(&mut rx);
+    let _ = state.update(UiMessage::SwitchView(ActiveView::ModelSearch));
+    assert_eq!(state.sidebar_context(), SidebarContext::SearchFilters);
+    assert!(
+        drain(&mut rx)
+            .iter()
+            .any(|cmd| matches!(cmd, CoordinatorCommand::Core(AppCommand::SearchHub { .. })))
+    );
+
+    let _ = state.update(UiMessage::SwitchView(ActiveView::Library));
+    assert_eq!(state.sidebar_context(), SidebarContext::LibraryTabs);
+    let _ = state.update(UiMessage::SelectLibraryTab(LibraryTab::Downloads));
+    assert_eq!(state.hub.library_tab, LibraryTab::Downloads);
+    assert_eq!(state.sidebar_context(), SidebarContext::LibraryTabs);
+
+    let _ = state.update(UiMessage::SwitchView(ActiveView::Server));
+    assert_eq!(state.sidebar_context(), SidebarContext::ServerStatus);
+    let _ = state.update(UiMessage::SwitchView(ActiveView::Settings));
+    assert_eq!(state.sidebar_context(), SidebarContext::SettingsInfo);
+
+    let _ = state.update(UiMessage::NewChat);
+    assert_eq!(state.active_view, ActiveView::Chat);
+    assert_eq!(state.sidebar_context(), SidebarContext::Chats);
+}

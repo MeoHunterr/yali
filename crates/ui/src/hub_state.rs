@@ -124,6 +124,7 @@ impl HubState {
 
 impl AppState {
     pub(crate) fn switch_view(&mut self, view: ActiveView) {
+        self.layout.model_switcher_open = false;
         if self.active_view != view {
             self.active_view = view;
             self.clear_toast();

@@ -8,6 +8,8 @@ pub mod coordinator_server;
 mod coordinator_studio;
 mod coordinator_turns;
 pub mod hub_state;
+pub mod icons;
+pub mod layout_state;
 pub mod message;
 mod message_types;
 mod model_state;
@@ -22,6 +24,8 @@ pub mod views;
 
 #[cfg(test)]
 mod hub_state_tests;
+#[cfg(test)]
+mod layout_state_tests;
 #[cfg(test)]
 mod server_state_tests;
 #[cfg(test)]

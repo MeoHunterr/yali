@@ -21,7 +21,7 @@ yali-storage = { path = "crates/storage" }
 yali-hardware = { path = "crates/hardware" }
 yali-hub = { path = "crates/hub" }
 
-iced = { version = "0.14", features = ["tokio", "markdown", "highlighter", "advanced-shaping"] }
+iced = { version = "0.14", features = ["tokio", "markdown", "highlighter", "advanced-shaping", "svg"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "process", "time"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "gzip"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }

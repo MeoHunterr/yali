@@ -195,8 +195,8 @@ fn presets_sampling_profiles_and_live_context_meter_transitions() -> anyhow::Res
     let _ = state.update(UiMessage::NewChat);
     while rx.try_recv().is_ok() {}
 
-    let _ = state.update(UiMessage::ToggleParamsDrawer);
-    assert!(state.studio.drawer_open);
+    let _ = state.update(UiMessage::ToggleInspector);
+    assert!(state.layout.inspector_open);
 
     let coding_profile = SamplingProfile::builtin_profiles()
         .into_iter()

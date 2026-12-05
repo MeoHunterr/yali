@@ -8,7 +8,6 @@ use crate::state::{AppState, now_unix_ms};
 
 #[derive(Debug, Clone)]
 pub struct StudioUxState {
-    pub drawer_open: bool,
     pub attach_bar_open: bool,
     pub prompt_presets: Vec<SystemPromptPreset>,
     pub sampling_profiles: Vec<SamplingProfile>,
@@ -32,7 +31,6 @@ impl Default for StudioUxState {
     fn default() -> Self {
         let default_params = GenerationParams::default();
         let mut s = Self {
-            drawer_open: false,
             attach_bar_open: false,
             prompt_presets: SystemPromptPreset::builtin_presets(),
             sampling_profiles: SamplingProfile::builtin_profiles(),
@@ -162,7 +160,6 @@ impl AppState {
 
     pub(crate) fn handle_studio_ux_message(&mut self, msg: UiMessage) -> bool {
         match msg {
-            UiMessage::ToggleParamsDrawer => self.studio.drawer_open = !self.studio.drawer_open,
             UiMessage::ToggleAttachBar => {
                 self.studio.attach_bar_open = !self.studio.attach_bar_open;
             }

@@ -1,46 +1,63 @@
 pub mod downloads;
-pub mod filters;
 pub mod inspector;
 pub mod results;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use iced::widget::{row, rule};
-use iced::{Color, Element, Fill};
+use iced::widget::row;
+use iced::{Color, Element, Fill, FillPortion};
 use yali_core::{FitVerdict, ModelCapability};
 
+use crate::icons::Icon;
 use crate::message::UiMessage;
 use crate::state::AppState;
 use crate::theme;
+use crate::views::widgets::hairline_v;
+
+pub const ALL_CAPABILITIES: [ModelCapability; 4] = [
+    ModelCapability::Vision,
+    ModelCapability::ToolUse,
+    ModelCapability::Reasoning,
+    ModelCapability::Coding,
+];
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     row![
-        filters::view(state),
-        rule::vertical(1),
-        results::view(state),
-        rule::vertical(1),
-        inspector::view(state),
+        iced::widget::container(results::view(state)).width(FillPortion(5)),
+        hairline_v(),
+        iced::widget::container(inspector::view(state)).width(FillPortion(6)),
     ]
     .width(Fill)
     .height(Fill)
     .into()
 }
 
-pub(crate) fn fit_verdict_style(verdict: FitVerdict) -> (&'static str, Color) {
-    match verdict {
-        FitVerdict::FitsInVram => ("Fits in VRAM", theme::SUCCESS),
-        FitVerdict::PartialGpuOffload => ("Partial GPU Offload", theme::WARNING),
-        FitVerdict::FitsInSystemRam => ("System RAM Only", theme::ACCENT),
-        FitVerdict::LikelyTooLarge => ("Likely Too Large", theme::DANGER),
+pub(crate) struct FitStyle {
+    pub label: &'static str,
+    pub tint: Color,
+    pub bar_level: f32,
+}
+
+pub(crate) fn fit_verdict_style(verdict: FitVerdict) -> FitStyle {
+    let (label, tint, bar_level) = match verdict {
+        FitVerdict::FitsInVram => ("Fits in VRAM", theme::SUCCESS, 1.0),
+        FitVerdict::PartialGpuOffload => ("Partial offload", theme::WARNING, 0.66),
+        FitVerdict::FitsInSystemRam => ("System RAM only", theme::TEXT_SECONDARY, 0.4),
+        FitVerdict::LikelyTooLarge => ("Too large", theme::DANGER, 0.15),
+    };
+    FitStyle {
+        label,
+        tint,
+        bar_level,
     }
 }
 
-pub(crate) fn capability_meta(cap: ModelCapability) -> (&'static str, Color) {
+pub(crate) fn capability_meta(cap: ModelCapability) -> (&'static str, Icon) {
     match cap {
-        ModelCapability::Vision => ("Vision", theme::ACCENT),
-        ModelCapability::ToolUse => ("Tool Use", theme::SUCCESS),
-        ModelCapability::Reasoning => ("Reasoning", theme::WARNING),
-        ModelCapability::Coding => ("Coding", iced::color!(0xA78BFA)),
+        ModelCapability::Vision => ("Vision", Icon::Eye),
+        ModelCapability::ToolUse => ("Tool Use", Icon::Wrench),
+        ModelCapability::Reasoning => ("Reasoning", Icon::Sparkles),
+        ModelCapability::Coding => ("Coding", Icon::Code),
     }
 }
 

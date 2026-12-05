@@ -12,6 +12,7 @@ use yali_core::{
 
 use crate::coordinator;
 use crate::hub_state::HubState;
+use crate::layout_state::{LayoutState, shortcut_message};
 use crate::message::{
     ActiveView, CoordinatorCommand, ModelChoice, RemoteBackendOption, StudioSettings, Toast,
     ToastKind, UiMessage,
@@ -97,6 +98,7 @@ pub struct AppState {
     pub hub: HubState,
     pub server: ServerUiState,
     pub studio: StudioUxState,
+    pub layout: LayoutState,
     pub(crate) coordinator_tx: Option<mpsc::Sender<CoordinatorCommand>>,
     next_id_seq: u64,
 }
@@ -125,6 +127,7 @@ impl Default for AppState {
             hub: HubState::default(),
             server: ServerUiState::default(),
             studio: StudioUxState::default(),
+            layout: LayoutState::default(),
             settings,
             composer_content: text_editor::Content::new(),
             active_stream: None,
@@ -171,12 +174,10 @@ impl AppState {
                 modifiers,
                 ..
             } => {
-                if (modifiers.command() || modifiers.control())
-                    && key.to_latin(physical_key) == Some('n')
-                {
-                    Some(UiMessage::NewChat)
-                } else if matches!(key.as_ref(), Key::Named(Named::Escape)) {
-                    Some(UiMessage::CancelStream)
+                if matches!(key.as_ref(), Key::Named(Named::Escape)) {
+                    Some(UiMessage::EscapePressed)
+                } else if modifiers.command() || modifiers.control() {
+                    shortcut_message(key.to_latin(physical_key))
                 } else {
                     None
                 }
@@ -319,7 +320,8 @@ impl AppState {
             UiMessage::Coordinator(ev) => self.handle_coordinator_event(ev),
             UiMessage::Stream(ev) => self.handle_stream_event(ev),
             other => {
-                if !self.handle_model_ui_message(other.clone())
+                if !self.handle_layout_message(other.clone())
+                    && !self.handle_model_ui_message(other.clone())
                     && !self.handle_studio_ux_message(other.clone())
                     && !self.handle_turn_action_message(other.clone())
                 {

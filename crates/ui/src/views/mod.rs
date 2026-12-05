@@ -1,94 +1,86 @@
 pub mod chat;
-mod chat_cards;
-pub mod composer;
 pub mod engine_card;
 pub mod hub;
-mod model_cards;
-pub mod models;
-pub mod nav_rail;
-pub mod params_drawer;
+pub mod library;
 pub mod server;
 pub mod settings;
 pub mod sidebar;
+pub mod widgets;
 
-use iced::widget::{button, column, container, row, rule, stack, text};
+use iced::widget::{column, container, row, stack, text};
 use iced::{Alignment, Center, Element, Fill, Padding};
 
+use crate::icons::Icon;
 use crate::message::{ActiveView, Toast, ToastKind, UiMessage};
 use crate::state::AppState;
 use crate::theme;
+use crate::views::widgets::{HEADER_HEIGHT, dot, hairline_h, hairline_v, icon_button};
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     let main_pane: Element<'_, UiMessage> = match state.active_view {
-        ActiveView::Chat => row![
-            sidebar::view(state),
-            column![chat::view(state), composer::view(state)]
-                .width(Fill)
-                .height(Fill),
-        ]
-        .width(Fill)
-        .height(Fill)
-        .into(),
+        ActiveView::Chat => chat::view(state),
         ActiveView::ModelSearch => hub::view(state),
-        ActiveView::Library => models::view(state),
+        ActiveView::Library => library::view(state),
         ActiveView::Server => server::view(state),
         ActiveView::Settings => settings::view(state),
     };
 
-    let content_area: Element<'_, UiMessage> = if state.hub.download_drawer_open {
-        column![
-            main_pane,
-            rule::horizontal(1),
-            hub::downloads::drawer_view(state),
-        ]
-        .width(Fill)
-        .height(Fill)
-        .into()
-    } else {
-        main_pane
-    };
-
-    let layered: Element<'_, UiMessage> = if let Some(toast) = state.toast_for_active_view() {
-        stack![content_area, render_toast_overlay(toast)]
+    let workspace: Element<'_, UiMessage> = if state.hub.download_drawer_open {
+        column![main_pane, hairline_h(), hub::downloads::drawer_view(state)]
             .width(Fill)
             .height(Fill)
             .into()
     } else {
-        content_area
+        main_pane
+    };
+
+    let canvas = container(workspace)
+        .width(Fill)
+        .height(Fill)
+        .style(theme::canvas);
+
+    let layered: Element<'_, UiMessage> = match state.toast_for_active_view() {
+        Some(toast) => stack![canvas, render_toast_overlay(toast)]
+            .width(Fill)
+            .height(Fill)
+            .into(),
+        None => canvas.into(),
     };
 
     container(
-        row![nav_rail::view(state), rule::vertical(1), layered]
+        row![sidebar::view(state), hairline_v(), layered]
             .width(Fill)
             .height(Fill),
     )
     .width(Fill)
     .height(Fill)
-    .style(theme::app_shell)
+    .style(theme::shell)
     .into()
 }
 
 fn render_toast_overlay(toast: &Toast) -> Element<'_, UiMessage> {
     let is_err = toast.kind == ToastKind::Error;
-    let dot_color = if is_err {
+    let tint = if is_err {
         theme::DANGER
     } else {
         theme::SUCCESS
     };
     let card = container(
         row![
-            text("●").size(10).color(dot_color),
-            text(&toast.message).size(12).color(theme::TEXT_PRIMARY),
-            button(text("×").size(13))
-                .padding([1, 6])
-                .style(theme::ghost_button)
-                .on_press(UiMessage::DismissBanner),
+            dot(tint),
+            text(&toast.message).size(12.5).color(theme::TEXT_PRIMARY),
+            icon_button(Icon::XClose, "Dismiss", Some(UiMessage::DismissBanner)),
         ]
-        .spacing(theme::SPACE_SM)
+        .spacing(theme::SPACE_MD)
         .align_y(Center),
     )
-    .max_width(440)
-    .padding([8, 12])
+    .max_width(460)
+    .padding(Padding {
+        top: 6.0,
+        right: 6.0,
+        bottom: 6.0,
+        left: 14.0,
+    })
     .style(theme::toast_box(is_err));
 
     container(card)
@@ -97,10 +89,10 @@ fn render_toast_overlay(toast: &Toast) -> Element<'_, UiMessage> {
         .align_x(Alignment::End)
         .align_y(Alignment::Start)
         .padding(Padding {
-            top: 52.0,
-            right: 18.0,
+            top: HEADER_HEIGHT + theme::SPACE_MD,
+            right: theme::SPACE_XL,
             bottom: 0.0,
-            left: 18.0,
+            left: theme::SPACE_XL,
         })
         .into()
 }
