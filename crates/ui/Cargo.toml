@@ -1,0 +1,15 @@
+[package]
+name = "yali"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+yali-backend.workspace = true
+yali-core.workspace = true
+yali-hardware.workspace = true
+yali-storage.workspace = true
+
+[lints]
+workspace = true

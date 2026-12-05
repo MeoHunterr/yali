@@ -1,0 +1,11 @@
+[package]
+name = "yali-backend"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+
+[dependencies]
+yali-core.workspace = true
+
+[lints]
+workspace = true

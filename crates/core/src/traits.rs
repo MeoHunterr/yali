@@ -1,0 +1,55 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+
+use crate::chat::{ChatMessage, Conversation, ConversationId};
+use crate::error::CoreError;
+use crate::hardware::{HardwareProfile, OffloadPlan};
+use crate::model::{BackendKind, GgufMetadata, ModelDescriptor};
+use crate::protocol::{CancellationToken, InferenceRequest, StreamEvent};
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Probes host memory and GPU capabilities and computes GGUF layer offload plans.
+pub trait HardwareProbe: Send + Sync {
+    fn probe(&self) -> Result<HardwareProfile, CoreError>;
+
+    fn plan_offload(
+        &self,
+        profile: &HardwareProfile,
+        metadata: &GgufMetadata,
+        context_length: u32,
+    ) -> Result<OffloadPlan, CoreError>;
+}
+
+/// Persists conversations, chat messages, and registered model descriptors.
+pub trait StorageRepository: Send + Sync {
+    fn save_conversation(&self, conversation: &Conversation) -> Result<(), CoreError>;
+    fn load_conversation(&self, id: &ConversationId) -> Result<Option<Conversation>, CoreError>;
+    fn list_conversations(&self) -> Result<Vec<Conversation>, CoreError>;
+    fn delete_conversation(&self, id: &ConversationId) -> Result<(), CoreError>;
+    fn append_message(&self, message: &ChatMessage) -> Result<(), CoreError>;
+    fn upsert_model(&self, model: &ModelDescriptor) -> Result<(), CoreError>;
+    fn list_models(&self) -> Result<Vec<ModelDescriptor>, CoreError>;
+}
+
+/// Backpressure-aware asynchronous sink receiving streaming inference events.
+pub trait EventSink: Send + Sync {
+    fn send(&self, event: StreamEvent) -> BoxFuture<'_, Result<(), CoreError>>;
+}
+
+/// Asynchronous streaming inference provider supporting cooperative cancellation.
+pub trait InferenceProvider: Send + Sync {
+    fn kind(&self) -> BackendKind;
+
+    fn health_check(&self) -> BoxFuture<'_, Result<(), CoreError>>;
+
+    fn list_models(&self) -> BoxFuture<'_, Result<Vec<ModelDescriptor>, CoreError>>;
+
+    fn stream_chat(
+        &self,
+        request: InferenceRequest,
+        sink: Arc<dyn EventSink>,
+        cancel: CancellationToken,
+    ) -> BoxFuture<'_, Result<(), CoreError>>;
+}
