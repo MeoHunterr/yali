@@ -106,6 +106,10 @@ async fn run_mock_daemon_http(tokens: &[&str]) -> TestResult {
     let ngl = parse_flag(tokens, "--n-gpu-layers")
         .unwrap_or("0")
         .to_owned();
+    let mmproj_suffix = parse_flag(tokens, "--mmproj")
+        .and_then(|p| Path::new(p).file_stem().and_then(|s| s.to_str()))
+        .map(|s| format!(" mmproj={s}"))
+        .unwrap_or_default();
 
     let listener = TcpListener::bind(("127.0.0.1", port)).await?;
     let mut health_hits = 0_usize;
@@ -123,7 +127,7 @@ async fn run_mock_daemon_http(tokens: &[&str]) -> TestResult {
             socket.write_all(resp.as_bytes()).await?;
         } else {
             let payload = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {{\"choices\":[{{\"delta\":{{\"content\":\"model={stem} ctx={ctx} ngl={ngl}\"}},\"finish_reason\":\"stop\"}}]}}\n\ndata: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":5,\"completion_tokens\":3}}}}\n\ndata: [DONE]\n\n"
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {{\"choices\":[{{\"delta\":{{\"content\":\"model={stem} ctx={ctx} ngl={ngl}{mmproj_suffix}\"}},\"finish_reason\":\"stop\"}}]}}\n\ndata: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":5,\"completion_tokens\":3}}}}\n\ndata: [DONE]\n\n"
             );
             socket.write_all(payload.as_bytes()).await?;
         }
@@ -361,13 +365,16 @@ async fn stream_first_token(
             backend: kind,
             location: loc.to_owned(),
             gguf: None,
+            mmproj_path: None,
             supports_reasoning: false,
+            supports_vision: false,
         },
         messages: vec![ChatMessage {
             id: MessageId::new("m1")?,
             conversation_id: conv_id,
             role: Role::User,
             content: "ping".to_owned(),
+            images: Vec::new(),
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: 1,

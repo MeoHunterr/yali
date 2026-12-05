@@ -1,6 +1,6 @@
 use iced::font::{self, Font};
 use iced::widget::{
-    button, column, container, pick_list, row, scrollable, space, text, text_input,
+    button, checkbox, column, container, pick_list, row, scrollable, space, text, text_input,
 };
 use iced::{Center, Element, Fill};
 use yali_core::BackendKind;
@@ -224,6 +224,11 @@ fn render_remote_endpoint_section(state: &AppState) -> Element<'_, UiMessage> {
 
     let creds_row = render_remote_credentials_row(state);
     let actions = row![
+        checkbox(state.studio.remote_supports_vision)
+            .label("Vision / image input support")
+            .size(14)
+            .text_size(12.5)
+            .on_toggle(UiMessage::RemoteVisionToggled),
         space::horizontal(),
         button(text("Sync Models").size(12))
             .padding([6, 12])

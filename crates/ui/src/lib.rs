@@ -3,15 +3,19 @@ mod coordinator_hub;
 mod coordinator_models;
 mod coordinator_ops;
 pub mod coordinator_server;
+mod coordinator_studio;
 mod coordinator_turns;
 pub mod hub_state;
 pub mod message;
+mod message_types;
 mod model_state;
 pub mod server_state;
 pub mod state;
 mod stream_state;
+pub mod studio_state;
 pub mod theme;
 mod transitions;
+mod turn_actions;
 pub mod views;
 
 #[cfg(test)]
@@ -20,6 +24,8 @@ mod hub_state_tests;
 mod server_state_tests;
 #[cfg(test)]
 mod state_tests;
+#[cfg(test)]
+mod studio_state_tests;
 
 use tracing_subscriber::EnvFilter;
 

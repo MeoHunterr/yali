@@ -2,11 +2,13 @@ mod api_http;
 mod api_proxy;
 pub mod api_server;
 pub mod http_client;
+mod llama_child;
 pub mod llama_process;
 mod process_env;
 pub mod provider;
 pub mod sse;
 mod wire;
+mod wire_payload;
 
 #[cfg(test)]
 mod api_server_tests;
@@ -16,6 +18,8 @@ mod cancel_tests;
 mod http_tests;
 #[cfg(test)]
 mod mock_server;
+#[cfg(test)]
+mod multimodal_tests;
 #[cfg(test)]
 mod process_tests;
 

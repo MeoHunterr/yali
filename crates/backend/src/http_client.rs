@@ -9,10 +9,8 @@ use yali_core::{
 
 use crate::sse::{ParsedSseItem, SseError, SseParser, extract_error_message};
 pub use crate::wire::{CancelSignal, EndpointConfig, MpscEventSink, bounded_event_channel};
-use crate::wire::{
-    StreamTimingTracker, WireChatRequest, WireModelsPayload, resolve_chat_url, resolve_health_url,
-    resolve_models_url,
-};
+use crate::wire::{StreamTimingTracker, resolve_chat_url, resolve_health_url, resolve_models_url};
+use crate::wire_payload::{WireChatRequest, WireModelsPayload};
 
 const MAX_ERROR_BODY_BYTES: usize = 16 * 1024;
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);

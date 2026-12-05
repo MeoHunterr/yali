@@ -187,6 +187,7 @@ impl CoordinatorWorker {
             conversation_id: conversation_id.clone(),
             role: Role::User,
             content,
+            images: Vec::new(),
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: now,
@@ -204,7 +205,7 @@ impl CoordinatorWorker {
             request_id,
             InFlightTurn::new(conversation_id, asst_msg_id, now.saturating_add(1)),
         );
-        self.start_stream(conv, request).await
+        self.start_stream(conv, request, false).await
     }
 
     pub(crate) async fn search_conversations(
@@ -243,11 +244,19 @@ impl CoordinatorWorker {
         &mut self,
         conversation: Conversation,
         request: InferenceRequest,
+        sync_messages: bool,
     ) -> Result<(), String> {
-        self.repo
-            .save_conversation(&conversation)
-            .await
-            .map_err(|e| e.to_string())?;
+        if sync_messages {
+            self.repo
+                .sync_conversation_messages(&conversation)
+                .await
+                .map_err(|e| e.to_string())?;
+        } else {
+            self.repo
+                .save_conversation(&conversation)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         let cancel = CancellationToken::new();
         self.active_cancels
             .insert(request.request_id, cancel.clone());

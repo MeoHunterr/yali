@@ -1,8 +1,11 @@
+mod branching;
 pub mod db;
 mod downloads;
 pub mod error;
+mod presets;
 mod registry;
 pub mod repository;
+mod repository_ext;
 mod rows;
 pub mod schema;
 mod worker;

@@ -182,57 +182,7 @@ impl SqliteRepository {
             .await
     }
 
-    pub async fn upsert_download(&self, job: &DownloadJob) -> StorageResult<()> {
-        let job = Box::new(job.clone());
-        self.send_async(|reply| WorkerCommand::UpsertDownload { job, reply })
-            .await
-    }
-
-    pub async fn get_download(&self, id: &DownloadId) -> StorageResult<Option<DownloadJob>> {
-        let id = id.clone();
-        self.send_async(|reply| WorkerCommand::GetDownload { id, reply })
-            .await
-    }
-
-    pub async fn list_downloads(&self) -> StorageResult<Vec<DownloadJob>> {
-        self.send_async(|reply| WorkerCommand::ListDownloads { reply })
-            .await
-    }
-
-    pub async fn recover_interrupted_downloads(&self) -> StorageResult<Vec<DownloadJob>> {
-        self.send_async(|reply| WorkerCommand::RecoverDownloads { reply })
-            .await
-    }
-
-    pub async fn delete_download(&self, id: &DownloadId) -> StorageResult<()> {
-        let id = id.clone();
-        self.send_async(|reply| WorkerCommand::DeleteDownload { id, reply })
-            .await
-    }
-
-    pub async fn save_hf_token(&self, token: Option<&str>) -> StorageResult<()> {
-        let token = token.map(str::to_owned);
-        self.send_async(|reply| WorkerCommand::SaveHfToken { token, reply })
-            .await
-    }
-
-    pub async fn load_hf_token(&self) -> StorageResult<Option<String>> {
-        self.send_async(|reply| WorkerCommand::LoadHfToken { reply })
-            .await
-    }
-
-    pub async fn save_llama_binary_path(&self, path: Option<&str>) -> StorageResult<()> {
-        let path = path.map(str::to_owned);
-        self.send_async(|reply| WorkerCommand::SaveLlamaBinaryPath { path, reply })
-            .await
-    }
-
-    pub async fn load_llama_binary_path(&self) -> StorageResult<Option<String>> {
-        self.send_async(|reply| WorkerCommand::LoadLlamaBinaryPath { reply })
-            .await
-    }
-
-    async fn send_async<T>(
+    pub(crate) async fn send_async<T>(
         &self,
         build: impl FnOnce(oneshot::Sender<StorageResult<T>>) -> WorkerCommand,
     ) -> StorageResult<T> {
@@ -244,7 +194,7 @@ impl SqliteRepository {
         reply_rx.await.map_err(|_| CoreError::ChannelClosed)?
     }
 
-    fn send_sync<T: Send>(
+    pub(crate) fn send_sync<T: Send>(
         &self,
         build: impl FnOnce(oneshot::Sender<StorageResult<T>>) -> WorkerCommand,
     ) -> StorageResult<T> {

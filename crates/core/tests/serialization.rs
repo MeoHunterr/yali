@@ -22,7 +22,9 @@ fn sample_model() -> ModelDescriptor {
             context_length: 32_768,
             file_size_bytes: 4_683_073_536,
         }),
+        mmproj_path: None,
         supports_reasoning: true,
+        supports_vision: false,
     }
 }
 
@@ -33,6 +35,7 @@ fn sample_conversation() -> Result<Conversation, CoreError> {
         conversation_id: conversation_id.clone(),
         role: Role::User,
         content: "Explain KV cache quantization.".to_owned(),
+        images: Vec::new(),
         reasoning_content: None,
         metrics: None,
         created_at_unix_ms: 1_700_000_000_000,
@@ -42,6 +45,7 @@ fn sample_conversation() -> Result<Conversation, CoreError> {
         conversation_id: conversation_id.clone(),
         role: Role::Assistant,
         content: "KV cache quantization compresses attention keys and values.".to_owned(),
+        images: Vec::new(),
         reasoning_content: Some("Recall memory bandwidth savings for long contexts.".to_owned()),
         metrics: Some(TokenMetrics {
             prompt_tokens: 18,
@@ -58,8 +62,11 @@ fn sample_conversation() -> Result<Conversation, CoreError> {
         params: GenerationParams {
             temperature: 0.5,
             top_p: 0.95,
+            min_p: 0.05,
+            repeat_penalty: 1.05,
             max_tokens: Some(1024),
             context_length: 8192,
+            seed: Some(42),
             system_prompt: Some("Be concise.".to_owned()),
         },
         messages: vec![user_msg, assistant_msg],

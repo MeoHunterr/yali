@@ -9,7 +9,7 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-pub const LATEST_SCHEMA_VERSION: u32 = 2;
+pub const LATEST_SCHEMA_VERSION: u32 = 3;
 
 const MIGRATION_V1_SQL: &str = "
 CREATE TABLE conversations (
@@ -141,6 +141,75 @@ CREATE INDEX idx_downloads_repo_quant
     ON downloads(repo_id, quant_label);
 ";
 
+const MIGRATION_V3_SQL: &str = "
+ALTER TABLE conversations ADD COLUMN min_p REAL NOT NULL DEFAULT 0.05;
+ALTER TABLE conversations ADD COLUMN repeat_penalty REAL NOT NULL DEFAULT 1.0;
+ALTER TABLE conversations ADD COLUMN seed INTEGER;
+
+ALTER TABLE messages ADD COLUMN attachments_json TEXT;
+
+ALTER TABLE models ADD COLUMN mmproj_path TEXT;
+ALTER TABLE models ADD COLUMN supports_vision INTEGER NOT NULL DEFAULT 0;
+
+CREATE TABLE system_prompt_presets (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    content TEXT NOT NULL,
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_system_prompt_presets_name
+    ON system_prompt_presets(is_builtin DESC, name ASC);
+
+INSERT INTO system_prompt_presets (id, name, content, is_builtin, updated_at) VALUES
+    (
+        'builtin-prompt-coding',
+        'Systems & Code',
+        'Write idiomatic, production-grade code with explicit error propagation and zero unnecessary commentary.',
+        1,
+        0
+    ),
+    (
+        'builtin-prompt-reasoning',
+        'Deep Reasoning',
+        'Decompose complex problems into explicit invariants, verify edge cases step-by-step, and state conclusions concisely.',
+        1,
+        0
+    ),
+    (
+        'builtin-prompt-creative',
+        'Creative Studio',
+        'Respond with vivid, original, well-structured prose tailored to the user''s tone and constraints.',
+        1,
+        0
+    );
+
+CREATE TABLE sampling_profiles (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    temperature REAL NOT NULL,
+    top_p REAL NOT NULL,
+    min_p REAL NOT NULL,
+    repeat_penalty REAL NOT NULL,
+    max_tokens INTEGER,
+    ctx_size INTEGER NOT NULL,
+    seed INTEGER,
+    is_builtin INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_sampling_profiles_name
+    ON sampling_profiles(is_builtin DESC, name ASC);
+
+INSERT INTO sampling_profiles (
+    id, name, temperature, top_p, min_p, repeat_penalty, max_tokens, ctx_size, seed, is_builtin, updated_at
+) VALUES
+    ('builtin-coding-precise', 'Coding - Precise', 0.15, 0.90, 0.05, 1.05, 4096, 8192, NULL, 1, 0),
+    ('builtin-reasoning', 'Reasoning', 0.60, 0.95, 0.00, 1.00, 8192, 16384, NULL, 1, 0),
+    ('builtin-creative', 'Creative', 0.95, 0.95, 0.05, 1.12, 2048, 8192, NULL, 1, 0);
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -151,6 +220,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 2,
         name: "downloads_queue",
         sql: MIGRATION_V2_SQL,
+    },
+    Migration {
+        version: 3,
+        name: "studio_presets_and_multimodal",
+        sql: MIGRATION_V3_SQL,
     },
 ];
 

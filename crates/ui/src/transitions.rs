@@ -1,11 +1,12 @@
 use iced::widget::text_editor;
 use yali_core::{
-    AppCommand, ChatMessage, Conversation, ConversationId, GenerationParams, InferenceRequest,
-    MessageId, ModelDescriptor, RequestId, Role,
+    AppCommand, ChatMessage, Conversation, ConversationId, GenerationParams, ImageAttachment,
+    MessageId, ModelDescriptor, PendingAttachment, Role, TextAttachment,
+    format_prompt_with_attachments,
 };
 
 use crate::message::{ActiveView, BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent};
-use crate::state::{ActiveStream, AppState, MessageEntry, now_unix_ms};
+use crate::state::{AppState, MessageEntry, now_unix_ms};
 
 impl AppState {
     pub(crate) fn create_new_chat(&mut self) {
@@ -14,11 +15,12 @@ impl AppState {
             return;
         };
         let now = now_unix_ms();
+        let params = self.studio.default_params.clone();
         let conv = Conversation {
             id: id.clone(),
             title: "New Chat".to_owned(),
             model_id: self.active_model_id.clone(),
-            params: GenerationParams::default(),
+            params: params.clone(),
             messages: Vec::new(),
             created_at_unix_ms: now,
             updated_at_unix_ms: now,
@@ -26,6 +28,8 @@ impl AppState {
         self.conversations.insert(0, conv.clone());
         self.active_conversation_id = Some(id);
         self.active_entries.clear();
+        self.studio.editing_message_id = None;
+        self.studio.sync_inputs_from_params(&params);
         self.active_view = ActiveView::Chat;
         self.error_banner = None;
         self.dispatch(CoordinatorCommand::SaveConversation(conv));
@@ -34,14 +38,15 @@ impl AppState {
     pub(crate) fn select_conversation(&mut self, id: ConversationId) {
         self.active_conversation_id = Some(id.clone());
         self.active_view = ActiveView::Chat;
-        if let Some(model_id) = self
-            .conversations
-            .iter()
-            .find(|c| c.id == id)
-            .and_then(|c| c.model_id.clone())
-            && self.models.iter().any(|m| m.id == model_id)
-        {
-            self.active_model_id = Some(model_id);
+        self.studio.editing_message_id = None;
+        if let Some(conv) = self.conversations.iter().find(|c| c.id == id) {
+            if let Some(model_id) = conv.model_id.clone()
+                && self.models.iter().any(|m| m.id == model_id)
+            {
+                self.active_model_id = Some(model_id);
+            }
+            let params = conv.params.clone();
+            self.studio.sync_inputs_from_params(&params);
         }
         self.rebuild_active_entries();
         self.dispatch(CoordinatorCommand::Core(AppCommand::SelectConversation {
@@ -60,6 +65,9 @@ impl AppState {
         self.conversations.retain(|c| c.id != id);
         if self.active_conversation_id.as_ref() == Some(&id) {
             self.active_conversation_id = self.conversations.first().map(|c| c.id.clone());
+            if let Some(params) = self.active_conversation().map(|c| c.params.clone()) {
+                self.studio.sync_inputs_from_params(&params);
+            }
             self.rebuild_active_entries();
         }
         self.dispatch(CoordinatorCommand::Core(AppCommand::DeleteConversation {
@@ -85,22 +93,8 @@ impl AppState {
     }
 
     pub(crate) fn submit_prompt(&mut self) {
-        if self.is_streaming() {
-            return;
-        }
-        let raw_prompt = self.composer_content.text();
-        let prompt = raw_prompt.trim();
-        if prompt.is_empty() {
-            return;
-        }
-        let Some(model) = self
-            .active_model_id
-            .as_deref()
-            .and_then(|id| self.models.iter().find(|m| m.id == id))
-            .cloned()
+        let Some((model, final_prompt, title_seed, images)) = self.prepare_prompt_submission()
         else {
-            self.error_banner =
-                Some("Register and select a model before sending a prompt.".to_owned());
             return;
         };
         if self.active_conversation_id.is_none() {
@@ -113,34 +107,82 @@ impl AppState {
         ) else {
             return;
         };
-        let now = now_unix_ms();
-        let Some((conv_for_storage, params, messages)) =
-            self.append_turn_messages(&conv_id, &model.id, prompt, user_id, asst_id.clone(), now)
-        else {
+        let Some((conv_for_storage, params, messages)) = self.append_turn_messages(
+            &conv_id,
+            &model.id,
+            &final_prompt,
+            &title_seed,
+            images,
+            user_id,
+            asst_id.clone(),
+            now_unix_ms(),
+        ) else {
             return;
         };
-        let request_id = RequestId::new(self.allocate_request_seq());
-        let offload_plan = self.offload_plans.get(&model.id).copied();
         self.composer_content = text_editor::Content::new();
-        self.error_banner = None;
-        self.active_stream = Some(ActiveStream::new(request_id, conv_id, asst_id));
-        self.dispatch(CoordinatorCommand::StartChatStream {
-            conversation: Box::new(conv_for_storage),
-            request: Box::new(InferenceRequest {
-                request_id,
-                model,
-                messages,
-                params,
-                offload_plan,
-            }),
-        });
+        self.studio.pending_attachments.clear();
+        self.studio.attach_bar_open = false;
+        self.launch_turn_stream(
+            conv_id,
+            asst_id,
+            model,
+            conv_for_storage,
+            messages,
+            params,
+            false,
+        );
     }
 
+    fn prepare_prompt_submission(
+        &mut self,
+    ) -> Option<(ModelDescriptor, String, String, Vec<ImageAttachment>)> {
+        if self.is_streaming() {
+            return None;
+        }
+        let raw_prompt = self.composer_content.text();
+        let prompt = raw_prompt.trim();
+        if prompt.is_empty() && self.studio.pending_attachments.is_empty() {
+            return None;
+        }
+        let Some(model) = self
+            .active_model_id
+            .as_deref()
+            .and_then(|id| self.models.iter().find(|m| m.id == id))
+            .cloned()
+        else {
+            self.error_banner =
+                Some("Register and select a model before sending a prompt.".to_owned());
+            return None;
+        };
+        let (text_files, images) = split_pending_attachments(&self.studio.pending_attachments);
+        if !images.is_empty() && !model.is_vision_capable() {
+            self.error_banner = Some(
+                "Selected model does not support Vision attachments (requires companion mmproj or Vision-capable endpoint)."
+                    .to_owned(),
+            );
+            return None;
+        }
+        let final_prompt = format_prompt_with_attachments(prompt, &text_files);
+        let title_seed = if prompt.is_empty() {
+            self.studio
+                .pending_attachments
+                .first()
+                .map_or("Attachment", PendingAttachment::filename)
+                .to_owned()
+        } else {
+            prompt.to_owned()
+        };
+        Some((model, final_prompt, title_seed, images))
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn append_turn_messages(
         &mut self,
         conv_id: &ConversationId,
         model_id: &str,
         prompt: &str,
+        title_seed: &str,
+        images: Vec<ImageAttachment>,
         user_id: MessageId,
         asst_id: MessageId,
         now: i64,
@@ -148,7 +190,7 @@ impl AppState {
         let idx = self.conversations.iter().position(|c| &c.id == conv_id)?;
         let mut conv = self.conversations.remove(idx);
         if conv.messages.is_empty() && conv.title == "New Chat" {
-            conv.title = summarize_title(prompt);
+            conv.title = summarize_title(title_seed);
         }
         conv.model_id = Some(model_id.to_owned());
         conv.updated_at_unix_ms = now.max(conv.created_at_unix_ms);
@@ -158,6 +200,7 @@ impl AppState {
             conversation_id: conv_id.clone(),
             role: Role::User,
             content: prompt.to_owned(),
+            images,
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: conv.updated_at_unix_ms,
@@ -172,6 +215,7 @@ impl AppState {
             conversation_id: conv_id.clone(),
             role: Role::Assistant,
             content: String::new(),
+            images: Vec::new(),
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: conv.updated_at_unix_ms.saturating_add(1),
@@ -210,21 +254,7 @@ impl AppState {
                 models,
                 offload_plans,
                 notice,
-            } => {
-                self.models = models;
-                for (id, plan) in offload_plans {
-                    self.offload_plans.insert(id, plan);
-                }
-                if self.active_model_id.is_none()
-                    || !self
-                        .models
-                        .iter()
-                        .any(|m| Some(m.id.as_str()) == self.active_model_id.as_deref())
-                {
-                    self.active_model_id = self.models.first().map(|m| m.id.clone());
-                }
-                self.status_notice = notice;
-            }
+            } => self.apply_models_updated(models, offload_plans, notice),
             CoordinatorEvent::ModelRegistered {
                 model,
                 offload_plan,
@@ -254,6 +284,29 @@ impl AppState {
                 self.hub.details_loading = false;
                 self.error_banner = Some(err);
             }
+            other => self.handle_studio_or_hub_event(other),
+        }
+    }
+
+    fn handle_studio_or_hub_event(&mut self, event: CoordinatorEvent) {
+        match event {
+            CoordinatorEvent::PresetsUpdated {
+                prompt_presets,
+                sampling_profiles,
+                notice,
+            } => {
+                self.studio.prompt_presets = prompt_presets;
+                self.studio.sampling_profiles = sampling_profiles;
+                self.status_notice = Some(notice);
+            }
+            CoordinatorEvent::AttachmentLoaded(att) => {
+                self.studio.attach_path_input.clear();
+                self.studio.attach_bar_open = false;
+                self.studio.pending_attachments.push(att);
+            }
+            CoordinatorEvent::ConversationExported { path, format } => {
+                self.status_notice = Some(format!("Exported .{format} conversation to {path}"));
+            }
             other => self.handle_hub_coordinator_event(other),
         }
     }
@@ -271,6 +324,12 @@ impl AppState {
         self.hub.downloads = snapshot.downloads;
         self.hub.hf_token_configured = snapshot.hf_token.is_some();
         self.hf_token_input = snapshot.hf_token.unwrap_or_default();
+        if !snapshot.prompt_presets.is_empty() {
+            self.studio.prompt_presets = snapshot.prompt_presets;
+        }
+        if !snapshot.sampling_profiles.is_empty() {
+            self.studio.sampling_profiles = snapshot.sampling_profiles;
+        }
         self.default_models_dir_input
             .clone_from(&snapshot.settings.default_models_dir);
         self.llama_binary_input
@@ -288,34 +347,26 @@ impl AppState {
 
         if self.active_conversation_id.is_none() {
             self.active_conversation_id = self.conversations.first().map(|c| c.id.clone());
+            if let Some(params) = self.active_conversation().map(|c| c.params.clone()) {
+                self.studio.sync_inputs_from_params(&params);
+            }
             self.rebuild_active_entries();
         }
     }
+}
 
-    fn apply_registered_model(
-        &mut self,
-        model: ModelDescriptor,
-        offload_plan: Option<yali_core::OffloadPlan>,
-        notice: String,
-    ) {
-        if let Some(plan) = offload_plan {
-            self.offload_plans.insert(model.id.clone(), plan);
+fn split_pending_attachments(
+    pending: &[PendingAttachment],
+) -> (Vec<TextAttachment>, Vec<ImageAttachment>) {
+    let mut texts = Vec::new();
+    let mut images = Vec::new();
+    for item in pending {
+        match item {
+            PendingAttachment::Text(t) => texts.push(t.clone()),
+            PendingAttachment::Image(i) => images.push(i.clone()),
         }
-        if let Some(existing) = self.models.iter_mut().find(|m| m.id == model.id) {
-            *existing = model.clone();
-        } else {
-            self.models.push(model.clone());
-            self.models
-                .sort_by(|a, b| a.display_name.cmp(&b.display_name));
-        }
-        if self.active_model_id.is_none() {
-            self.active_model_id = Some(model.id);
-        }
-        self.gguf_path_input.clear();
-        self.gguf_name_input.clear();
-        self.status_notice = Some(notice);
-        self.error_banner = None;
     }
+    (texts, images)
 }
 
 fn summarize_title(prompt: &str) -> String {

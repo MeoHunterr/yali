@@ -16,6 +16,7 @@ use crate::message::{
     ActiveView, CoordinatorCommand, ModelChoice, RemoteBackendOption, StudioSettings, UiMessage,
 };
 use crate::server_state::ServerUiState;
+use crate::studio_state::StudioUxState;
 use crate::theme;
 
 #[derive(Debug)]
@@ -95,6 +96,7 @@ pub struct AppState {
     pub default_models_dir_input: String,
     pub hub: HubState,
     pub server: ServerUiState,
+    pub studio: StudioUxState,
     pub(crate) coordinator_tx: Option<mpsc::Sender<CoordinatorCommand>>,
     next_id_seq: u64,
 }
@@ -122,6 +124,7 @@ impl Default for AppState {
             default_models_dir_input: settings.default_models_dir.clone(),
             hub: HubState::default(),
             server: ServerUiState::default(),
+            studio: StudioUxState::default(),
             settings,
             composer_content: text_editor::Content::new(),
             active_stream: None,
@@ -246,6 +249,13 @@ impl AppState {
                 self.last_copied_code = Some(code.clone());
                 iced::clipboard::write(code)
             }
+            UiMessage::CopyMessage {
+                message_id,
+                content,
+            } => {
+                self.studio.last_copied_message_id = Some(message_id);
+                iced::clipboard::write(content)
+            }
             UiMessage::CopyServerEndpoint => self.copy_server_endpoint(),
             UiMessage::MarkdownLinkClicked(url) => {
                 self.status_notice = Some(format!("Copied link: {url}"));
@@ -310,48 +320,15 @@ impl AppState {
 
     fn handle_secondary_message(&mut self, message: UiMessage) {
         match message {
-            UiMessage::GgufPathInputChanged(v) => self.gguf_path_input = v,
-            UiMessage::GgufNameInputChanged(v) => self.gguf_name_input = v,
-            UiMessage::GgufReasoningToggled(v) => self.gguf_supports_reasoning = v,
-            UiMessage::RegisterGgufModel => self.register_gguf_model(),
-            UiMessage::ModelGpuLayersChanged {
-                model_id,
-                n_gpu_layers,
-            } => self.update_offload_layers(&model_id, n_gpu_layers),
-            UiMessage::CommitModelGpuLayers(model_id) => {
-                if let Some(plan) = self.offload_plans.get(&model_id).copied() {
-                    self.dispatch(CoordinatorCommand::SaveOffloadPlan { model_id, plan });
-                }
-            }
-            UiMessage::LlamaBinaryInputChanged(v) => self.llama_binary_input = v,
-            UiMessage::SaveLlamaBinaryPath => {
-                let trimmed = self.llama_binary_input.trim().to_owned();
-                if !trimmed.is_empty() {
-                    self.settings.llama_binary_path.clone_from(&trimmed);
-                    self.dispatch(CoordinatorCommand::SaveLlamaBinaryPath {
-                        binary_path: trimmed,
-                    });
-                }
-            }
-            UiMessage::RemoteBackendSelected(opt) => self.select_remote_backend(opt),
-            UiMessage::RemoteUrlInputChanged(v) => self.remote_url_input = v,
-            UiMessage::RemoteApiKeyInputChanged(v) => self.remote_api_key_input = v,
-            UiMessage::RemoteModelIdInputChanged(v) => self.remote_model_id_input = v,
-            UiMessage::SaveRemoteEndpoint => self.save_remote_endpoint(),
-            UiMessage::RefreshBackendModels(kind) => {
-                self.dispatch(CoordinatorCommand::Core(AppCommand::RefreshModels {
-                    backend: kind,
-                }));
-            }
-            UiMessage::UseModelInChat(model_id) => {
-                self.apply_active_model(model_id);
-                self.active_view = ActiveView::Chat;
-            }
-            UiMessage::DeleteModel(model_id) => self.remove_model(model_id),
             UiMessage::Coordinator(ev) => self.handle_coordinator_event(ev),
             UiMessage::Stream(ev) => self.handle_stream_event(ev),
             other => {
-                let _ = self.handle_hub_task_message(other);
+                if !self.handle_model_ui_message(other.clone())
+                    && !self.handle_studio_ux_message(other.clone())
+                    && !self.handle_turn_action_message(other.clone())
+                {
+                    let _ = self.handle_hub_task_message(other);
+                }
             }
         }
     }

@@ -44,6 +44,8 @@ fn booted_hub_state() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
             downloads: Vec::new(),
             hf_token: None,
             llama_binary_available: true,
+            prompt_presets: Vec::new(),
+            sampling_profiles: Vec::new(),
         }),
     )));
     (state, rx)
@@ -266,7 +268,9 @@ fn download_progress_pause_resume_cancel_and_settings_transitions() -> anyhow::R
             backend: BackendKind::LlamaServerLocal,
             location: "/models/qwen/qwen.gguf".to_owned(),
             gguf: None,
+            mmproj_path: None,
             supports_reasoning: false,
+            supports_vision: false,
         },
         offload_plan: None,
         notice: "Downloaded".to_owned(),

@@ -1,6 +1,7 @@
 use tokio::sync::oneshot;
 use yali_core::{
-    ChatMessage, Conversation, ConversationId, DownloadId, DownloadJob, ModelDescriptor,
+    ChatMessage, Conversation, ConversationId, DownloadId, DownloadJob, MessageId, ModelDescriptor,
+    SamplingProfile, SystemPromptPreset,
 };
 
 use crate::StorageResult;
@@ -8,6 +9,10 @@ use crate::db::Database;
 
 pub(crate) enum WorkerCommand {
     SaveConversation {
+        conversation: Conversation,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    SyncConversationMessages {
         conversation: Conversation,
         reply: oneshot::Sender<StorageResult<()>>,
     },
@@ -25,6 +30,20 @@ pub(crate) enum WorkerCommand {
     AppendMessage {
         message: ChatMessage,
         reply: oneshot::Sender<StorageResult<()>>,
+    },
+    TruncateMessagesFrom {
+        conversation_id: ConversationId,
+        from_message_id: MessageId,
+        inclusive: bool,
+        reply: oneshot::Sender<StorageResult<u64>>,
+    },
+    ForkConversation {
+        source_id: ConversationId,
+        up_to_message_id: MessageId,
+        new_id: ConversationId,
+        new_title: Option<String>,
+        now_unix_ms: i64,
+        reply: oneshot::Sender<StorageResult<Conversation>>,
     },
     CountMessages {
         reply: oneshot::Sender<StorageResult<u64>>,
@@ -66,6 +85,28 @@ pub(crate) enum WorkerCommand {
     },
     SchemaVersion {
         reply: oneshot::Sender<StorageResult<u32>>,
+    },
+    UpsertPromptPreset {
+        preset: SystemPromptPreset,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    ListPromptPresets {
+        reply: oneshot::Sender<StorageResult<Vec<SystemPromptPreset>>>,
+    },
+    DeletePromptPreset {
+        id: String,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    UpsertSamplingProfile {
+        profile: SamplingProfile,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    ListSamplingProfiles {
+        reply: oneshot::Sender<StorageResult<Vec<SamplingProfile>>>,
+    },
+    DeleteSamplingProfile {
+        id: String,
+        reply: oneshot::Sender<StorageResult<()>>,
     },
     UpsertDownload {
         job: Box<DownloadJob>,
@@ -127,6 +168,51 @@ pub(crate) fn handle_command(db: &mut Database, cmd: WorkerCommand) {
         WorkerCommand::SearchConversations { query, reply } => {
             let _ = reply.send(db.search_conversations(&query).map_err(Into::into));
         }
+        other => handle_branch_command(db, other),
+    }
+}
+
+fn handle_branch_command(db: &mut Database, cmd: WorkerCommand) {
+    match cmd {
+        WorkerCommand::SyncConversationMessages {
+            conversation,
+            reply,
+        } => {
+            let _ = reply.send(
+                db.sync_conversation_messages(&conversation)
+                    .map_err(Into::into),
+            );
+        }
+        WorkerCommand::TruncateMessagesFrom {
+            conversation_id,
+            from_message_id,
+            inclusive,
+            reply,
+        } => {
+            let _ = reply.send(
+                db.truncate_messages_from(&conversation_id, &from_message_id, inclusive)
+                    .map_err(Into::into),
+            );
+        }
+        WorkerCommand::ForkConversation {
+            source_id,
+            up_to_message_id,
+            new_id,
+            new_title,
+            now_unix_ms,
+            reply,
+        } => {
+            let _ = reply.send(
+                db.fork_conversation(
+                    &source_id,
+                    &up_to_message_id,
+                    new_id,
+                    new_title,
+                    now_unix_ms,
+                )
+                .map_err(Into::into),
+            );
+        }
         other => handle_registry_command(db, other),
     }
 }
@@ -163,6 +249,30 @@ fn handle_registry_command(db: &mut Database, cmd: WorkerCommand) {
         }
         WorkerCommand::SchemaVersion { reply } => {
             let _ = reply.send(db.schema_version().map_err(Into::into));
+        }
+        other => handle_presets_and_downloads(db, other),
+    }
+}
+
+fn handle_presets_and_downloads(db: &mut Database, cmd: WorkerCommand) {
+    match cmd {
+        WorkerCommand::UpsertPromptPreset { preset, reply } => {
+            let _ = reply.send(db.upsert_prompt_preset(&preset).map_err(Into::into));
+        }
+        WorkerCommand::ListPromptPresets { reply } => {
+            let _ = reply.send(db.list_prompt_presets().map_err(Into::into));
+        }
+        WorkerCommand::DeletePromptPreset { id, reply } => {
+            let _ = reply.send(db.delete_prompt_preset(&id).map_err(Into::into));
+        }
+        WorkerCommand::UpsertSamplingProfile { profile, reply } => {
+            let _ = reply.send(db.upsert_sampling_profile(&profile).map_err(Into::into));
+        }
+        WorkerCommand::ListSamplingProfiles { reply } => {
+            let _ = reply.send(db.list_sampling_profiles().map_err(Into::into));
+        }
+        WorkerCommand::DeleteSamplingProfile { id, reply } => {
+            let _ = reply.send(db.delete_sampling_profile(&id).map_err(Into::into));
         }
         other => handle_download_command(db, other),
     }

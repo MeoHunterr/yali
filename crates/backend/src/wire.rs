@@ -1,11 +1,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, watch};
 use yali_core::{
-    BackendKind, BoxFuture, CancellationToken, CoreError, EventSink, InferenceRequest,
-    ModelDescriptor, Role, StreamEvent, UsageStats,
+    BackendKind, BoxFuture, CancellationToken, CoreError, EventSink, StreamEvent, UsageStats,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,145 +191,6 @@ impl StreamTimingTracker {
             elapsed_ms,
         }
     }
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct WireChatRequest<'a> {
-    pub model: &'a str,
-    pub messages: Vec<WireMessage<'a>>,
-    pub temperature: f32,
-    pub top_p: f32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub max_tokens: Option<u32>,
-    pub stream: bool,
-    pub stream_options: WireStreamOptions,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub options: Option<WireOllamaOptions>,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct WireMessage<'a> {
-    pub role: &'static str,
-    pub content: &'a str,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct WireStreamOptions {
-    pub include_usage: bool,
-}
-
-#[derive(Debug, Serialize)]
-pub(crate) struct WireOllamaOptions {
-    pub num_ctx: u32,
-}
-
-impl<'a> WireChatRequest<'a> {
-    pub(crate) fn from_request(kind: BackendKind, req: &'a InferenceRequest) -> Self {
-        let mut messages = Vec::with_capacity(req.messages.len() + 1);
-        if let Some(sys) = req.params.system_prompt.as_deref()
-            && !sys.trim().is_empty()
-        {
-            let already_prefixed = req
-                .messages
-                .first()
-                .is_some_and(|m| m.role == Role::System && m.content == sys);
-            if !already_prefixed {
-                messages.push(WireMessage {
-                    role: "system",
-                    content: sys,
-                });
-            }
-        }
-        for msg in &req.messages {
-            let role = match msg.role {
-                Role::System => "system",
-                Role::User => "user",
-                Role::Assistant => "assistant",
-            };
-            messages.push(WireMessage {
-                role,
-                content: &msg.content,
-            });
-        }
-
-        Self {
-            model: &req.model.id,
-            messages,
-            temperature: req.params.temperature,
-            top_p: req.params.top_p,
-            max_tokens: req.params.max_tokens,
-            stream: true,
-            stream_options: WireStreamOptions {
-                include_usage: true,
-            },
-            options: (kind == BackendKind::Ollama).then_some(WireOllamaOptions {
-                num_ctx: req.params.context_length,
-            }),
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct WireModelsPayload {
-    #[serde(default)]
-    pub data: Vec<WireOpenAiModel>,
-    #[serde(default)]
-    pub models: Vec<WireOllamaModel>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct WireOpenAiModel {
-    pub id: String,
-}
-
-#[derive(Debug, Deserialize)]
-pub(crate) struct WireOllamaModel {
-    pub name: String,
-}
-
-impl WireModelsPayload {
-    pub(crate) fn into_descriptors(
-        self,
-        kind: BackendKind,
-        base_url: &str,
-    ) -> Vec<ModelDescriptor> {
-        let mut out = Vec::new();
-        for item in self.models {
-            if !item.name.trim().is_empty() {
-                let reasoning = looks_like_reasoning_model(&item.name);
-                out.push(ModelDescriptor {
-                    id: item.name.clone(),
-                    display_name: item.name,
-                    backend: kind,
-                    location: base_url.to_owned(),
-                    gguf: None,
-                    supports_reasoning: reasoning,
-                });
-            }
-        }
-        for item in self.data {
-            if !item.id.trim().is_empty() {
-                let reasoning = looks_like_reasoning_model(&item.id);
-                out.push(ModelDescriptor {
-                    id: item.id.clone(),
-                    display_name: item.id,
-                    backend: kind,
-                    location: base_url.to_owned(),
-                    gguf: None,
-                    supports_reasoning: reasoning,
-                });
-            }
-        }
-        out
-    }
-}
-
-fn looks_like_reasoning_model(model_id: &str) -> bool {
-    let lower = model_id.to_ascii_lowercase();
-    lower.contains("deepseek-r1")
-        || lower.contains("qwq")
-        || lower.contains("thinking")
-        || lower.contains("reasoner")
 }
 
 pub(crate) fn resolve_chat_url(base_url: &str) -> String {

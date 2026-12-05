@@ -111,6 +111,7 @@ fn conversation_validates_timestamps_and_message_ownership() -> Result<(), Box<d
             conversation_id: other_id,
             role: Role::User,
             content: "hi".to_owned(),
+            images: Vec::new(),
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: 150,
@@ -205,7 +206,9 @@ fn model_gguf_and_inference_request_invariants() {
         backend: BackendKind::LlamaServerLocal,
         location: "/tmp/model.gguf".to_owned(),
         gguf: None,
+        mmproj_path: None,
         supports_reasoning: false,
+        supports_vision: false,
     };
     let empty_request = InferenceRequest {
         request_id: RequestId::new(1),

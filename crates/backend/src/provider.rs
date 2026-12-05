@@ -163,12 +163,15 @@ impl UnifiedInferenceProvider {
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("local-model");
+            let mmproj_path = spec.mmproj_path.as_ref().map(|p| p.display().to_string());
             return Ok(vec![ModelDescriptor {
                 id: file_stem.to_owned(),
                 display_name: file_stem.to_owned(),
                 backend: BackendKind::LlamaServerLocal,
                 location: spec.model_path.display().to_string(),
                 gguf: None,
+                supports_vision: mmproj_path.is_some(),
+                mmproj_path,
                 supports_reasoning: false,
             }]);
         }
@@ -232,7 +235,9 @@ impl UnifiedInferenceProvider {
             &request.model.location,
             request.params.context_length,
             request.offload_plan,
-        ) {
+        )
+        .and_then(|s| s.with_mmproj(request.model.mmproj_path.as_deref()))
+        {
             Ok(spec) => spec,
             Err(err) => {
                 let _ = sink
@@ -352,7 +357,9 @@ async fn scan_gguf_directory(dir: &Path) -> Result<Vec<ModelDescriptor>, CoreErr
             backend: BackendKind::LlamaServerLocal,
             location: path.display().to_string(),
             gguf: None,
+            mmproj_path: None,
             supports_reasoning: false,
+            supports_vision: false,
         });
     }
     models.sort_by(|a, b| a.id.cmp(&b.id));

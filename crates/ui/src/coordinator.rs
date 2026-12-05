@@ -162,6 +162,14 @@ impl CoordinatorWorker {
         let server_rt = init_server_runtime(&repo, &offload_plans, hub_events_tx.clone())
             .map_err(|e| e.to_string())?;
         let provider: Arc<dyn InferenceProvider> = Arc::new(unified.clone());
+        let prompt_presets = repo
+            .list_prompt_presets()
+            .await
+            .unwrap_or_else(|_| yali_core::SystemPromptPreset::builtin_presets());
+        let sampling_profiles = repo
+            .list_sampling_profiles()
+            .await
+            .unwrap_or_else(|_| yali_core::SamplingProfile::builtin_profiles());
         let snapshot = BootstrapSnapshot {
             conversations,
             models,
@@ -171,6 +179,8 @@ impl CoordinatorWorker {
             downloads,
             hf_token,
             llama_binary_available: llama_ok,
+            prompt_presets,
+            sampling_profiles,
         };
         let worker = Self {
             repo,
@@ -289,7 +299,11 @@ impl CoordinatorWorker {
             CoordinatorCommand::StartChatStream {
                 conversation,
                 request,
-            } => self.start_stream(*conversation, *request).await,
+                sync_messages,
+            } => {
+                self.start_stream(*conversation, *request, sync_messages)
+                    .await
+            }
             CoordinatorCommand::StartHubDownload {
                 download_id,
                 summary,
@@ -317,12 +331,14 @@ impl CoordinatorWorker {
         match cmd {
             CoordinatorCommand::RegisterGguf {
                 path,
+                mmproj_path,
                 display_name,
                 supports_reasoning,
                 context_length,
             } => {
                 self.register_gguf(
                     path,
+                    mmproj_path,
                     display_name,
                     supports_reasoning,
                     context_length,
@@ -335,9 +351,17 @@ impl CoordinatorWorker {
                 base_url,
                 api_key,
                 explicit_model_id,
+                supports_vision,
             } => {
-                self.save_remote_endpoint(backend, base_url, api_key, explicit_model_id, output)
-                    .await
+                self.save_remote_endpoint(
+                    backend,
+                    base_url,
+                    api_key,
+                    explicit_model_id,
+                    supports_vision,
+                    output,
+                )
+                .await
             }
             CoordinatorCommand::DeleteModel { model_id } => self.delete_model_entry(model_id).await,
             CoordinatorCommand::SaveOffloadPlan { model_id, plan } => {
@@ -358,7 +382,7 @@ impl CoordinatorWorker {
                     .await
                     .map_err(|e| e.to_string())
             }
-            _ => Ok(()),
+            other => self.execute_studio_command(other, output).await,
         }
     }
 }

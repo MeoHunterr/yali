@@ -96,6 +96,13 @@ fn render_model_card_header<'a>(
                 .style(theme::pill_badge(theme::WARNING)),
         );
     }
+    if model.is_vision_capable() {
+        top = top.push(
+            container(text("Vision").size(11))
+                .padding([2, 8])
+                .style(theme::pill_badge(theme::SUCCESS)),
+        );
+    }
 
     let use_btn = button(
         text(if is_active {

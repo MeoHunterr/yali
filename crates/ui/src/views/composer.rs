@@ -1,6 +1,10 @@
+use iced::Font;
 use iced::keyboard::{Key, key::Named};
-use iced::widget::{button, column, container, pick_list, row, space, text, text_editor};
+use iced::widget::{
+    button, column, container, pick_list, progress_bar, row, space, text, text_editor, text_input,
+};
 use iced::{Center, Element, Fill};
+use yali_core::{ContextLevel, PendingAttachment};
 
 use crate::message::{ActiveView, UiMessage};
 use crate::state::AppState;
@@ -8,6 +12,15 @@ use crate::theme;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     let is_streaming = state.is_streaming();
+    let mut composer_items: Vec<Element<'_, UiMessage>> = Vec::new();
+
+    if !state.studio.pending_attachments.is_empty() {
+        composer_items.push(render_attachment_chips(state));
+    }
+    if state.studio.attach_bar_open {
+        composer_items.push(render_attach_bar(state));
+    }
+
     let editor = text_editor(&state.composer_content)
         .placeholder("Message model… (Enter to send, Shift+Enter for newline)")
         .on_action(UiMessage::ComposerAction)
@@ -18,14 +31,77 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         .size(14.0)
         .style(theme::studio_text_editor);
 
-    let toolbar = render_toolbar(state);
+    composer_items.push(editor.into());
+    composer_items.push(render_toolbar(state));
+
     container(
-        container(column![editor, toolbar].spacing(theme::SPACE_SM))
+        container(column(composer_items).spacing(theme::SPACE_SM))
             .padding(theme::SPACE_SM)
             .style(theme::composer_box),
     )
     .width(Fill)
     .padding([8, 16])
+    .into()
+}
+
+fn render_attachment_chips(state: &AppState) -> Element<'_, UiMessage> {
+    let chips = state
+        .studio
+        .pending_attachments
+        .iter()
+        .enumerate()
+        .map(|(idx, att)| {
+            let (icon, meta) = match att {
+                PendingAttachment::Text(t) => {
+                    ("📄", format!("{} ({} B)", t.filename, t.content.len()))
+                }
+                PendingAttachment::Image(i) => (
+                    "🖼",
+                    format!("{} ({} B)", i.filename, i.estimated_decoded_bytes()),
+                ),
+            };
+            container(
+                row![
+                    text!("{icon} {meta}").size(11.5).color(theme::TEXT_PRIMARY),
+                    button(text("×").size(12))
+                        .padding([1, 5])
+                        .style(theme::ghost_button)
+                        .on_press(UiMessage::RemoveAttachment(idx)),
+                ]
+                .spacing(4)
+                .align_y(Center),
+            )
+            .padding([3, 8])
+            .style(theme::code_header)
+            .into()
+        });
+    row(chips).spacing(theme::SPACE_XS).into()
+}
+
+fn render_attach_bar(state: &AppState) -> Element<'_, UiMessage> {
+    let placeholder = if state.active_model_supports_vision() {
+        "Path to local code/text file or Vision image (.png, .jpg, .webp)…"
+    } else {
+        "Path to local source-code or UTF-8 text file…"
+    };
+    row![
+        text_input(placeholder, &state.studio.attach_path_input)
+            .on_input(UiMessage::AttachPathChanged)
+            .on_submit(UiMessage::RequestAttachFile)
+            .size(12.5)
+            .padding([6, 10])
+            .style(theme::studio_text_input),
+        button(text("Add").size(12))
+            .padding([6, 12])
+            .style(theme::primary_button)
+            .on_press(UiMessage::RequestAttachFile),
+        button(text("Close").size(12))
+            .padding([6, 10])
+            .style(theme::ghost_button)
+            .on_press(UiMessage::ToggleAttachBar),
+    ]
+    .spacing(theme::SPACE_XS)
+    .align_y(Center)
     .into()
 }
 
@@ -50,34 +126,83 @@ fn render_toolbar(state: &AppState) -> Element<'_, UiMessage> {
         .into()
     };
 
-    let action_btn: Element<'_, UiMessage> = if state.is_streaming() {
-        button(text("■ Stop").size(13))
+    let attach_btn = button(text("📎 Attach").size(12))
+        .padding([5, 10])
+        .style(if state.studio.attach_bar_open {
+            theme::primary_button
+        } else {
+            theme::subtle_button
+        })
+        .on_press(UiMessage::ToggleAttachBar);
+
+    let meter_view = render_context_meter(state);
+    let action_btn = render_send_or_stop_button(state);
+
+    let mut bar = row![selector, attach_btn]
+        .spacing(theme::SPACE_SM)
+        .align_y(Center);
+    if state.active_model_supports_vision() {
+        bar = bar.push(
+            container(text("Vision").size(11))
+                .padding([2, 8])
+                .style(theme::pill_badge(theme::ACCENT)),
+        );
+    }
+    bar.push(space::horizontal())
+        .push(meter_view)
+        .push(action_btn)
+        .into()
+}
+
+fn render_send_or_stop_button(state: &AppState) -> Element<'_, UiMessage> {
+    if state.is_streaming() {
+        return button(text("■ Stop").size(13))
             .padding([7, 16])
             .style(theme::danger_button)
             .on_press(UiMessage::CancelStream)
-            .into()
+            .into();
+    }
+    let has_payload = !state.composer_content.text().trim().is_empty()
+        || !state.studio.pending_attachments.is_empty();
+    let can_send = has_payload && state.active_model_id.is_some();
+    let send_btn = button(text("Send ↵").size(13))
+        .padding([7, 16])
+        .style(theme::primary_button);
+    if can_send {
+        send_btn.on_press(UiMessage::SubmitPrompt).into()
     } else {
-        let can_send =
-            !state.composer_content.text().trim().is_empty() && state.active_model_id.is_some();
-        let send_btn = button(text("Send ↵").size(13))
-            .padding([7, 16])
-            .style(theme::primary_button);
-        if can_send {
-            send_btn.on_press(UiMessage::SubmitPrompt).into()
-        } else {
-            send_btn.into()
-        }
+        send_btn.into()
+    }
+}
+
+fn render_context_meter(state: &AppState) -> Element<'_, UiMessage> {
+    let meter = state.context_meter();
+    let tint = match meter.level {
+        ContextLevel::Normal => theme::SUCCESS,
+        ContextLevel::Warning => theme::WARNING,
+        ContextLevel::Critical => theme::DANGER,
     };
+    let overflow_tag = if meter.estimated_tokens > meter.ctx_size {
+        " · Overflow"
+    } else {
+        ""
+    };
+    let label = format!(
+        "{} / {} ctx{}",
+        meter.estimated_tokens, meter.ctx_size, overflow_tag
+    );
+    let bar = progress_bar(0.0..=1.0, meter.usage_ratio.clamp(0.0, 1.0))
+        .length(72)
+        .girth(6)
+        .style(theme::studio_progress_bar(tint));
 
     row![
-        selector,
-        space::horizontal(),
-        text("Enter send · Shift+Enter newline · Ctrl+N new · Esc stop")
-            .size(11)
-            .color(theme::TEXT_MUTED),
-        action_btn,
+        bar,
+        container(text(label).size(11).font(Font::MONOSPACE))
+            .padding([2, 8])
+            .style(theme::pill_badge(tint)),
     ]
-    .spacing(theme::SPACE_SM)
+    .spacing(6)
     .align_y(Center)
     .into()
 }

@@ -24,7 +24,9 @@ fn gguf_descriptor(id: &str, path: &str) -> ModelDescriptor {
         backend: BackendKind::LlamaServerLocal,
         location: path.to_owned(),
         gguf: None,
+        mmproj_path: None,
         supports_reasoning: true,
+        supports_vision: false,
     }
 }
 
@@ -54,13 +56,16 @@ fn sample_stream_request(model_id: &str, url: String) -> Result<InferenceRequest
             backend: BackendKind::OpenAiCompatible,
             location: url,
             gguf: None,
+            mmproj_path: None,
             supports_reasoning: true,
+            supports_vision: false,
         },
         messages: vec![ChatMessage {
             id: MessageId::new("m-1")?,
             conversation_id: ConversationId::new("c-1")?,
             role: Role::User,
             content: "Hi".to_owned(),
+            images: Vec::new(),
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: 1,
@@ -123,7 +128,9 @@ async fn v1_models_enforces_bearer_auth_and_lists_only_gguf_models() -> TestResu
             backend: BackendKind::Ollama,
             location: "http://127.0.0.1:11434".to_owned(),
             gguf: None,
+            mmproj_path: None,
             supports_reasoning: false,
+            supports_vision: false,
         },
     ];
     let cfg = ApiServerConfig {

@@ -10,17 +10,21 @@ use yali_hardware::{parse_gguf_file, plan_offload};
 use yali_storage::SqliteRepository;
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
+use crate::coordinator_studio::detect_companion_mmproj;
 use crate::message::{CoordinatorEvent, StudioSettings, UiMessage};
 
 impl CoordinatorWorker {
     pub(crate) async fn register_gguf(
         &mut self,
         path: String,
+        mmproj_path: Option<String>,
         display_name: Option<String>,
         supports_reasoning: bool,
         context_length: u32,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) -> Result<(), String> {
+        let detected_mmproj =
+            detect_companion_mmproj(Path::new(&path), mmproj_path.as_deref()).await?;
         let path_for_parse = path.clone();
         let gguf = tokio::task::spawn_blocking(move || parse_gguf_file(Path::new(&path_for_parse)))
             .await
@@ -50,6 +54,8 @@ impl CoordinatorWorker {
             backend: BackendKind::LlamaServerLocal,
             location: path,
             gguf: Some(gguf),
+            supports_vision: detected_mmproj.is_some(),
+            mmproj_path: detected_mmproj,
             supports_reasoning: supports_reasoning || infer_reasoning_flag(&stem),
         };
         self.repo
@@ -78,6 +84,7 @@ impl CoordinatorWorker {
         base_url: String,
         api_key: Option<String>,
         explicit_model_id: Option<String>,
+        supports_vision: bool,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) -> Result<(), String> {
         match backend {
@@ -101,7 +108,9 @@ impl CoordinatorWorker {
                 backend,
                 location: base_url,
                 gguf: None,
+                mmproj_path: None,
                 supports_reasoning: infer_reasoning_flag(model_id),
+                supports_vision: supports_vision || infer_vision_flag(model_id),
             };
             self.repo
                 .upsert_model(&descriptor)
@@ -253,6 +262,19 @@ fn infer_reasoning_flag(name: &str) -> bool {
         || lower.contains("qwq")
         || lower.contains("thinking")
         || lower.contains("reason")
+}
+
+fn infer_vision_flag(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("gpt-4o")
+        || lower.contains("gpt-4.1")
+        || lower.contains("claude-3")
+        || lower.contains("gemini")
+        || lower.contains("llava")
+        || lower.contains("-vl")
+        || lower.contains("vision")
+        || lower.contains("pixtral")
+        || lower.contains("gemma-3")
 }
 
 pub(crate) async fn load_bootstrap_repo_data(

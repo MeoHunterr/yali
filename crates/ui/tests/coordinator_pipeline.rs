@@ -190,7 +190,9 @@ fn seed_memory_repo(repo: &dyn StorageRepository) -> anyhow::Result<(Conversatio
         backend: BackendKind::OpenAiCompatible,
         location: "http://127.0.0.1:8080/v1".to_owned(),
         gguf: None,
+        mmproj_path: None,
         supports_reasoning: true,
+        supports_vision: false,
     })?;
     let conv_id = ConversationId::new("conv-e2e-1")?;
     repo.save_conversation(&Conversation {

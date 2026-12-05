@@ -25,7 +25,9 @@ fn sample_gguf_model() -> ModelDescriptor {
             context_length: 4096,
             file_size_bytes: 4 * 1024 * 1024 * 1024,
         }),
+        mmproj_path: None,
         supports_reasoning: true,
+        supports_vision: false,
     }
 }
 
@@ -65,6 +67,8 @@ fn booted_state() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
             downloads: Vec::new(),
             hf_token: None,
             llama_binary_available: true,
+            prompt_presets: Vec::new(),
+            sampling_profiles: Vec::new(),
         }),
     )));
     (state, rx)

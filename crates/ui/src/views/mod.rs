@@ -1,10 +1,12 @@
 pub mod chat;
+mod chat_cards;
 pub mod composer;
 pub mod engine_card;
 pub mod hub;
 mod model_cards;
 pub mod models;
 pub mod nav_rail;
+pub mod params_drawer;
 pub mod server;
 pub mod settings;
 pub mod sidebar;

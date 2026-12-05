@@ -75,10 +75,22 @@ pub struct ModelDescriptor {
     pub backend: BackendKind,
     pub location: String,
     pub gguf: Option<GgufMetadata>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mmproj_path: Option<String>,
     pub supports_reasoning: bool,
+    #[serde(default)]
+    pub supports_vision: bool,
 }
 
 impl ModelDescriptor {
+    pub fn is_vision_capable(&self) -> bool {
+        self.supports_vision
+            || self
+                .mmproj_path
+                .as_deref()
+                .is_some_and(|p| !p.trim().is_empty())
+    }
+
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.id.trim().is_empty() {
             return Err(CoreError::Validation(
@@ -93,6 +105,13 @@ impl ModelDescriptor {
         if self.location.trim().is_empty() {
             return Err(CoreError::Validation(
                 "model location must not be empty".to_owned(),
+            ));
+        }
+        if let Some(mmproj) = &self.mmproj_path
+            && mmproj.trim().is_empty()
+        {
+            return Err(CoreError::Validation(
+                "model mmproj_path must not be blank when set".to_owned(),
             ));
         }
         if let Some(gguf) = &self.gguf {

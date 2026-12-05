@@ -45,6 +45,7 @@ async fn search_queries_cover_fts_substrings_and_updates() -> Result<(), Box<dyn
         conversation_id: c1.id.clone(),
         role: Role::Assistant,
         content: "Loaded qwen2.5-7b-q4_k_m.gguf with flash attention.".to_owned(),
+        images: Vec::new(),
         reasoning_content: Some("Compute KV cache bandwidth budget.".to_owned()),
         metrics: None,
         created_at_unix_ms: 1_100,
@@ -112,6 +113,7 @@ async fn concurrent_async_calls_serialize_cleanly_on_memory_db() -> Result<(), B
                         Role::Assistant
                     },
                     content: format!("payload {idx}:{msg_idx}"),
+                    images: Vec::new(),
                     reasoning_content: None,
                     metrics: None,
                     created_at_unix_ms: 2_000 + i64::try_from(msg_idx).unwrap_or(0),
@@ -149,6 +151,7 @@ fn exercise_dyn_trait(storage: &dyn StorageRepository) -> Result<(), CoreError> 
         conversation_id: conv.id.clone(),
         role: Role::User,
         content: "via dyn trait".to_owned(),
+        images: Vec::new(),
         reasoning_content: None,
         metrics: None,
         created_at_unix_ms: 5_100,
@@ -166,7 +169,9 @@ fn exercise_dyn_trait(storage: &dyn StorageRepository) -> Result<(), CoreError> 
         backend: BackendKind::OpenAiCompatible,
         location: "https://api.example.com/v1".to_owned(),
         gguf: None,
+        mmproj_path: None,
         supports_reasoning: false,
+        supports_vision: false,
     };
     storage.upsert_model(&model)?;
     assert_eq!(storage.list_models()?, vec![model]);

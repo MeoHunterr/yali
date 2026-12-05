@@ -26,8 +26,11 @@ fn make_conversation(id: &str, title: &str, created: i64) -> Result<Conversation
         params: GenerationParams {
             temperature: 0.4,
             top_p: 0.85,
+            min_p: 0.05,
+            repeat_penalty: 1.0,
             max_tokens: Some(2048),
             context_length: 16384,
+            seed: None,
             system_prompt: Some("Answer directly.".to_owned()),
         },
         messages: Vec::new(),
@@ -48,6 +51,7 @@ fn make_message(
         conversation_id: conv_id.clone(),
         role,
         content: content.to_owned(),
+        images: Vec::new(),
         reasoning_content: None,
         metrics: None,
         created_at_unix_ms: created,
@@ -218,7 +222,9 @@ fn model_registry_and_settings_persist_and_update() -> Result<(), Box<dyn Error>
             context_length: 32_768,
             file_size_bytes: 4_683_073_536,
         }),
+        mmproj_path: None,
         supports_reasoning: true,
+        supports_vision: false,
     };
     let remote = ModelDescriptor {
         id: "ollama-llama3".to_owned(),
@@ -226,7 +232,9 @@ fn model_registry_and_settings_persist_and_update() -> Result<(), Box<dyn Error>
         backend: BackendKind::Ollama,
         location: "http://127.0.0.1:11434".to_owned(),
         gguf: None,
+        mmproj_path: None,
         supports_reasoning: false,
+        supports_vision: false,
     };
 
     db.upsert_model(&local)?;

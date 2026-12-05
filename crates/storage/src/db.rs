@@ -75,34 +75,7 @@ impl Database {
         }
 
         let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT INTO conversations (
-                id, title, model_id, system_prompt, temperature, top_p,
-                max_tokens, context_length, created_at, updated_at
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-             ON CONFLICT(id) DO UPDATE SET
-                title = excluded.title,
-                model_id = excluded.model_id,
-                system_prompt = excluded.system_prompt,
-                temperature = excluded.temperature,
-                top_p = excluded.top_p,
-                max_tokens = excluded.max_tokens,
-                context_length = excluded.context_length,
-                created_at = excluded.created_at,
-                updated_at = excluded.updated_at",
-            params![
-                conversation.id.as_str(),
-                conversation.title,
-                conversation.model_id,
-                conversation.params.system_prompt,
-                conversation.params.temperature,
-                conversation.params.top_p,
-                conversation.params.max_tokens.map(i64::from),
-                i64::from(conversation.params.context_length),
-                conversation.created_at_unix_ms,
-                conversation.updated_at_unix_ms,
-            ],
-        )?;
+        upsert_conversation_header(&tx, conversation)?;
 
         for message in &conversation.messages {
             upsert_message_row(&tx, message)?;
@@ -119,7 +92,8 @@ impl Database {
             .conn
             .query_row(
                 "SELECT id, title, model_id, system_prompt, temperature, top_p,
-                        max_tokens, context_length, created_at, updated_at
+                        min_p, repeat_penalty, max_tokens, context_length, seed,
+                        created_at, updated_at
                  FROM conversations
                  WHERE id = ?1",
                 params![id.as_str()],
@@ -136,7 +110,8 @@ impl Database {
     pub fn list_conversations(&self) -> Result<Vec<Conversation>, StorageError> {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, model_id, system_prompt, temperature, top_p,
-                    max_tokens, context_length, created_at, updated_at
+                    min_p, repeat_penalty, max_tokens, context_length, seed,
+                    created_at, updated_at
              FROM conversations
              ORDER BY updated_at DESC, created_at DESC, id ASC",
         )?;
@@ -228,7 +203,7 @@ impl Database {
         conversation_id: &ConversationId,
     ) -> Result<Vec<ChatMessage>, StorageError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, conversation_id, role, content, reasoning_content,
+            "SELECT id, conversation_id, role, content, attachments_json, reasoning_content,
                     tokens_per_sec, prompt_tokens, completion_tokens, elapsed_ms, created_at
              FROM messages
              WHERE conversation_id = ?1
@@ -290,4 +265,46 @@ fn build_fts_prefix_query(trimmed: &str) -> Option<String> {
     } else {
         Some(tokens.join(" AND "))
     }
+}
+
+pub(crate) fn upsert_conversation_header(
+    conn: &Connection,
+    conversation: &Conversation,
+) -> Result<(), StorageError> {
+    conn.execute(
+        "INSERT INTO conversations (
+            id, title, model_id, system_prompt, temperature, top_p,
+            min_p, repeat_penalty, max_tokens, context_length, seed,
+            created_at, updated_at
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+         ON CONFLICT(id) DO UPDATE SET
+            title = excluded.title,
+            model_id = excluded.model_id,
+            system_prompt = excluded.system_prompt,
+            temperature = excluded.temperature,
+            top_p = excluded.top_p,
+            min_p = excluded.min_p,
+            repeat_penalty = excluded.repeat_penalty,
+            max_tokens = excluded.max_tokens,
+            context_length = excluded.context_length,
+            seed = excluded.seed,
+            created_at = excluded.created_at,
+            updated_at = excluded.updated_at",
+        params![
+            conversation.id.as_str(),
+            conversation.title,
+            conversation.model_id,
+            conversation.params.system_prompt,
+            conversation.params.temperature,
+            conversation.params.top_p,
+            conversation.params.min_p,
+            conversation.params.repeat_penalty,
+            conversation.params.max_tokens.map(i64::from),
+            i64::from(conversation.params.context_length),
+            conversation.params.seed,
+            conversation.created_at_unix_ms,
+            conversation.updated_at_unix_ms,
+        ],
+    )?;
+    Ok(())
 }

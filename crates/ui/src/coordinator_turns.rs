@@ -81,6 +81,7 @@ impl InFlightTurn {
             conversation_id: self.conversation_id,
             role: Role::Assistant,
             content: self.content,
+            images: Vec::new(),
             reasoning_content: self.reasoning_content,
             metrics: self.metrics,
             created_at_unix_ms: self.created_at_unix_ms,

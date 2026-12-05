@@ -97,6 +97,13 @@ fn build_registered_descriptor(
         .first()
         .ok_or_else(|| CoreError::Validation("download job has no files to register".to_owned()))?;
     let primary_final = resolve_final_path(&job.target_dir, &primary_file.filename)?;
+    let mmproj_path = job
+        .files
+        .iter()
+        .find(|f| is_mmproj_filename(&f.filename))
+        .map(|f| resolve_final_path(&job.target_dir, &f.filename))
+        .transpose()?
+        .map(|p| p.to_string_lossy().into_owned());
     if weight_bytes_total > 0 {
         gguf_meta.file_size_bytes = weight_bytes_total;
     }
@@ -110,6 +117,8 @@ fn build_registered_descriptor(
         backend: BackendKind::LlamaServerLocal,
         location: primary_final.to_string_lossy().into_owned(),
         gguf: Some(gguf_meta),
+        supports_vision: mmproj_path.is_some(),
+        mmproj_path,
         supports_reasoning: job.supports_reasoning,
     })
 }

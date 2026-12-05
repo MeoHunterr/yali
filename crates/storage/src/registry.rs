@@ -23,8 +23,9 @@ impl Database {
         self.conn.execute(
             "INSERT INTO models (
                 id, display_name, backend, location,
-                gguf_path, gguf_metadata_json, remote_endpoint, supports_reasoning
-             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                gguf_path, gguf_metadata_json, remote_endpoint,
+                mmproj_path, supports_reasoning, supports_vision
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(id) DO UPDATE SET
                 display_name = excluded.display_name,
                 backend = excluded.backend,
@@ -32,7 +33,9 @@ impl Database {
                 gguf_path = excluded.gguf_path,
                 gguf_metadata_json = excluded.gguf_metadata_json,
                 remote_endpoint = excluded.remote_endpoint,
-                supports_reasoning = excluded.supports_reasoning",
+                mmproj_path = excluded.mmproj_path,
+                supports_reasoning = excluded.supports_reasoning,
+                supports_vision = excluded.supports_vision",
             params![
                 model.id,
                 model.display_name,
@@ -41,7 +44,9 @@ impl Database {
                 gguf_path,
                 gguf_json,
                 remote_endpoint,
+                model.mmproj_path,
                 i64::from(model.supports_reasoning),
+                i64::from(model.supports_vision),
             ],
         )?;
         Ok(())
@@ -53,7 +58,8 @@ impl Database {
         }
         self.conn
             .query_row(
-                "SELECT id, display_name, backend, location, gguf_metadata_json, supports_reasoning
+                "SELECT id, display_name, backend, location, gguf_metadata_json,
+                        mmproj_path, supports_reasoning, supports_vision
                  FROM models
                  WHERE id = ?1",
                 params![id],
@@ -65,7 +71,8 @@ impl Database {
 
     pub fn list_models(&self) -> Result<Vec<ModelDescriptor>, StorageError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, display_name, backend, location, gguf_metadata_json, supports_reasoning
+            "SELECT id, display_name, backend, location, gguf_metadata_json,
+                    mmproj_path, supports_reasoning, supports_vision
              FROM models
              ORDER BY display_name ASC, id ASC",
         )?;
@@ -163,7 +170,9 @@ fn map_model_row(row: &Row<'_>) -> rusqlite::Result<ModelDescriptor> {
     let gguf: Option<GgufMetadata> = gguf_raw
         .map(|raw| serde_json::from_str(&raw).map_err(to_from_sql_err))
         .transpose()?;
-    let supports_reasoning_raw: i64 = row.get(5)?;
+    let mmproj_path: Option<String> = row.get(5)?;
+    let supports_reasoning_raw: i64 = row.get(6)?;
+    let supports_vision_raw: i64 = row.get(7)?;
 
     Ok(ModelDescriptor {
         id: row.get(0)?,
@@ -171,6 +180,8 @@ fn map_model_row(row: &Row<'_>) -> rusqlite::Result<ModelDescriptor> {
         backend,
         location: row.get(3)?,
         gguf,
+        mmproj_path,
         supports_reasoning: supports_reasoning_raw != 0,
+        supports_vision: supports_vision_raw != 0,
     })
 }

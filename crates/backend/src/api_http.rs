@@ -380,5 +380,6 @@ pub(crate) fn build_gguf_launch_spec(
         .as_ref()
         .map_or(4096, |g| g.context_length.clamp(512, 8192));
     LlamaLaunchSpec::new(&descriptor.location, ctx_size, offload)
+        .and_then(|s| s.with_mmproj(descriptor.mmproj_path.as_deref()))
         .map_err(|e| (400_u16, e.to_string()))
 }

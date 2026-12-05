@@ -130,9 +130,18 @@ fn render_local_gguf_section(state: &AppState) -> Element<'_, UiMessage> {
             .size(13)
             .padding([6, 10])
             .style(theme::studio_text_input),
+        text_input(
+            "Companion mmproj.gguf (optional, auto-detected)",
+            &state.studio.gguf_mmproj_input,
+        )
+        .on_input(UiMessage::GgufMmprojInputChanged)
+        .width(260)
+        .size(13)
+        .padding([6, 10])
+        .style(theme::studio_text_input),
         text_input("Display name (optional)", &state.gguf_name_input)
             .on_input(UiMessage::GgufNameInputChanged)
-            .width(210)
+            .width(190)
             .size(13)
             .padding([6, 10])
             .style(theme::studio_text_input),

@@ -1,7 +1,7 @@
 use rusqlite::{Connection, Row, params};
 use yali_core::{
-    ChatMessage, Conversation, ConversationId, CoreError, GenerationParams, MessageId, Role,
-    TokenMetrics,
+    ChatMessage, Conversation, ConversationId, CoreError, GenerationParams, ImageAttachment,
+    MessageId, Role, TokenMetrics,
 };
 
 use crate::error::StorageError;
@@ -22,16 +22,20 @@ pub(crate) fn insert_message_row(
     message: &ChatMessage,
 ) -> Result<(), StorageError> {
     let (tps, prompt, completion, elapsed) = unpack_metrics(message.metrics.as_ref());
+    let attachments_json = (!message.images.is_empty())
+        .then(|| serde_json::to_string(&message.images))
+        .transpose()?;
     conn.execute(
         "INSERT INTO messages (
-            id, conversation_id, role, content, reasoning_content,
+            id, conversation_id, role, content, attachments_json, reasoning_content,
             tokens_per_sec, prompt_tokens, completion_tokens, elapsed_ms, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             message.id.as_str(),
             message.conversation_id.as_str(),
             message.role.to_string(),
             message.content,
+            attachments_json,
             message.reasoning_content,
             tps,
             prompt,
@@ -48,14 +52,18 @@ pub(crate) fn upsert_message_row(
     message: &ChatMessage,
 ) -> Result<(), StorageError> {
     let (tps, prompt, completion, elapsed) = unpack_metrics(message.metrics.as_ref());
+    let attachments_json = (!message.images.is_empty())
+        .then(|| serde_json::to_string(&message.images))
+        .transpose()?;
     let updated = conn.execute(
         "INSERT INTO messages (
-            id, conversation_id, role, content, reasoning_content,
+            id, conversation_id, role, content, attachments_json, reasoning_content,
             tokens_per_sec, prompt_tokens, completion_tokens, elapsed_ms, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
          ON CONFLICT(id) DO UPDATE SET
             role = excluded.role,
             content = excluded.content,
+            attachments_json = excluded.attachments_json,
             reasoning_content = excluded.reasoning_content,
             tokens_per_sec = excluded.tokens_per_sec,
             prompt_tokens = excluded.prompt_tokens,
@@ -68,6 +76,7 @@ pub(crate) fn upsert_message_row(
             message.conversation_id.as_str(),
             message.role.to_string(),
             message.content,
+            attachments_json,
             message.reasoning_content,
             tps,
             prompt,
@@ -102,11 +111,11 @@ fn unpack_metrics(
 pub(crate) fn map_conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversation> {
     let raw_id: String = row.get(0)?;
     let id = ConversationId::new(raw_id).map_err(to_from_sql_err)?;
-    let max_tokens_raw: Option<i64> = row.get(6)?;
+    let max_tokens_raw: Option<i64> = row.get(8)?;
     let max_tokens = max_tokens_raw
         .map(|v| u32::try_from(v).map_err(|_| invalid_col("max_tokens")))
         .transpose()?;
-    let context_raw: i64 = row.get(7)?;
+    let context_raw: i64 = row.get(9)?;
     let context_length = u32::try_from(context_raw).map_err(|_| invalid_col("context_length"))?;
 
     Ok(Conversation {
@@ -117,12 +126,15 @@ pub(crate) fn map_conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversati
             system_prompt: row.get(3)?,
             temperature: row.get(4)?,
             top_p: row.get(5)?,
+            min_p: row.get(6)?,
+            repeat_penalty: row.get(7)?,
             max_tokens,
             context_length,
+            seed: row.get(10)?,
         },
         messages: Vec::new(),
-        created_at_unix_ms: row.get(8)?,
-        updated_at_unix_ms: row.get(9)?,
+        created_at_unix_ms: row.get(11)?,
+        updated_at_unix_ms: row.get(12)?,
     })
 }
 
@@ -137,10 +149,18 @@ pub(crate) fn map_message_row(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
         _ => return Err(invalid_col("role")),
     };
 
-    let tps: Option<f64> = row.get(5)?;
-    let prompt: Option<i64> = row.get(6)?;
-    let completion: Option<i64> = row.get(7)?;
-    let elapsed: Option<i64> = row.get(8)?;
+    let attachments_raw: Option<String> = row.get(4)?;
+    let images: Vec<ImageAttachment> = match attachments_raw {
+        Some(raw) if !raw.trim().is_empty() => {
+            serde_json::from_str(&raw).map_err(to_from_sql_err)?
+        }
+        _ => Vec::new(),
+    };
+
+    let tps: Option<f64> = row.get(6)?;
+    let prompt: Option<i64> = row.get(7)?;
+    let completion: Option<i64> = row.get(8)?;
+    let elapsed: Option<i64> = row.get(9)?;
     let metrics = match (tps, prompt, completion) {
         (Some(tokens_per_second), Some(p), Some(c)) => Some(TokenMetrics {
             prompt_tokens: u32::try_from(p).map_err(|_| invalid_col("prompt_tokens"))?,
@@ -156,9 +176,10 @@ pub(crate) fn map_message_row(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
         conversation_id,
         role,
         content: row.get(3)?,
-        reasoning_content: row.get(4)?,
+        images,
+        reasoning_content: row.get(5)?,
         metrics,
-        created_at_unix_ms: row.get(9)?,
+        created_at_unix_ms: row.get(10)?,
     })
 }
 

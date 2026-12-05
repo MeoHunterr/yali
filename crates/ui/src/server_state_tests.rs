@@ -34,6 +34,8 @@ fn unconfigured_boot_state() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
             downloads: Vec::new(),
             hf_token: None,
             llama_binary_available: false,
+            prompt_presets: Vec::new(),
+            sampling_profiles: Vec::new(),
         }),
     )));
     (state, rx)
