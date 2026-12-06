@@ -70,8 +70,10 @@ impl LlamaServerManager {
                 ) => res,
             };
             if let Some(adopted) = adopted {
-                self.active_pid_atomic
-                    .store(adopted.pid().unwrap_or(0), Ordering::Release);
+                self.record_active_identity(
+                    adopted.pid().unwrap_or(0),
+                    adopted.expected_exe_name(),
+                );
                 *write_guard = Some(adopted);
             }
         }
@@ -88,7 +90,7 @@ impl LlamaServerManager {
             }
             if let Some(mut old) = write_guard.take() {
                 abort_child(&mut old, cfg.shutdown_timeout).await;
-                self.active_pid_atomic.store(0, Ordering::Release);
+                self.record_active_identity(0, None);
             }
         }
 
@@ -97,8 +99,7 @@ impl LlamaServerManager {
             .await?;
         let url = format!("http://127.0.0.1:{}", instance.port);
         let key = instance.api_key.clone();
-        self.active_pid_atomic
-            .store(instance.pid().unwrap_or(0), Ordering::Release);
+        self.record_active_identity(instance.pid().unwrap_or(0), instance.expected_exe_name());
         *write_guard = Some(instance);
         Ok(UpstreamLease::managed(url, key, write_guard.downgrade()))
     }
@@ -239,14 +240,22 @@ impl LlamaServerManager {
         Ok(instance)
     }
 
-    async fn persist_warm_lease(&self, instance: &RunningInstance) {
+    pub(crate) async fn persist_warm_lease(&self, instance: &RunningInstance) {
         if let Some(pid) = instance.pid() {
+            let expected_exe_name = instance.expected_exe_name().or_else(|| {
+                self.config_snapshot()
+                    .binary_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(str::to_owned)
+            });
             let lease = WarmEngineLease {
                 pid,
                 port: instance.port,
                 spec: instance.spec.clone(),
                 llama_api_key: instance.api_key.clone(),
                 stderr_path: instance.stderr_path.clone(),
+                expected_exe_name,
             };
             let _ = write_warm_lease(self.runtime_dir.clone(), lease).await;
         }

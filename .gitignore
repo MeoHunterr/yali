@@ -6,3 +6,4 @@
 appimagetool*
 *.gguf
 *.db*
+*AUDIT_REPORT*.md

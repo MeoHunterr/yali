@@ -24,7 +24,10 @@ use crate::process_env::{
 
 pub(crate) enum ManagedProcess {
     Spawned(Box<StdMutex<Child>>),
-    Adopted { pid: u32 },
+    Adopted {
+        pid: u32,
+        expected_exe_name: Option<String>,
+    },
 }
 
 pub(crate) struct RunningInstance {
@@ -54,14 +57,26 @@ impl RunningInstance {
     pub(crate) fn pid(&self) -> Option<u32> {
         match &self.process {
             ManagedProcess::Spawned(child) => lock_child(child).id(),
-            ManagedProcess::Adopted { pid } => Some(*pid),
+            ManagedProcess::Adopted { pid, .. } => Some(*pid),
+        }
+    }
+
+    pub(crate) fn expected_exe_name(&self) -> Option<String> {
+        match &self.process {
+            ManagedProcess::Spawned(_) => self.pid().and_then(crate::llama_pid::read_pid_exe_name),
+            ManagedProcess::Adopted {
+                expected_exe_name, ..
+            } => expected_exe_name.clone(),
         }
     }
 
     pub(crate) fn is_alive(&self) -> bool {
         match &self.process {
             ManagedProcess::Spawned(child) => matches!(lock_child(child).try_wait(), Ok(None)),
-            ManagedProcess::Adopted { pid } => is_pid_alive_owned(*pid),
+            ManagedProcess::Adopted {
+                pid,
+                expected_exe_name,
+            } => is_pid_alive_owned(*pid, expected_exe_name.as_deref()),
         }
     }
 }
@@ -75,7 +90,10 @@ impl Drop for RunningInstance {
                 ManagedProcess::Spawned(child) => {
                     let _ = lock_child(child).start_kill();
                 }
-                ManagedProcess::Adopted { pid } => terminate_pid_now(*pid),
+                ManagedProcess::Adopted {
+                    pid,
+                    expected_exe_name,
+                } => terminate_pid_now(*pid, expected_exe_name.as_deref()),
             }
             remove_stale_stderr_sync(&self.runtime_dir, self.stderr_path.as_deref());
             if self.promoted {
@@ -98,8 +116,11 @@ pub(crate) async fn check_child_alive(
 ) -> Result<(), CoreError> {
     let poll = match &instance.process {
         ManagedProcess::Spawned(child) => lock_child(child).try_wait(),
-        ManagedProcess::Adopted { pid } => {
-            return if is_pid_alive_owned(*pid) {
+        ManagedProcess::Adopted {
+            pid,
+            expected_exe_name,
+        } => {
+            return if is_pid_alive_owned(*pid, expected_exe_name.as_deref()) {
                 Ok(())
             } else {
                 Err(CoreError::Backend {
@@ -344,7 +365,10 @@ pub(crate) async fn abort_child(instance: &mut RunningInstance, timeout: Duratio
                 let _ = wait_spawned_exit(child_lock, Duration::from_secs(1)).await;
             }
         }
-        ManagedProcess::Adopted { pid } => terminate_pid(*pid, timeout).await,
+        ManagedProcess::Adopted {
+            pid,
+            expected_exe_name,
+        } => terminate_pid(*pid, expected_exe_name.as_deref(), timeout).await,
     }
     remove_stale_stderr(&instance.runtime_dir, instance.stderr_path.as_deref()).await;
     remove_warm_lease(&instance.runtime_dir).await;

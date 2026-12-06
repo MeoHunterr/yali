@@ -45,12 +45,13 @@ pub(crate) fn spawn_download_event_bridge(
                     }
                 }
                 Ok(DownloadEvent::ModelRegistered { model, .. }) => {
-                    let offload_plan =
+                    let (offload_plan, mmproj_size_bytes) =
                         plan_registered_model_offload(&model, hardware.as_ref()).await;
                     let notice = format!("Downloaded and registered '{}'", model.display_name);
                     let ev = CoordinatorEvent::ModelRegistered {
                         model,
                         offload_plan,
+                        mmproj_size_bytes,
                         notice,
                     };
                     if tx.send(ev).await.is_err() {
@@ -67,25 +68,27 @@ pub(crate) fn spawn_download_event_bridge(
 async fn plan_registered_model_offload(
     model: &yali_core::ModelDescriptor,
     hardware: Option<&HardwareProfile>,
-) -> Option<OffloadPlan> {
-    let gguf = model.gguf.as_ref()?;
-    let mmproj_bytes = if model.is_vision_capable() {
-        mmproj_file_size_if_present(model.mmproj_path.as_deref()).await
+) -> (Option<OffloadPlan>, u64) {
+    let raw_mmproj_bytes = mmproj_file_size_if_present(model.mmproj_path.as_deref()).await;
+    let Some(gguf) = model.gguf.as_ref() else {
+        return (None, raw_mmproj_bytes);
+    };
+    let effective_mmproj = if model.is_vision_capable() {
+        raw_mmproj_bytes
     } else {
         0
     };
-    Some(
-        hardware
-            .and_then(|hw| {
-                plan_offload_with_mmproj(hw, gguf, gguf.context_length.min(4096), mmproj_bytes).ok()
-            })
-            .unwrap_or(OffloadPlan {
-                n_gpu_layers: 0,
-                total_layers: gguf.block_count.saturating_add(1),
-                estimated_vram_bytes: 0,
-                fits_entirely_in_vram: false,
-            }),
-    )
+    let plan = hardware
+        .and_then(|hw| {
+            plan_offload_with_mmproj(hw, gguf, gguf.context_length.min(4096), effective_mmproj).ok()
+        })
+        .unwrap_or(OffloadPlan {
+            n_gpu_layers: 0,
+            total_layers: gguf.block_count.saturating_add(1),
+            estimated_vram_bytes: 0,
+            fits_entirely_in_vram: false,
+        });
+    (Some(plan), raw_mmproj_bytes)
 }
 
 impl CoordinatorWorker {

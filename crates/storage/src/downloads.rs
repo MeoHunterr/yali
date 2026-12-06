@@ -107,7 +107,7 @@ impl Database {
         self.conn.execute(
             "UPDATE downloads
              SET state = CASE
-                     WHEN state IN ('downloading', 'verifying') THEN 'paused'
+                     WHEN state IN ('queued', 'downloading', 'verifying') THEN 'paused'
                      ELSE state
                  END,
                  speed_bps = 0,

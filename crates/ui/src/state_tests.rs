@@ -64,6 +64,7 @@ pub(crate) fn booted_state() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCo
             conversations: Vec::new(),
             models: vec![model.clone()],
             offload_plans: vec![(model.id, plan)],
+            mmproj_sizes: Vec::new(),
             hardware: Some(sample_hardware(16)),
             settings: StudioSettings {
                 auto_load_last_model: true,
@@ -75,6 +76,7 @@ pub(crate) fn booted_state() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCo
             llama_binary_available: true,
             prompt_presets: Vec::new(),
             sampling_profiles: Vec::new(),
+            storage_warning: None,
         }),
     )));
     (state, rx)

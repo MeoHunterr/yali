@@ -31,6 +31,7 @@ fn debug_formatting_redacts_all_secret_fields_across_ui_and_messages() {
         conversations: Vec::new(),
         models: Vec::new(),
         offload_plans: Vec::new(),
+        mmproj_sizes: Vec::new(),
         hardware: None,
         settings,
         downloads: Vec::new(),
@@ -38,6 +39,7 @@ fn debug_formatting_redacts_all_secret_fields_across_ui_and_messages() {
         llama_binary_available: true,
         prompt_presets: Vec::new(),
         sampling_profiles: Vec::new(),
+        storage_warning: None,
     };
     assert!(!format!("{snap:?}").contains("hf_secret_token_3"));
 
@@ -264,5 +266,80 @@ async fn os_signal_graceful_shutdown_wakes_immediately_without_notify_lost_wakeu
     )
     .await;
     assert!(closed_started.elapsed() < Duration::from_millis(200));
+    Ok(())
+}
+
+#[tokio::test]
+async fn unopenable_db_path_surfaces_storage_warning_on_bootstrap() -> anyhow::Result<()> {
+    let dir_as_db =
+        std::env::temp_dir().join(format!("yali-unopenable-db-dir-{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir_as_db);
+    let (_repo, warning) =
+        crate::coordinator_bootstrap::open_repository_at(Some(dir_as_db.clone()))
+            .await
+            .map_err(anyhow::Error::msg)?;
+    let _ = std::fs::remove_dir_all(&dir_as_db);
+
+    let msg = warning.ok_or_else(|| anyhow::anyhow!("expected storage_warning on fallback"))?;
+    assert!(msg.contains("temporary memory"));
+
+    let (mut state, _) = AppState::boot();
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
+        Box::new(BootstrapSnapshot {
+            conversations: Vec::new(),
+            models: Vec::new(),
+            offload_plans: Vec::new(),
+            mmproj_sizes: Vec::new(),
+            hardware: None,
+            settings: StudioSettings::default(),
+            downloads: Vec::new(),
+            hf_token: None,
+            llama_binary_available: true,
+            prompt_presets: Vec::new(),
+            sampling_profiles: Vec::new(),
+            storage_warning: Some(msg.clone()),
+        }),
+    )));
+    assert_eq!(state.storage_warning.as_deref(), Some(msg.as_str()));
+    let toast = state
+        .toast_for_active_view()
+        .ok_or_else(|| anyhow::anyhow!("expected error toast on fallback"))?;
+    assert_eq!(toast.kind, ToastKind::Error);
+    assert!(toast.message.contains("temporary memory"));
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_desktop_uses_xdg_cache_home_and_refuses_symlink_writes() -> anyhow::Result<()> {
+    use std::path::PathBuf;
+
+    let custom = crate::linux_desktop::resolve_cache_home_with(|k| match k {
+        "XDG_CACHE_HOME" => Some("/tmp/custom-xdg-cache".to_owned()),
+        "HOME" => Some("/home/ignored".to_owned()),
+        _ => None,
+    });
+    assert_eq!(custom, Some(PathBuf::from("/tmp/custom-xdg-cache")));
+
+    let fallback = crate::linux_desktop::resolve_cache_home_with(|k| match k {
+        "XDG_CACHE_HOME" => Some("relative/cache".to_owned()),
+        "HOME" => Some("/home/user".to_owned()),
+        _ => None,
+    });
+    assert_eq!(fallback, Some(PathBuf::from("/home/user/.cache")));
+
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!("yali-xdg-sym-{nanos}"));
+    std::fs::create_dir_all(&root)?;
+    let victim = root.join("victim.txt");
+    let link = root.join("link.desktop");
+    std::fs::write(&victim, b"intact")?;
+    std::os::unix::fs::symlink(&victim, &link)?;
+
+    assert!(crate::linux_desktop::write_if_changed(&link, b"overwrite").is_err());
+    assert_eq!(std::fs::read(&victim)?, b"intact");
+    let _ = std::fs::remove_dir_all(&root);
     Ok(())
 }

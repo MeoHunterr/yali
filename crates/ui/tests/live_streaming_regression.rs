@@ -123,6 +123,7 @@ async fn boot_gated_session() -> anyhow::Result<(AppState, CoordinatorHandle, Ar
             conversations: vec![seed_conv],
             models: vec![model],
             offload_plans: Vec::new(),
+            mmproj_sizes: Vec::new(),
             hardware: None,
             settings: StudioSettings {
                 auto_load_last_model: true,
@@ -134,6 +135,7 @@ async fn boot_gated_session() -> anyhow::Result<(AppState, CoordinatorHandle, Ar
             llama_binary_available: true,
             prompt_presets: Vec::new(),
             sampling_profiles: Vec::new(),
+            storage_warning: None,
         }),
     )));
     Ok((state, coordinator, gate))

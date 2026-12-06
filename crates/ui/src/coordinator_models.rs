@@ -8,7 +8,7 @@ use yali_core::{BackendKind, GgufMetadata, ModelDescriptor, OffloadPlan};
 use yali_hardware::{parse_gguf_file, plan_offload_with_mmproj};
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
-use crate::coordinator_bootstrap::{build_provider, build_remote_endpoints};
+use crate::coordinator_bootstrap::{build_provider, build_remote_endpoints, collect_mmproj_sizes};
 use crate::coordinator_mmproj::{DetectedMmproj, detect_companion_mmproj};
 use crate::message::{CoordinatorEvent, UiMessage};
 
@@ -30,6 +30,7 @@ impl CoordinatorWorker {
             .map_err(|e| format!("gguf parser task failed: {e}"))?
             .map_err(|e| e.to_string())?;
 
+        let mmproj_size_bytes = detected_mmproj.as_ref().map_or(0, |m| m.file_size_bytes);
         let (model, plan) = build_registered_gguf_model(
             path,
             detected_mmproj,
@@ -54,6 +55,7 @@ impl CoordinatorWorker {
             .send(UiMessage::Coordinator(CoordinatorEvent::ModelRegistered {
                 model,
                 offload_plan: Some(plan),
+                mmproj_size_bytes,
                 notice,
             }))
             .await;
@@ -164,6 +166,7 @@ impl CoordinatorWorker {
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) -> Result<(), String> {
         let models = self.repo.list_models().await.map_err(|e| e.to_string())?;
+        let mmproj_sizes = collect_mmproj_sizes(&models).await;
         let offload_plans = self
             .offload_plans
             .iter()
@@ -173,6 +176,7 @@ impl CoordinatorWorker {
             .send(UiMessage::Coordinator(CoordinatorEvent::ModelsUpdated {
                 models,
                 offload_plans,
+                mmproj_sizes,
                 notice,
             }))
             .await;

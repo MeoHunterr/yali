@@ -32,6 +32,7 @@ pub struct LlamaServerManager {
     pub(crate) shutdown_notify: Notify,
     pub(crate) eject_on_exit: Arc<AtomicBool>,
     pub(crate) active_pid_atomic: AtomicU32,
+    active_exe_name: StdMutex<Option<String>>,
     pub(crate) lease_wait_timeout: Duration,
 }
 
@@ -69,6 +70,7 @@ impl LlamaServerManager {
             shutdown_notify: Notify::new(),
             eject_on_exit: Arc::new(AtomicBool::new(true)),
             active_pid_atomic: AtomicU32::new(0),
+            active_exe_name: StdMutex::new(None),
             lease_wait_timeout: DEFAULT_LEASE_WAIT_TIMEOUT,
         }
     }
@@ -85,6 +87,19 @@ impl LlamaServerManager {
 
     pub fn set_eject_on_exit(&self, enabled: bool) {
         self.eject_on_exit.store(enabled, Ordering::Release);
+    }
+
+    pub async fn sync_eject_on_exit(&self, enabled: bool) -> bool {
+        self.set_eject_on_exit(enabled);
+        let guard = self.state.read().await;
+        let active = guard.as_ref().filter(|inst| inst.is_alive());
+        let is_running = active.is_some();
+        if enabled {
+            remove_warm_lease(&self.runtime_dir).await;
+        } else if let Some(running) = active {
+            self.persist_warm_lease(running).await;
+        }
+        is_running
     }
 
     pub fn eject_on_exit(&self) -> bool {
@@ -158,7 +173,7 @@ impl LlamaServerManager {
             probe_and_adopt_warm_lease(&self.http_client, &self.runtime_dir, &self.eject_on_exit)
                 .await?;
         let info = (adopted.spec.clone(), adopted.pid().unwrap_or(0));
-        self.active_pid_atomic.store(info.1, Ordering::Release);
+        self.record_active_identity(info.1, adopted.expected_exe_name());
         *guard = Some(adopted);
         Some(info)
     }
@@ -172,16 +187,21 @@ impl LlamaServerManager {
         if let Some(mut instance) = guard.take() {
             abort_child(&mut instance, shutdown_timeout).await;
         } else if let Some(lease) = read_warm_lease(self.runtime_dir.clone()).await {
-            if is_pid_alive_owned(lease.pid)
+            if is_pid_alive_owned(lease.pid, lease.expected_exe_name.as_deref())
                 && verify_authenticated_server(&self.http_client, lease.port, &lease.llama_api_key)
                     .await
             {
-                terminate_pid(lease.pid, shutdown_timeout).await;
+                terminate_pid(
+                    lease.pid,
+                    lease.expected_exe_name.as_deref(),
+                    shutdown_timeout,
+                )
+                .await;
             }
             remove_stale_stderr(&self.runtime_dir, lease.stderr_path.as_deref()).await;
             remove_warm_lease(&self.runtime_dir).await;
         }
-        self.active_pid_atomic.store(0, Ordering::Release);
+        self.record_active_identity(0, None);
         Ok(())
     }
 
@@ -192,13 +212,25 @@ impl LlamaServerManager {
         {
             instance.eject_on_exit = Arc::new(AtomicBool::new(true));
             drop(instance);
-            self.active_pid_atomic.store(0, Ordering::Release);
+            self.record_active_identity(0, None);
             return;
         }
         let pid = self.active_pid_atomic.swap(0, Ordering::AcqRel);
+        let exe_name = match self.active_exe_name.lock() {
+            Ok(mut g) => g.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
         if pid > 0 {
-            terminate_pid_now(pid);
+            terminate_pid_now(pid, exe_name.as_deref());
             remove_warm_lease_sync(&self.runtime_dir);
+        }
+    }
+
+    pub(crate) fn record_active_identity(&self, pid: u32, exe_name: Option<String>) {
+        self.active_pid_atomic.store(pid, Ordering::Release);
+        match self.active_exe_name.lock() {
+            Ok(mut g) => *g = exe_name,
+            Err(poisoned) => *poisoned.into_inner() = exe_name,
         }
     }
 

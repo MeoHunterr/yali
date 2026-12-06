@@ -29,18 +29,18 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         ActiveView::Settings => settings::view(state),
     };
 
-    let base = container(
-        column![
-            top_bar::view(state),
-            hairline_h(),
-            container(main_pane).width(Fill).height(Fill),
-        ]
+    let mut base_col = column![top_bar::view(state), hairline_h()]
         .width(Fill)
-        .height(Fill),
-    )
-    .width(Fill)
-    .height(Fill)
-    .style(theme::canvas);
+        .height(Fill);
+    if let Some(warning) = state.storage_warning.as_deref() {
+        base_col = base_col.push(storage_warning_banner(warning));
+    }
+    base_col = base_col.push(container(main_pane).width(Fill).height(Fill));
+
+    let base = container(base_col)
+        .width(Fill)
+        .height(Fill)
+        .style(theme::canvas);
 
     let mut layers = stack![base].width(Fill).height(Fill);
 
@@ -61,6 +61,21 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     }
 
     layers.into()
+}
+
+fn storage_warning_banner(warning: &str) -> Element<'_, UiMessage> {
+    container(
+        row![
+            dot(theme::DANGER),
+            container(wrapped(warning).size(12).color(theme::p().text)).width(Fill),
+        ]
+        .spacing(theme::SPACE_SM)
+        .align_y(Alignment::Center),
+    )
+    .width(Fill)
+    .padding(theme::pad(6.0, theme::SPACE_XL, 6.0, theme::SPACE_XL))
+    .style(theme::toast_box(true))
+    .into()
 }
 
 fn toast_overlay(toast: &Toast) -> Element<'_, UiMessage> {

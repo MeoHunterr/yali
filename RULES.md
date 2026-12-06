@@ -84,3 +84,15 @@ Read this file before modifying any code. Every rule below codifies a verified s
 ## [UI-SHORTCUT-SLIDER] Shortcut Hygiene, Slider Commits, & Safe Confirmations
 
 - **AltGr Safety, `Esc` Priority, Release Commits, & Truthful State:** NEVER trigger `Ctrl+<Key>` shortcuts when `modifiers.alt()` is held (`AltGr`), fire chat-only shortcuts outside Chat, leave composer focused behind open overlays, persist sampling/context sliders to SQLite on every drag tick, silently drop persistence commands via bounded `try_send`, or render draft inputs as live running server status -> ALWAYS ignore shortcuts when `alt()` is pressed, scope chat-only shortcuts (`Ctrl+B/I/L/R`) to `ActiveView::Chat`, unfocus inputs when opening overlays, enforce strict `Esc` priority (switcher -> downloads -> confirm -> inline edit -> toast -> stream), commit sampling/context sliders via `.on_release(...)` over an unbounded command channel, use multiline `text_editor` for message edits and system prompts, require two-click inline confirmation before destructive deletes/cancels, and display actual running `ApiServerStatus` with a restart hint when draft settings differ.
+
+## [STORAGE-NO-SILENT-FALLBACK] Loud Ephemeral Database Fallback
+
+- **Never Swallow Persistent DB Open Errors:** NEVER silently fall back from `SqliteRepository::connect(db_path)` to `SqliteRepository::open_in_memory()` without logging and notifying the user -> ALWAYS emit `tracing::error!` with path and error details, populate `BootstrapSnapshot::storage_warning`, and display both an immediate error Toast and a persistent warning banner indicating temporary memory-only mode.
+
+## [PID-REUSE-GUARD] Adopted Subprocess Executable Verification
+
+- **Never Signal Reused Same-UID PIDs:** NEVER send `SIGTERM`/`SIGKILL` to an adopted PID solely on UID and non-zombie checks -> ALWAYS record `expected_exe_name` in `WarmEngineLease` (`warm-engine.json`) and verify `/proc/<pid>/cmdline` executable basename (falling back to 15-char `/proc/<pid>/comm` only if `cmdline` is empty) matches before adopting or signaling an adopted process.
+
+## [CI-PINNED-SHAS] Immutable GitHub Actions References
+
+- **No Floating Workflow Action Tags:** NEVER reference third-party or GitHub Actions in `.github/workflows/*.yml` via mutable version tags (`@v4`, `@v2`, `@stable`) -> ALWAYS resolve and pin the exact dereferenced 40-character commit SHA (`<owner>/<repo>@<40-char-sha> # <tag>`).

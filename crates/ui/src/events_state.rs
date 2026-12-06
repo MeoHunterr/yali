@@ -16,13 +16,15 @@ impl AppState {
             CoordinatorEvent::ModelsUpdated {
                 models,
                 offload_plans,
+                mmproj_sizes,
                 notice,
-            } => self.apply_models_updated(models, offload_plans, notice),
+            } => self.apply_models_updated(models, offload_plans, mmproj_sizes, notice),
             CoordinatorEvent::ModelRegistered {
                 model,
                 offload_plan,
+                mmproj_size_bytes,
                 notice,
-            } => self.apply_registered_model(model, offload_plan, notice),
+            } => self.apply_registered_model(model, offload_plan, mmproj_size_bytes, notice),
             CoordinatorEvent::SearchCompleted {
                 query,
                 matching_ids,
@@ -89,6 +91,7 @@ impl AppState {
         self.conversations = snapshot.conversations;
         self.models = snapshot.models;
         self.offload_plans = snapshot.offload_plans.into_iter().collect();
+        self.mmproj_sizes = snapshot.mmproj_sizes.into_iter().collect();
         self.hardware = snapshot.hardware;
         self.hub.rebuild_result_cache(self.hardware.as_ref());
         self.hub.downloads = snapshot.downloads;
@@ -100,33 +103,11 @@ impl AppState {
         if !snapshot.sampling_profiles.is_empty() {
             self.studio.sampling_profiles = snapshot.sampling_profiles;
         }
-        self.default_models_dir_input
-            .clone_from(&snapshot.settings.default_models_dir);
-        self.llama_binary_input
-            .clone_from(&snapshot.settings.llama_binary_path);
-        self.remote_url_input
-            .clone_from(&snapshot.settings.ollama_url);
-        self.remote_api_key_input = snapshot.settings.openai_api_key.clone().unwrap_or_default();
-
-        let last_used = snapshot
-            .settings
-            .last_used_model_id
-            .clone()
-            .or_else(|| snapshot.settings.active_model_id.clone())
-            .filter(|id| self.models.iter().any(|m| &m.id == id));
-        self.active_model_id = if snapshot.settings.auto_load_last_model {
-            last_used.clone()
-        } else {
-            None
-        };
-        self.layout.ejected_model_id = None;
-
-        let mut settings = snapshot.settings;
-        settings.last_used_model_id = last_used;
-        settings.active_model_id.clone_from(&self.active_model_id);
-        self.settings = settings;
-        self.studio.default_params = GenerationParams::for_model(self.active_model());
-
+        self.apply_bootstrap_settings(snapshot.settings);
+        self.storage_warning = snapshot.storage_warning;
+        if let Some(warning) = self.storage_warning.clone() {
+            self.show_error(warning);
+        }
         if self.active_conversation_id.is_none() {
             self.active_conversation_id = self.conversations.first().map(|c| c.id.clone());
             if let Some(params) = self.active_conversation().map(|c| c.params.clone()) {
@@ -134,5 +115,30 @@ impl AppState {
             }
             self.rebuild_active_entries();
         }
+    }
+
+    fn apply_bootstrap_settings(&mut self, mut settings: crate::message::StudioSettings) {
+        self.default_models_dir_input
+            .clone_from(&settings.default_models_dir);
+        self.llama_binary_input
+            .clone_from(&settings.llama_binary_path);
+        self.remote_url_input.clone_from(&settings.ollama_url);
+        self.remote_api_key_input = settings.openai_api_key.clone().unwrap_or_default();
+
+        let last_used = settings
+            .last_used_model_id
+            .clone()
+            .or_else(|| settings.active_model_id.clone())
+            .filter(|id| self.models.iter().any(|m| &m.id == id));
+        self.active_model_id = if settings.auto_load_last_model {
+            last_used.clone()
+        } else {
+            None
+        };
+        self.layout.ejected_model_id = None;
+        settings.last_used_model_id = last_used;
+        settings.active_model_id.clone_from(&self.active_model_id);
+        self.settings = settings;
+        self.studio.default_params = GenerationParams::for_model(self.active_model());
     }
 }

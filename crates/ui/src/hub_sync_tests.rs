@@ -83,6 +83,7 @@ fn booted_state() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>) {
             conversations: Vec::new(),
             models: Vec::new(),
             offload_plans: Vec::new(),
+            mmproj_sizes: Vec::new(),
             hardware: None,
             settings: StudioSettings::default(),
             downloads: Vec::new(),
@@ -90,6 +91,7 @@ fn booted_state() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>) {
             llama_binary_available: true,
             prompt_presets: Vec::new(),
             sampling_profiles: Vec::new(),
+            storage_warning: None,
         }),
     )));
     (state, rx)
@@ -176,6 +178,7 @@ fn delete_model_clears_completed_hub_download_and_reenables_download() -> anyhow
             supports_vision: false,
         },
         offload_plan: None,
+        mmproj_size_bytes: 0,
         notice: "Downloaded".to_owned(),
     }));
     assert!(state.hub.download_for(repo_id, quant_label).is_some());

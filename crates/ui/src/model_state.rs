@@ -1,5 +1,5 @@
-use yali_core::{AppCommand, BackendKind, ModelDescriptor, OffloadPlan};
-use yali_hardware::estimate_manual_offload;
+use yali_core::{AppCommand, BackendKind, GenerationParams, ModelDescriptor, OffloadPlan};
+use yali_hardware::estimate_manual_offload_with_mmproj;
 
 use crate::message::{ActiveView, CoordinatorCommand, RemoteBackendOption, UiMessage};
 use crate::state::AppState;
@@ -70,22 +70,26 @@ impl AppState {
     }
 
     pub(crate) fn update_offload_layers(&mut self, model_id: &str, n_gpu_layers: u32) {
-        let metadata = self
-            .models
-            .iter()
-            .find(|m| m.id == model_id)
-            .and_then(|m| m.gguf.as_ref());
-        let context_length = metadata.map_or(4096, |m| m.context_length);
+        let model = self.models.iter().find(|m| m.id == model_id);
+        let metadata = model.and_then(|m| m.gguf.as_ref());
+        let default_ctx = GenerationParams::default().context_length;
+        let context_length =
+            metadata.map_or(default_ctx, |m| default_ctx.min(m.context_length.max(1)));
+        let mmproj_bytes = model
+            .filter(|m| m.supports_vision)
+            .and_then(|m| self.mmproj_sizes.get(&m.id).copied())
+            .unwrap_or(0);
         let fallback_layers = self
             .offload_plans
             .get(model_id)
             .map_or(0, |p| p.total_layers);
-        let plan = estimate_manual_offload(
+        let plan = estimate_manual_offload_with_mmproj(
             metadata,
             self.hardware.as_ref(),
             context_length,
             fallback_layers,
             n_gpu_layers,
+            mmproj_bytes,
         );
         self.offload_plans.insert(model_id.to_owned(), plan);
     }
@@ -143,6 +147,7 @@ impl AppState {
         self.hub
             .clear_completed_download_for_model(&model_id, deleted_location.as_deref());
         self.offload_plans.remove(&model_id);
+        self.mmproj_sizes.remove(&model_id);
         if self.layout.ejected_model_id.as_deref() == Some(model_id.as_str()) {
             self.layout.ejected_model_id = None;
         }
@@ -161,12 +166,14 @@ impl AppState {
         &mut self,
         models: Vec<ModelDescriptor>,
         offload_plans: Vec<(String, OffloadPlan)>,
+        mmproj_sizes: Vec<(String, u64)>,
         notice: Option<String>,
     ) {
         self.models = models;
         for (id, plan) in offload_plans {
             self.offload_plans.insert(id, plan);
         }
+        self.mmproj_sizes = mmproj_sizes.into_iter().collect();
         let active_missing = self
             .active_model_id
             .as_deref()
@@ -189,10 +196,17 @@ impl AppState {
         &mut self,
         model: ModelDescriptor,
         offload_plan: Option<OffloadPlan>,
+        mmproj_size_bytes: u64,
         notice: String,
     ) {
         if let Some(plan) = offload_plan {
             self.offload_plans.insert(model.id.clone(), plan);
+        }
+        if mmproj_size_bytes > 0 {
+            self.mmproj_sizes
+                .insert(model.id.clone(), mmproj_size_bytes);
+        } else {
+            self.mmproj_sizes.remove(&model.id);
         }
         if let Some(existing) = self.models.iter_mut().find(|m| m.id == model.id) {
             *existing = model.clone();

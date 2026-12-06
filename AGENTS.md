@@ -32,7 +32,7 @@ All three commands MUST pass with zero errors and zero warnings before declaring
 
 ## 4. Architecture & Multi-Agent Discipline
 - Read `ARCHITECTURE.md` before creating modules or crossing crate boundaries.
-- **UI Isolation:** `crates/ui` is strictly presentation-only. Never put HTTP, SQLite, filesystem, or inference calls inside `crates/ui`.
+- **UI Isolation:** `crates/ui/src/views/` and pure UI state reducers are strictly presentation-only (zero HTTP, SQLite, filesystem, or inference calls). Async orchestration lives exclusively in `crates/ui/src/coordinator*` off the render path.
 - **Contract Lock:** Never change public traits or shared types in `crates/core` without proposing the diff and getting explicit approval first.
 - **Worktree Scope:** When working in a parallel `git worktree`, touch ONLY files inside your assigned crate/module. Do not reformat or refactor unrelated files.
 - **Communication:** Be terse and direct. Skip preambles and summaries of obvious diffs.

@@ -8,6 +8,7 @@ impl fmt::Debug for BootstrapSnapshot {
             .field("conversations", &self.conversations.len())
             .field("models", &self.models.len())
             .field("offload_plans", &self.offload_plans.len())
+            .field("mmproj_sizes", &self.mmproj_sizes.len())
             .field("hardware", &self.hardware)
             .field("settings", &self.settings)
             .field("downloads", &self.downloads.len())
@@ -15,6 +16,7 @@ impl fmt::Debug for BootstrapSnapshot {
             .field("llama_binary_available", &self.llama_binary_available)
             .field("prompt_presets", &self.prompt_presets.len())
             .field("sampling_profiles", &self.sampling_profiles.len())
+            .field("storage_warning", &self.storage_warning)
             .finish()
     }
 }

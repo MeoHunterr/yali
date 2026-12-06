@@ -45,6 +45,7 @@ fn origin_scoped_credentials_plaintext_http_guard_and_debug_redaction() -> TestR
             spec: LlamaLaunchSpec::new("/tmp/m.gguf", 4096, None)?,
             llama_api_key: "internal-secret-abc".to_owned(),
             stderr_path: None,
+            expected_exe_name: Some("llama-server".to_owned()),
         }
     );
     assert!(!lease_dbg.contains("internal-secret-abc"));

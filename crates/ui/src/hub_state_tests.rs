@@ -39,6 +39,7 @@ fn booted_hub_state() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>)
             conversations: Vec::new(),
             models: Vec::new(),
             offload_plans: Vec::new(),
+            mmproj_sizes: Vec::new(),
             hardware: Some(sample_hw_8g()),
             settings: StudioSettings::default(),
             downloads: Vec::new(),
@@ -46,6 +47,7 @@ fn booted_hub_state() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>)
             llama_binary_available: true,
             prompt_presets: Vec::new(),
             sampling_profiles: Vec::new(),
+            storage_warning: None,
         }),
     )));
     (state, rx)
@@ -277,6 +279,7 @@ fn download_progress_pause_resume_cancel_and_settings_transitions() -> anyhow::R
             supports_vision: false,
         },
         offload_plan: None,
+        mmproj_size_bytes: 0,
         notice: "Downloaded".to_owned(),
     }));
     let _ = state.update(UiMessage::OpenDownloadedInChat(model_id.clone()));

@@ -11,6 +11,7 @@ mod coordinator_models;
 mod coordinator_ops;
 mod coordinator_picker;
 pub mod coordinator_server;
+mod coordinator_signal;
 mod coordinator_studio;
 mod coordinator_turns;
 mod events_state;

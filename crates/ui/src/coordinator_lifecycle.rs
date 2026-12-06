@@ -69,6 +69,7 @@ impl CoordinatorWorker {
         eject_model_on_exit: bool,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) -> Result<(), String> {
+        let prev_eject = self.settings.eject_model_on_exit;
         self.settings.auto_load_last_model = auto_load_last_model;
         self.settings.eject_model_on_exit = eject_model_on_exit;
         self.repo
@@ -83,17 +84,26 @@ impl CoordinatorWorker {
             .save_setting(SETTINGS_KEY, &self.settings)
             .await
             .map_err(|e| e.to_string())?;
-        if let Some(unified) = &self.unified_provider {
-            unified
-                .llama_manager()
-                .set_eject_on_exit(eject_model_on_exit);
-        }
+        let engine_running = match &self.unified_provider {
+            Some(unified) => {
+                unified
+                    .llama_manager()
+                    .sync_eject_on_exit(eject_model_on_exit)
+                    .await
+            }
+            None => false,
+        };
+        let notice = if eject_model_on_exit != prev_eject && engine_running {
+            "Saved — reload active model to update exit policy for the running process".to_owned()
+        } else {
+            "Saved runtime lifecycle settings".to_owned()
+        };
         let llama_binary_available = self.check_llama_binary_available().await;
         let _ = output
             .send(UiMessage::Coordinator(CoordinatorEvent::SettingsSaved {
                 settings: self.settings.clone(),
                 llama_binary_available,
-                notice: "Saved runtime lifecycle settings".to_owned(),
+                notice,
             }))
             .await;
         Ok(())

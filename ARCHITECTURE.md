@@ -1,7 +1,7 @@
 # ARCHITECTURE.md
 
 ## 1. Non-Negotiable System Invariants
-- **Pure Rust Native:** GPU-accelerated native GUI, ~31 MiB idle private heap (`RssAnon`, ~200 MiB total `VmRSS` including GPU Vulkan/Wayland driver mappings), instant cold start, zero WebView/JS runtime.
+- **Pure Rust Native:** GPU-accelerated native GUI with measured Linux Wayland/Vulkan footprint of ~31–48 MiB idle private heap (`RssAnon`), ~200–245 MiB total `VmRSS` including shared GPU Vulkan ICD & Wayland swapchain mappings, `0 MB` model VRAM and `0` `llama-server` processes at cold idle, instant cold start, and zero WebView/JS runtime.
 - **Strict Unidirectional Dependencies:** Prevents circular coupling, isolates UI rendering at 120Hz from blocking I/O, and keeps incremental `cargo check` fast past 100k LOC.
 
 ## 2. Cargo Workspace Layout
@@ -29,8 +29,8 @@
 - Importing `ui` from any lower crate or importing `storage` inside `backend` or `hub` is strictly forbidden.
 
 ## 4. Runtime & Data Flow Contract
-1. **Render Thread (`crates/ui`):** Captures user input, mutates purely visual state, and sends `AppCommand` messages over a non-blocking channel. Never awaits network, disk, or FFI calls on the UI thread.
-2. **Coordinator / Async Runtime:** Receives `AppCommand`, queries `storage`, orchestrates `hub` discovery/downloads, and invokes `InferenceProvider` implementations in `backend`.
+1. **Render Thread (`crates/ui/src/views/` & state reducers):** Captures user input, mutates purely visual state, and sends `AppCommand` messages over a non-blocking channel. Never awaits network, disk, or FFI calls on the UI thread.
+2. **Coordinator / Async Runtime (`crates/ui/src/coordinator*`):** Receives `AppCommand`, queries `storage`, orchestrates `hub` discovery/downloads, and invokes `InferenceProvider` implementations in `backend`.
 3. **Streaming Backpressure:** `backend` emits `StreamEvent` (`TokenDelta`, `UsageStats`, `Completed`, `Failed`) and `hub` emits throttled (~8 Hz) download progress via bounded channels back to `ui` for incremental rendering without frame drops.
 
 ## 5. Testing Strategy

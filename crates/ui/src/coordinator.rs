@@ -111,13 +111,13 @@ impl CoordinatorWorker {
         hub_events_tx: mpsc::Sender<CoordinatorEvent>,
         shutdown_done: Option<Arc<Notify>>,
     ) -> Result<(Self, BootstrapSnapshot), String> {
-        let repo = open_repository().await?;
-        let mut data = load_bootstrap_repo_data(&repo).await;
+        let (repo, storage_warning) = open_repository().await?;
+        let mut data = load_bootstrap_repo_data(&repo, storage_warning).await;
         let hardware = tokio::task::spawn_blocking(|| SystemHardwareProbe.probe())
             .await
             .ok()
             .and_then(Result::ok);
-        seed_missing_offloads(&data.models, hardware.as_ref(), &mut data.offload_plans).await;
+        seed_missing_offloads(&mut data, hardware.as_ref()).await;
 
         let (hub_client, download_manager) =
             init_hub_services(&repo, data.hf_token.clone()).map_err(|e| e.to_string())?;

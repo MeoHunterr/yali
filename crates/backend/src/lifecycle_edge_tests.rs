@@ -294,6 +294,7 @@ async fn shutdown_cancels_stalled_warm_lease_probe_immediately() -> TestResult {
             spec: spec.clone(),
             llama_api_key: "secret-key-for-stalled-probe".to_owned(),
             stderr_path: None,
+            expected_exe_name: None,
         },
     )
     .await?;

@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
 
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
@@ -20,16 +19,19 @@ use yali_storage::SqliteRepository;
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
 use crate::coordinator_mmproj::mmproj_file_size_if_present;
-use crate::message::{
-    BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, StudioSettings, UiMessage,
-};
+use crate::coordinator_signal::spawn_os_signal_handler;
+#[cfg(test)]
+pub(crate) use crate::coordinator_signal::trigger_graceful_shutdown;
+use crate::message::{BootstrapSnapshot, CoordinatorEvent, StudioSettings, UiMessage};
 
 pub(crate) struct BootstrapRepoData {
     pub settings: StudioSettings,
     pub offload_plans: HashMap<String, OffloadPlan>,
+    pub mmproj_sizes: Vec<(String, u64)>,
     pub conversations: Vec<Conversation>,
     pub models: Vec<ModelDescriptor>,
     pub hf_token: Option<String>,
+    pub storage_warning: Option<String>,
 }
 
 pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMessage>) {
@@ -74,60 +76,10 @@ pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMess
         .await;
 }
 
-fn spawn_os_signal_handler(
-    cmd_tx: mpsc::UnboundedSender<CoordinatorCommand>,
-    shutdown_done: Arc<Notify>,
-) {
-    tokio::spawn(async move {
-        if !wait_for_os_shutdown_signal().await {
-            return;
-        }
-        trigger_graceful_shutdown(&cmd_tx, &shutdown_done, Duration::from_secs(6)).await;
-        // Allow `iced::exit()` a short window to close cleanly before enforcing process termination.
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        std::process::exit(0);
-    });
-}
-
-pub(crate) async fn trigger_graceful_shutdown(
-    cmd_tx: &mpsc::UnboundedSender<CoordinatorCommand>,
-    shutdown_done: &Notify,
-    wait_timeout: Duration,
-) {
-    // Enable `Notified` BEFORE sending `ShutdownForExit` so a fast coordinator completion
-    // cannot wake before registration and stall until `wait_timeout`.
-    let notified = shutdown_done.notified();
-    tokio::pin!(notified);
-    notified.as_mut().enable();
-    if cmd_tx.send(CoordinatorCommand::ShutdownForExit).is_ok() {
-        let _ = tokio::time::timeout(wait_timeout, notified).await;
-    }
-}
-
-#[cfg(unix)]
-async fn wait_for_os_shutdown_signal() -> bool {
-    use tokio::signal::unix::{SignalKind, signal};
-
-    let mut sigterm = match signal(SignalKind::terminate()) {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
-    let mut sigint = match signal(SignalKind::interrupt()) {
-        Ok(s) => s,
-        Err(_) => return false,
-    };
-    tokio::select! {
-        _ = sigterm.recv() => true,
-        _ = sigint.recv() => true,
-    }
-}
-
-#[cfg(not(unix))]
-async fn wait_for_os_shutdown_signal() -> bool {
-    tokio::signal::ctrl_c().await.is_ok()
-}
-
-pub(crate) async fn load_bootstrap_repo_data(repo: &SqliteRepository) -> BootstrapRepoData {
+pub(crate) async fn load_bootstrap_repo_data(
+    repo: &SqliteRepository,
+    storage_warning: Option<String>,
+) -> BootstrapRepoData {
     let mut settings = repo
         .load_setting::<StudioSettings>(SETTINGS_KEY)
         .await
@@ -171,9 +123,11 @@ pub(crate) async fn load_bootstrap_repo_data(repo: &SqliteRepository) -> Bootstr
     BootstrapRepoData {
         settings,
         offload_plans,
+        mmproj_sizes: Vec::new(),
         conversations,
         models,
         hf_token,
+        storage_warning,
     }
 }
 
@@ -211,6 +165,7 @@ pub(crate) fn build_bootstrap_snapshot(
             .iter()
             .map(|(k, v)| (k.clone(), *v))
             .collect(),
+        mmproj_sizes: data.mmproj_sizes,
         hardware,
         settings: data.settings.clone(),
         downloads,
@@ -218,23 +173,42 @@ pub(crate) fn build_bootstrap_snapshot(
         llama_binary_available,
         prompt_presets,
         sampling_profiles,
+        storage_warning: data.storage_warning,
     };
     (snapshot, data.settings, data.offload_plans)
 }
 
-pub(crate) async fn seed_missing_offloads(
-    models: &[ModelDescriptor],
-    hardware: Option<&HardwareProfile>,
-    offload_plans: &mut HashMap<String, OffloadPlan>,
-) {
-    let default_ctx = GenerationParams::default().context_length;
+pub(crate) async fn collect_mmproj_sizes(models: &[ModelDescriptor]) -> Vec<(String, u64)> {
+    let mut out = Vec::new();
     for model in models {
+        if let Some(path) = model.mmproj_path.as_deref() {
+            let bytes = mmproj_file_size_if_present(Some(path)).await;
+            if bytes > 0 {
+                out.push((model.id.clone(), bytes));
+            }
+        }
+    }
+    out
+}
+
+pub(crate) async fn seed_missing_offloads(
+    data: &mut BootstrapRepoData,
+    hardware: Option<&HardwareProfile>,
+) {
+    data.mmproj_sizes = collect_mmproj_sizes(&data.models).await;
+    let mmproj_map: HashMap<&str, u64> = data
+        .mmproj_sizes
+        .iter()
+        .map(|(id, sz)| (id.as_str(), *sz))
+        .collect();
+    let default_ctx = GenerationParams::default().context_length;
+    for model in &data.models {
         if let Some(gguf) = &model.gguf
-            && !offload_plans.contains_key(&model.id)
+            && !data.offload_plans.contains_key(&model.id)
         {
             let ctx = default_ctx.min(gguf.context_length.max(1));
             let mmproj_bytes = if model.is_vision_capable() {
-                mmproj_file_size_if_present(model.mmproj_path.as_deref()).await
+                mmproj_map.get(model.id.as_str()).copied().unwrap_or(0)
             } else {
                 0
             };
@@ -246,18 +220,42 @@ pub(crate) async fn seed_missing_offloads(
                     estimated_vram_bytes: 0,
                     fits_entirely_in_vram: false,
                 });
-            offload_plans.insert(model.id.clone(), computed);
+            data.offload_plans.insert(model.id.clone(), computed);
         }
     }
 }
 
-pub(crate) async fn open_repository() -> Result<SqliteRepository, String> {
-    if let Some(db_path) = resolve_database_path()
-        && let Ok(repo) = SqliteRepository::connect(db_path).await
-    {
-        return Ok(repo);
-    }
-    SqliteRepository::open_in_memory().map_err(|e| e.to_string())
+pub(crate) async fn open_repository() -> Result<(SqliteRepository, Option<String>), String> {
+    open_repository_at(resolve_database_path()).await
+}
+
+pub(crate) async fn open_repository_at(
+    db_path: Option<PathBuf>,
+) -> Result<(SqliteRepository, Option<String>), String> {
+    let warning = match db_path {
+        Some(path) => match SqliteRepository::connect(&path).await {
+            Ok(repo) => return Ok((repo, None)),
+            Err(err) => {
+                tracing::error!(
+                    path = %path.display(),
+                    error = %err,
+                    "failed to open persistent SQLite database; falling back to ephemeral in-memory database"
+                );
+                format!(
+                    "Persistent database failed to open — running in temporary memory only (changes will not be saved): {err} ({})",
+                    path.display()
+                )
+            }
+        },
+        None => {
+            tracing::error!(
+                "failed to resolve persistent SQLite database path; falling back to ephemeral in-memory database"
+            );
+            "Persistent storage path could not be resolved. Running in temporary memory only — changes will not be saved.".to_owned()
+        }
+    };
+    let repo = SqliteRepository::open_in_memory().map_err(|e| e.to_string())?;
+    Ok((repo, Some(warning)))
 }
 
 fn resolve_database_path() -> Option<PathBuf> {

@@ -112,10 +112,10 @@ async fn downloads_and_hf_token_survive_sqlite_reopen_and_recover_inflight()
         );
         assert_eq!(recovered_active.downloaded_bytes, 2_500_000_000);
 
-        let still_queued = reopened
+        let recovered_queued = reopened
             .get_download(&DownloadId::new("dl-queued")?)?
             .ok_or("missing queued job")?;
-        assert_eq!(still_queued.state, DownloadState::Queued);
+        assert_eq!(recovered_queued.state, DownloadState::Paused);
 
         reopened.save_hf_token(Some("   "))?;
         assert_eq!(reopened.load_hf_token()?, None);
@@ -190,5 +190,20 @@ async fn theme_mode_defaults_to_dark_when_unset_and_persists_across_reopen()
     let _ = std::fs::remove_file(&db_path);
     let _ = std::fs::remove_file(format!("{}-wal", db_path.display()));
     let _ = std::fs::remove_file(format!("{}-shm", db_path.display()));
+    Ok(())
+}
+
+#[test]
+fn recover_interrupted_downloads_transitions_queued_to_paused() -> Result<(), Box<dyn Error>> {
+    let mut db = Database::open_in_memory()?;
+    let queued = sample_download("dl-queued-recover", DownloadState::Queued, 1_000)?;
+    db.upsert_download(&queued)?;
+
+    let recovered = db.recover_interrupted_downloads()?;
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].id, queued.id);
+    assert_eq!(recovered[0].state, DownloadState::Paused);
+    assert_eq!(recovered[0].speed_bps, 0);
+    assert_eq!(recovered[0].eta_secs, None);
     Ok(())
 }

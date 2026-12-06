@@ -135,7 +135,6 @@ const SETTINGS_GEOMETRY: &str = r#"<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 
 static HANDLES: LazyLock<Vec<svg::Handle>> =
     LazyLock::new(|| Icon::ALL.iter().map(|icon| build_handle(*icon)).collect());
 
-/// Stroke width 2.25 on a 24-unit viewBox renders as a 1.5px line at 16px and ~1.7px at 18px.
 fn build_handle(icon: Icon) -> svg::Handle {
     let document = format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">{}</svg>"#,

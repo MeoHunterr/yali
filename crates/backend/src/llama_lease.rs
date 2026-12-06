@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::llama_auth::verify_authenticated_server;
 use crate::llama_child::{ManagedProcess, RunningInstance};
-use crate::llama_pid::is_pid_alive_owned;
+use crate::llama_pid::{is_pid_alive_owned, read_pid_exe_name};
 use crate::llama_spec::LlamaLaunchSpec;
 
 const WARM_ENGINE_FILENAME: &str = "warm-engine.json";
@@ -24,6 +24,8 @@ pub(crate) struct WarmEngineLease {
     pub llama_api_key: String,
     #[serde(default)]
     pub stderr_path: Option<PathBuf>,
+    #[serde(default)]
+    pub expected_exe_name: Option<String>,
 }
 
 impl fmt::Debug for WarmEngineLease {
@@ -34,6 +36,7 @@ impl fmt::Debug for WarmEngineLease {
             .field("spec", &self.spec)
             .field("llama_api_key", &"<redacted>")
             .field("stderr_path", &self.stderr_path)
+            .field("expected_exe_name", &self.expected_exe_name)
             .finish()
     }
 }
@@ -349,14 +352,20 @@ pub(crate) async fn probe_and_adopt_warm_lease(
     eject_on_exit: &Arc<AtomicBool>,
 ) -> Option<RunningInstance> {
     let lease = read_warm_lease(runtime_dir.to_path_buf()).await?;
-    if is_pid_alive_owned(lease.pid)
+    if is_pid_alive_owned(lease.pid, lease.expected_exe_name.as_deref())
         && verify_authenticated_server(http_client, lease.port, &lease.llama_api_key).await
     {
+        let expected_exe_name = lease
+            .expected_exe_name
+            .or_else(|| read_pid_exe_name(lease.pid));
         return Some(RunningInstance {
             spec: lease.spec,
             port: lease.port,
             api_key: lease.llama_api_key,
-            process: ManagedProcess::Adopted { pid: lease.pid },
+            process: ManagedProcess::Adopted {
+                pid: lease.pid,
+                expected_exe_name,
+            },
             stderr_path: lease.stderr_path,
             runtime_dir: runtime_dir.to_path_buf(),
             eject_on_exit: Arc::clone(eject_on_exit),

@@ -204,6 +204,7 @@ async fn read_warm_lease_sanitizes_tampered_stderr_path() -> TestResult {
         spec: spec.clone(),
         llama_api_key: "secret-key".to_owned(),
         stderr_path: Some(rt_dir.join("warm-engine.json")),
+        expected_exe_name: Some("llama-server".to_owned()),
     };
     write_warm_lease(rt_dir.clone(), bad_lease).await?;
     let loaded_bad = read_warm_lease(rt_dir.clone())
@@ -218,6 +219,7 @@ async fn read_warm_lease_sanitizes_tampered_stderr_path() -> TestResult {
         spec,
         llama_api_key: "secret-key".to_owned(),
         stderr_path: Some(good_stderr.clone()),
+        expected_exe_name: Some("llama-server".to_owned()),
     };
     write_warm_lease(rt_dir.clone(), good_lease).await?;
     let loaded_good = read_warm_lease(rt_dir.clone())
@@ -254,6 +256,7 @@ async fn runtime_dir_rejects_symlink_yali_parent_and_symlink_dir_on_write_read_u
         spec,
         llama_api_key: "secret-key".to_owned(),
         stderr_path: None,
+        expected_exe_name: Some("llama-server".to_owned()),
     };
 
     let sym_yali = root.join("wrap").join("yali");
@@ -328,4 +331,62 @@ fn resolve_runtime_dir_supports_windows_localappdata_and_userprofile_fallback() 
             .join("yali")
             .join("runtime")
     );
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn pid_reuse_guard_rejects_mismatched_exe_and_never_signals_unrelated_pid() -> TestResult {
+    use crate::llama_pid::{is_pid_alive_owned, read_pid_exe_name, terminate_pid};
+
+    let self_pid = std::process::id();
+    let actual_exe = read_pid_exe_name(self_pid).ok_or("expected /proc cmdline exe name")?;
+    assert!(is_pid_alive_owned(self_pid, Some(&actual_exe)));
+    assert!(!is_pid_alive_owned(
+        self_pid,
+        Some("definitely-not-this-binary")
+    ));
+    terminate_pid(
+        self_pid,
+        Some("definitely-not-this-binary"),
+        Duration::from_millis(50),
+    )
+    .await;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sync_eject_on_exit_updates_warm_lease_file_for_running_engine() -> TestResult {
+    use crate::llama_process::{LlamaServerConfig, LlamaServerManager};
+    use crate::process_test_harness::{create_dummy_gguf, ensure_mock_launcher};
+
+    let launcher = ensure_mock_launcher()?;
+    let model = create_dummy_gguf("sync-eject.gguf")?;
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let rt_dir = std::env::temp_dir().join(format!("yali-sync-ej-{}-{stamp}", std::process::id()));
+    let mgr = LlamaServerManager::new(LlamaServerConfig {
+        binary_path: launcher,
+        startup_timeout: Duration::from_secs(5),
+        health_poll_interval: Duration::from_millis(25),
+        shutdown_timeout: Duration::from_secs(2),
+        extra_args: Vec::new(),
+    })?
+    .with_runtime_dir(rt_dir.clone());
+
+    let spec = LlamaLaunchSpec::new(&model, 4096, None)?;
+    let _url = mgr
+        .ensure_running(spec, &yali_core::CancellationToken::new())
+        .await?;
+    assert!(rt_dir.join("warm-engine.json").exists());
+    assert!(mgr.sync_eject_on_exit(true).await);
+    assert!(!rt_dir.join("warm-engine.json").exists());
+    assert!(mgr.sync_eject_on_exit(false).await);
+    let lease = read_warm_lease(rt_dir.clone())
+        .await
+        .ok_or("expected re-persisted lease")?;
+    assert!(lease.expected_exe_name.is_some());
+
+    mgr.shutdown().await?;
+    let _ = tokio::fs::remove_dir_all(&rt_dir).await;
+    Ok(())
 }

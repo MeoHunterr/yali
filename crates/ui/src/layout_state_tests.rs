@@ -53,6 +53,7 @@ fn layout_boot() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>) {
             conversations: Vec::new(),
             models: layout_models(),
             offload_plans: Vec::new(),
+            mmproj_sizes: Vec::new(),
             hardware: None,
             settings: StudioSettings {
                 auto_load_last_model: true,
@@ -64,6 +65,7 @@ fn layout_boot() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>) {
             llama_binary_available: true,
             prompt_presets: SystemPromptPreset::builtin_presets(),
             sampling_profiles: SamplingProfile::builtin_profiles(),
+            storage_warning: None,
         }),
     )));
     (state, rx)
@@ -195,6 +197,7 @@ fn eject_and_reload_last_model_round_trip() {
     let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::ModelsUpdated {
         models: layout_models(),
         offload_plans: Vec::new(),
+        mmproj_sizes: Vec::new(),
         notice: None,
     }));
     assert!(
@@ -289,6 +292,7 @@ fn cold_start_defaults_keep_model_unloaded_and_preserve_reload_pill() {
             conversations: Vec::new(),
             models: layout_models(),
             offload_plans: Vec::new(),
+            mmproj_sizes: Vec::new(),
             hardware: None,
             settings: StudioSettings {
                 last_used_model_id: Some("qwen-ollama".to_owned()),
@@ -299,6 +303,7 @@ fn cold_start_defaults_keep_model_unloaded_and_preserve_reload_pill() {
             llama_binary_available: true,
             prompt_presets: Vec::new(),
             sampling_profiles: Vec::new(),
+            storage_warning: None,
         }),
     )));
     assert!(state.active_model_id.is_none());

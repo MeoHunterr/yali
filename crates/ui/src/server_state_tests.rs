@@ -30,6 +30,7 @@ fn unconfigured_boot_state() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCo
             conversations: Vec::new(),
             models: Vec::new(),
             offload_plans: Vec::new(),
+            mmproj_sizes: Vec::new(),
             hardware: Some(hw),
             settings: StudioSettings::default(),
             downloads: Vec::new(),
@@ -37,6 +38,7 @@ fn unconfigured_boot_state() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCo
             llama_binary_available: false,
             prompt_presets: Vec::new(),
             sampling_profiles: Vec::new(),
+            storage_warning: None,
         }),
     )));
     (state, rx)

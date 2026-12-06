@@ -127,6 +127,7 @@ fn library_vision_checkbox_can_disable_vision_while_mmproj_path_remains_stored()
                 },
             ],
             offload_plans: Vec::new(),
+            mmproj_sizes: Vec::new(),
             hardware: None,
             settings: Default::default(),
             downloads: Vec::new(),
@@ -134,6 +135,7 @@ fn library_vision_checkbox_can_disable_vision_while_mmproj_path_remains_stored()
             llama_binary_available: true,
             prompt_presets: Vec::new(),
             sampling_profiles: Vec::new(),
+            storage_warning: None,
         }),
     )));
 
@@ -169,5 +171,95 @@ fn library_vision_checkbox_can_disable_vision_while_mmproj_path_remains_stored()
         .ok_or_else(|| anyhow::anyhow!("missing text-local"))?;
     assert!(!text.supports_vision);
     assert!(state.toast_for_active_view().is_some());
+    Ok(())
+}
+
+#[test]
+fn manual_offload_slider_clamps_context_and_includes_mmproj_vram() -> anyhow::Result<()> {
+    use yali_core::{GgufMetadata, GpuDevice, GpuVendor, HardwareProfile};
+
+    let hw = HardwareProfile {
+        total_system_ram_bytes: 32 * 1024 * 1024 * 1024,
+        available_system_ram_bytes: 20 * 1024 * 1024 * 1024,
+        cpu_cores: 16,
+        gpus: vec![GpuDevice {
+            index: 0,
+            name: "RTX 3070".to_owned(),
+            vendor: GpuVendor::Nvidia,
+            total_vram_bytes: 8 * 1024 * 1024 * 1024,
+            free_vram_bytes: 6 * 1024 * 1024 * 1024,
+        }],
+    };
+    let gguf = GgufMetadata {
+        architecture: "qwen3vl".to_owned(),
+        parameter_count: 1_700_000_000,
+        quantization: "Q8_0".to_owned(),
+        block_count: 28,
+        context_length: 131_072,
+        file_size_bytes: 2_165_000_000,
+        kv_head_count: Some(8),
+        kv_key_length: Some(128),
+        kv_value_length: Some(128),
+    };
+    let mmproj_bytes = 640 * 1024 * 1024_u64;
+    let model = ModelDescriptor {
+        id: "vl-131k".to_owned(),
+        display_name: "VL 131K".to_owned(),
+        backend: BackendKind::LlamaServerLocal,
+        location: "/models/vl.gguf".to_owned(),
+        gguf: Some(gguf),
+        mmproj_path: Some("/models/mmproj.gguf".to_owned()),
+        supports_reasoning: false,
+        supports_vision: true,
+    };
+
+    let (mut state, _) = AppState::boot();
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
+        Box::new(BootstrapSnapshot {
+            conversations: Vec::new(),
+            models: vec![model],
+            offload_plans: Vec::new(),
+            mmproj_sizes: vec![("vl-131k".to_owned(), mmproj_bytes)],
+            hardware: Some(hw),
+            settings: Default::default(),
+            downloads: Vec::new(),
+            hf_token: None,
+            llama_binary_available: true,
+            prompt_presets: Vec::new(),
+            sampling_profiles: Vec::new(),
+            storage_warning: None,
+        }),
+    )));
+
+    let _ = state.update(UiMessage::ModelGpuLayersChanged {
+        model_id: "vl-131k".to_owned(),
+        n_gpu_layers: 29,
+    });
+    let with_vision = state
+        .offload_plans
+        .get("vl-131k")
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("missing offload plan"))?;
+    assert!(
+        with_vision.fits_entirely_in_vram,
+        "clamped 4096 ctx + 640 MiB mmproj must fit inside 6 GiB free VRAM"
+    );
+    assert!(with_vision.estimated_vram_bytes > 3_000_000_000);
+    assert!(with_vision.estimated_vram_bytes < 4_500_000_000);
+
+    state.models[0].supports_vision = false;
+    let _ = state.update(UiMessage::ModelGpuLayersChanged {
+        model_id: "vl-131k".to_owned(),
+        n_gpu_layers: 29,
+    });
+    let without_vision = state
+        .offload_plans
+        .get("vl-131k")
+        .copied()
+        .ok_or_else(|| anyhow::anyhow!("missing offload plan"))?;
+    assert!(
+        with_vision.estimated_vram_bytes > without_vision.estimated_vram_bytes + 600_000_000,
+        "vision offload estimate must include mmproj overhead"
+    );
     Ok(())
 }

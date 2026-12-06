@@ -20,6 +20,7 @@ pub struct BootstrapSnapshot {
     pub conversations: Vec<Conversation>,
     pub models: Vec<ModelDescriptor>,
     pub offload_plans: Vec<(String, OffloadPlan)>,
+    pub mmproj_sizes: Vec<(String, u64)>,
     pub hardware: Option<HardwareProfile>,
     pub settings: StudioSettings,
     pub downloads: Vec<DownloadJob>,
@@ -27,6 +28,7 @@ pub struct BootstrapSnapshot {
     pub llama_binary_available: bool,
     pub prompt_presets: Vec<SystemPromptPreset>,
     pub sampling_profiles: Vec<SamplingProfile>,
+    pub storage_warning: Option<String>,
 }
 
 #[derive(Clone)]
@@ -115,11 +117,13 @@ pub enum CoordinatorEvent {
     ModelsUpdated {
         models: Vec<ModelDescriptor>,
         offload_plans: Vec<(String, OffloadPlan)>,
+        mmproj_sizes: Vec<(String, u64)>,
         notice: Option<String>,
     },
     ModelRegistered {
         model: ModelDescriptor,
         offload_plan: Option<OffloadPlan>,
+        mmproj_size_bytes: u64,
         notice: String,
     },
     SearchCompleted {

@@ -101,12 +101,18 @@ fn runtime_extras(state: &AppState) -> Element<'_, UiMessage> {
             .text_size(12.5)
             .style(theme::studio_checkbox)
             .on_toggle(UiMessage::SetAutoLoadLastModel),
-        checkbox(state.settings.eject_model_on_exit)
-            .label("Automatically eject model when closing app")
-            .size(16)
-            .text_size(12.5)
-            .style(theme::studio_checkbox)
-            .on_toggle(UiMessage::SetEjectModelOnExit),
+        column![
+            checkbox(state.settings.eject_model_on_exit)
+                .label("Automatically eject model when closing app")
+                .size(16)
+                .text_size(12.5)
+                .style(theme::studio_checkbox)
+                .on_toggle(UiMessage::SetEjectModelOnExit),
+            single_line("Applies on next model load/reload")
+                .size(11)
+                .color(theme::p().text_muted),
+        ]
+        .spacing(2),
     ]
     .spacing(theme::SPACE_MD)
     .into()

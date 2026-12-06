@@ -46,6 +46,7 @@ pub(crate) fn studio_boot() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCom
             conversations: Vec::new(),
             models: sample_models(),
             offload_plans: Vec::new(),
+            mmproj_sizes: Vec::new(),
             hardware: None,
             settings: StudioSettings {
                 auto_load_last_model: true,
@@ -57,6 +58,7 @@ pub(crate) fn studio_boot() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCom
             llama_binary_available: true,
             prompt_presets: SystemPromptPreset::builtin_presets(),
             sampling_profiles: SamplingProfile::builtin_profiles(),
+            storage_warning: None,
         }),
     )));
     (state, rx)

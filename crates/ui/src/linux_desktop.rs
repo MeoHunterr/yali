@@ -1,11 +1,14 @@
-use std::fs;
-use std::io;
+use std::fs::{self, DirBuilder, OpenOptions};
+use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::app_icon::{APP_ID, BRAND_MARK_SVG, encode_png};
 
 const PNG_SIZES: [u32; 5] = [32, 48, 64, 128, 256];
+static TMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 pub fn ensure_xdg_integration() {
     let Some(data_home) = resolve_data_home() else {
@@ -46,7 +49,9 @@ pub(crate) fn ensure_xdg_integration_in(data_home: &Path, exec_path: &str) -> io
         changed = true;
     }
 
-    let canonical_icon_path = data_home.join("yali").join("yali-icon-256.png");
+    let yali_data_dir = data_home.join("yali");
+    ensure_private_yali_dir(&yali_data_dir)?;
+    let canonical_icon_path = yali_data_dir.join("yali-icon-256.png");
     if write_if_changed(&canonical_icon_path, &png_256)? {
         changed = true;
     }
@@ -105,15 +110,71 @@ fn resolve_exec_path() -> Option<String> {
     exe.to_str().map(str::to_owned)
 }
 
-fn write_if_changed(path: &Path, content: &[u8]) -> io::Result<bool> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+fn ensure_private_yali_dir(dir: &Path) -> io::Result<()> {
+    if let Ok(meta) = fs::symlink_metadata(dir)
+        && meta.file_type().is_symlink()
+    {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            format!("refusing to use symlink data directory {}", dir.display()),
+        ));
     }
-    if fs::read(path).ok().as_deref() == Some(content) {
-        return Ok(false);
+    DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let handle = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(dir)?;
+    handle.set_permissions(fs::Permissions::from_mode(0o700))
+}
+
+pub(crate) fn write_if_changed(path: &Path, content: &[u8]) -> io::Result<bool> {
+    let parent = path.parent().ok_or_else(|| {
+        io::Error::new(
+            ErrorKind::InvalidInput,
+            "target path has no parent directory",
+        )
+    })?;
+    fs::create_dir_all(parent)?;
+    if let Ok(meta) = fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                format!("refusing to write through symlink {}", path.display()),
+            ));
+        }
+        if read_nofollow(path).ok().as_deref() == Some(content) {
+            return Ok(false);
+        }
     }
-    fs::write(path, content)?;
+    let seq = TMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".yali-xdg-{}-{seq}.tmp", std::process::id()));
+    let mut file = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o644)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&tmp)?;
+    if let Err(err) = file.write_all(content).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
+    drop(file);
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
+    }
     Ok(true)
+}
+
+fn read_nofollow(path: &Path) -> io::Result<Vec<u8>> {
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)?;
+    Ok(buf)
 }
 
 fn render_desktop_entry(exec_path: &str, icon_value: &str) -> io::Result<String> {
@@ -188,17 +249,40 @@ fn escape_desktop_exec_arg(exec_path: &str) -> String {
 }
 
 fn touch_directory(dir: &Path) {
-    let probe = dir.join(".yali-icon-cache-stamp");
-    if fs::write(&probe, b"").is_ok() {
+    let seq = TMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let probe = dir.join(format!(
+        ".yali-icon-cache-stamp-{}-{seq}",
+        std::process::id()
+    ));
+    let opened = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&probe);
+    if opened.is_ok() {
+        drop(opened);
         let _ = fs::remove_file(&probe);
     }
 }
 
+pub(crate) fn resolve_cache_home_with(get_env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    if let Some(xdg_cache) = get_env("XDG_CACHE_HOME") {
+        let trimmed = xdg_cache.trim();
+        if !trimmed.is_empty() && Path::new(trimmed).is_absolute() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    let home = get_env("HOME")?;
+    let trimmed = home.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(Path::new(trimmed).join(".cache"))
+}
+
 fn refresh_desktop_caches(apps_dir: &Path) {
-    if let Ok(home) = std::env::var("HOME")
-        && !home.trim().is_empty()
-    {
-        let _ = fs::remove_file(Path::new(&home).join(".cache").join("icon-cache.kcache"));
+    if let Some(cache_home) = resolve_cache_home_with(|k| std::env::var(k).ok()) {
+        let _ = fs::remove_file(cache_home.join("icon-cache.kcache"));
     }
     let _ = Command::new("update-desktop-database")
         .arg(apps_dir)
@@ -288,6 +372,10 @@ mod tests {
         assert!(desktop.contains("Exec=/opt/yali/Yali-x86_64.AppImage"));
         assert!(desktop.contains(&format!("Icon={}", canonical_icon.display())));
         assert!(desktop.contains("StartupWMClass=io.github.meohunterr.yali"));
+
+        let yali_mode = std::fs::metadata(root.join("yali"))
+            .map(|m| std::os::unix::fs::PermissionsExt::mode(&m.permissions()) & 0o777);
+        assert_eq!(yali_mode.ok(), Some(0o700));
 
         let _ = std::fs::remove_dir_all(&root);
     }
