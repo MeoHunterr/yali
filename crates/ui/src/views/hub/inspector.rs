@@ -1,15 +1,16 @@
 use iced::widget::{button, column, container, markdown, progress_bar, row, scrollable, text};
 use iced::{Center, Element, Fill, Font};
 use yali_core::{DownloadState, HubModelDetails, QuantOption};
+use yali_hub::RecommendedQuant;
 
-use crate::icons::{Icon, brand_badge, verified_badge};
+use crate::icons::{Icon, brand_badge, icon, verified_badge};
 use crate::message::UiMessage;
 use crate::state::AppState;
 use crate::theme;
 use crate::views::hub::{fit_verdict_style, format_compact_count, format_size_gb};
 use crate::views::widgets::{
     Tone, card_sized, empty_state, hairline_h, icon_button, icon_label_button, section_label,
-    single_line, split_row, tag, wrapped,
+    single_line, split_row, status_pill, tag, wrapped,
 };
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
@@ -136,12 +137,93 @@ fn quant_options<'a>(state: &'a AppState, details: &'a HubModelDetails) -> Eleme
             selected_label == Some(opt.quant_label.as_str()),
         )
     });
-    column![
-        section_label("DOWNLOAD OPTIONS"),
-        column(rows).spacing(2).width(Fill),
+    let mut section = column![section_label("DOWNLOAD OPTIONS")].spacing(theme::SPACE_SM);
+    if let Some(rec) = state.hub.recommended_quant.as_ref() {
+        section = section.push(recommended_hero_card(state, details, rec));
+    }
+    let all_label = text(format!(
+        "ALL QUANTIZATIONS ({})",
+        details.quant_options.len()
+    ))
+    .size(11)
+    .font(theme::SEMIBOLD)
+    .color(theme::p().text_muted);
+    section
+        .push(all_label)
+        .push(column(rows).spacing(2).width(Fill))
+        .into()
+}
+
+fn recommended_hero_card<'a>(
+    state: &'a AppState,
+    details: &'a HubModelDetails,
+    rec: &'a RecommendedQuant,
+) -> Element<'a, UiMessage> {
+    let fit = fit_verdict_style(rec.fit_verdict);
+    let heading = match rec.gpu_name.as_deref() {
+        Some(gpu) if !gpu.trim().is_empty() => format!("Recommended for your GPU ({gpu})"),
+        _ => "Recommended for your system".to_owned(),
+    };
+    let title_row = split_row(
+        row![
+            icon(Icon::Sparkles, 14.0, theme::p().accent),
+            wrapped(heading)
+                .size(12.5)
+                .font(theme::SEMIBOLD)
+                .color(theme::p().text),
+        ]
+        .spacing(6)
+        .align_y(Center),
+        status_pill(rec.fit_badge.as_str(), fit.tint),
+    );
+    let matched_opt = details
+        .quant_options
+        .iter()
+        .find(|q| q.quant_label == rec.quant_label);
+    let cta = quant_action(state, &details.summary.repo_id, &rec.quant_label, true);
+    container(
+        column![
+            title_row,
+            split_row(recommended_meta_row(rec, matched_opt), cta),
+            wrapped(&rec.reason)
+                .size(12)
+                .color(theme::p().text_secondary),
+        ]
+        .spacing(theme::SPACE_SM),
+    )
+    .width(Fill)
+    .padding(theme::SPACE_MD)
+    .style(theme::active_row)
+    .into()
+}
+
+fn recommended_meta_row<'a>(
+    rec: &'a RecommendedQuant,
+    matched_opt: Option<&'a QuantOption>,
+) -> Element<'a, UiMessage> {
+    let mut meta = row![
+        single_line(&rec.quant_label)
+            .size(14)
+            .font(Font::MONOSPACE)
+            .color(theme::p().text),
+        single_line(format_size_gb(rec.total_bytes))
+            .size(12)
+            .color(theme::p().text_secondary),
     ]
     .spacing(theme::SPACE_SM)
-    .into()
+    .align_y(Center);
+    if let Some(opt) = matched_opt {
+        if opt.primary_and_shard_files.len() > 1 {
+            meta = meta.push(tag(
+                format!("{} shards", opt.primary_and_shard_files.len()),
+                theme::p().text_muted,
+            ));
+        }
+        if opt.mmproj_file.is_some() {
+            meta = meta.push(tag("mmproj", theme::p().text_secondary));
+        }
+    }
+    meta.wrap().into()
 }
 
 fn quant_row<'a>(
@@ -183,16 +265,30 @@ fn quant_row<'a>(
         .style(theme::list_item_button(is_selected))
         .on_press(UiMessage::HubSelectQuant(opt.quant_label.clone()));
 
-    split_row(select, quant_action(state, repo_id, &opt.quant_label))
+    split_row(
+        select,
+        quant_action(state, repo_id, &opt.quant_label, false),
+    )
 }
 
-fn quant_action(state: &AppState, repo_id: &str, quant_label: &str) -> Element<'static, UiMessage> {
+fn quant_action(
+    state: &AppState,
+    repo_id: &str,
+    quant_label: &str,
+    prominent: bool,
+) -> Element<'static, UiMessage> {
+    let download_tone = if prominent {
+        Tone::Primary
+    } else {
+        Tone::Subtle
+    };
+    let use_label = if prominent { "Use in chat" } else { "Use" };
     let download = UiMessage::HubStartDownload {
         repo_id: repo_id.to_owned(),
         quant_label: quant_label.to_owned(),
     };
     let Some(job) = state.hub.download_for(repo_id, quant_label) else {
-        return icon_label_button(Icon::Download, "Download", Tone::Subtle, Some(download));
+        return icon_label_button(Icon::Download, "Download", download_tone, Some(download));
     };
     match job.state {
         DownloadState::Completed => {
@@ -200,12 +296,12 @@ fn quant_action(state: &AppState, repo_id: &str, quant_label: &str) -> Element<'
             if state.models.iter().any(|m| m.id == model_id) {
                 icon_label_button(
                     Icon::Chat,
-                    "Use",
+                    use_label,
                     Tone::Primary,
                     Some(UiMessage::OpenDownloadedInChat(model_id)),
                 )
             } else {
-                icon_label_button(Icon::Download, "Download", Tone::Subtle, Some(download))
+                icon_label_button(Icon::Download, "Download", download_tone, Some(download))
             }
         }
         DownloadState::Queued | DownloadState::Downloading | DownloadState::Verifying => {
@@ -219,11 +315,11 @@ fn quant_action(state: &AppState, repo_id: &str, quant_label: &str) -> Element<'
         DownloadState::Paused | DownloadState::Failed => icon_label_button(
             Icon::Play,
             "Resume",
-            Tone::Subtle,
+            download_tone,
             Some(UiMessage::ResumeDownload(job.id.clone())),
         ),
         DownloadState::Cancelled => {
-            icon_label_button(Icon::Download, "Download", Tone::Subtle, Some(download))
+            icon_label_button(Icon::Download, "Download", download_tone, Some(download))
         }
     }
 }

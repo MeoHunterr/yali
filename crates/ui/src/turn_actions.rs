@@ -1,10 +1,11 @@
 use yali_core::{
-    ChatMessage, Conversation, ConversationId, ExportFormat, ImageAttachment, InferenceRequest,
-    MessageId, ModelDescriptor, RequestId, Role,
+    ChatMessage, Conversation, ConversationId, ImageAttachment, InferenceRequest, MessageId,
+    ModelDescriptor, RequestId, Role,
 };
 
 use crate::message::{CoordinatorCommand, UiMessage};
 use crate::state::{ActiveStream, AppState, now_unix_ms};
+use crate::title_summary::{is_default_chat_title, summarize_title};
 
 impl AppState {
     pub(crate) fn handle_turn_action_message(&mut self, msg: UiMessage) -> bool {
@@ -28,6 +29,7 @@ impl AppState {
             UiMessage::ConfirmEditAndRegenerate => self.edit_and_regenerate(false),
             UiMessage::ForkEditAndRegenerate => self.edit_and_regenerate(true),
             UiMessage::RegenerateResponse(asst_id) => self.regenerate_assistant_turn(asst_id),
+            UiMessage::ContinueResponse(asst_id) => self.continue_assistant_turn(asst_id),
             UiMessage::ForkConversationHere(msg_id) => self.fork_conversation_here(msg_id),
             UiMessage::ExportConversation(format) => self.export_active_conversation(format),
             _ => return false,
@@ -35,7 +37,7 @@ impl AppState {
         true
     }
 
-    fn require_selected_model(&mut self) -> Option<ModelDescriptor> {
+    pub(crate) fn require_selected_model(&mut self) -> Option<ModelDescriptor> {
         let model = self
             .active_model_id
             .as_deref()
@@ -69,7 +71,7 @@ impl AppState {
         };
         let Some((conv_for_storage, history, params)) = self.truncate_and_append_user(
             &target_conv_id,
-            (!fork_first).then_some(&target_msg_id),
+            (!fork_first).then_some((&target_msg_id, true)),
             &model.id,
             edited_text,
             existing_images,
@@ -161,10 +163,10 @@ impl AppState {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn truncate_and_append_user(
+    pub(crate) fn truncate_and_append_user(
         &mut self,
         conv_id: &ConversationId,
-        truncate_from: Option<&MessageId>,
+        truncate_from: Option<(&MessageId, bool)>,
         model_id: &str,
         content: String,
         images: Vec<ImageAttachment>,
@@ -174,8 +176,11 @@ impl AppState {
     ) -> Option<(Conversation, Vec<ChatMessage>, yali_core::GenerationParams)> {
         let idx = self.conversations.iter().position(|c| &c.id == conv_id)?;
         let mut conv = self.conversations.remove(idx);
-        if let Some(pivot) = truncate_from {
-            let _ = conv.truncate_from(pivot, true);
+        if let Some((pivot, inclusive)) = truncate_from {
+            let _ = conv.truncate_from(pivot, inclusive);
+        }
+        if conv.messages.is_empty() && is_default_chat_title(&conv.title) {
+            conv.title = summarize_title(&content);
         }
         conv.model_id = Some(model_id.to_owned());
         conv.updated_at_unix_ms = now.max(conv.created_at_unix_ms);
@@ -210,7 +215,7 @@ impl AppState {
         Some((conv_for_storage, history, params))
     }
 
-    fn regenerate_assistant_turn(&mut self, asst_msg_id: MessageId) {
+    pub(crate) fn regenerate_assistant_turn(&mut self, asst_msg_id: MessageId) {
         if self.is_streaming() {
             return;
         }
@@ -293,43 +298,6 @@ impl AppState {
                 offload_plan,
             }),
             sync_messages,
-        });
-    }
-
-    fn fork_conversation_here(&mut self, up_to_msg_id: MessageId) {
-        let Some(active_id) = self.active_conversation_id.clone() else {
-            return;
-        };
-        let Ok(new_id) = ConversationId::new(self.next_unique_token("conv")) else {
-            return;
-        };
-        let Some(src) = self.conversations.iter().find(|c| c.id == active_id) else {
-            return;
-        };
-        let Ok(forked) = src.fork_up_to(&up_to_msg_id, new_id.clone(), None, now_unix_ms()) else {
-            return;
-        };
-        let msg_count = forked.messages.len();
-        let title = forked.title.clone();
-        let params = forked.params.clone();
-        self.conversations.insert(0, forked.clone());
-        self.active_conversation_id = Some(new_id);
-        self.studio.editing_message_id = None;
-        self.studio.sync_inputs_from_params(&params);
-        self.rebuild_active_entries();
-        self.show_notice(format!("Forked '{title}' ({msg_count} messages)"));
-        self.dispatch(CoordinatorCommand::SaveConversation(forked));
-    }
-
-    fn export_active_conversation(&mut self, format: ExportFormat) {
-        let Some(conv) = self.active_conversation().cloned() else {
-            self.show_error("Select a conversation to export.");
-            return;
-        };
-        self.clear_toast();
-        self.dispatch(CoordinatorCommand::ExportConversation {
-            conversation: Box::new(conv),
-            format,
         });
     }
 }

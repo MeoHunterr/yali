@@ -42,6 +42,23 @@ impl CoordinatorWorker {
                 .await
             }
             CoordinatorCommand::ShutdownForExit => self.shutdown_for_exit(output).await,
+            CoordinatorCommand::ResyncLibraryModels => self.resync_library_models(output).await,
+            CoordinatorCommand::ScanModelsFolder {
+                root_dir,
+                context_length,
+            } => {
+                self.scan_models_folder(root_dir, context_length, output)
+                    .await
+            }
+            CoordinatorCommand::HandleDroppedGguf {
+                path,
+                active_model_id,
+                context_length,
+            } => {
+                self.handle_dropped_gguf(path, active_model_id, context_length, output)
+                    .await
+            }
+            CoordinatorCommand::PasteClipboardImage => self.paste_clipboard_image(output).await,
             other => self.execute_studio_command(other, output).await,
         }
     }

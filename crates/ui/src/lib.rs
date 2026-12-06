@@ -3,17 +3,22 @@ pub mod brand_icons;
 pub mod chat_types;
 pub mod coordinator;
 mod coordinator_bootstrap;
+pub mod coordinator_clipboard;
 mod coordinator_export;
 mod coordinator_hub;
 mod coordinator_lifecycle;
 mod coordinator_mmproj;
+mod coordinator_model_meta;
 mod coordinator_models;
 mod coordinator_ops;
 mod coordinator_picker;
+pub mod coordinator_resync;
+pub mod coordinator_scan;
 pub mod coordinator_server;
 mod coordinator_signal;
 mod coordinator_studio;
 mod coordinator_turns;
+mod drop_paste;
 mod events_state;
 mod hub_actions;
 pub mod hub_state;
@@ -34,8 +39,10 @@ mod stream_state;
 mod studio_sampling;
 pub mod studio_state;
 pub mod theme;
+pub mod title_summary;
 mod transitions;
 mod turn_actions;
+mod turn_branching;
 pub mod views;
 
 #[cfg(test)]
@@ -48,6 +55,8 @@ mod hub_sync_tests;
 mod layout_state_tests;
 #[cfg(test)]
 mod mmproj_modality_tests;
+#[cfg(test)]
+mod p25_ergonomics_tests;
 #[cfg(test)]
 mod security_ui_tests;
 #[cfg(test)]

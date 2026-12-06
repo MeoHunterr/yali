@@ -7,16 +7,16 @@ use iced::Subscription;
 use tokio::sync::{Notify, mpsc};
 use yali_backend::{MpscEventSink, UnifiedInferenceProvider};
 use yali_core::{
-    BackendKind, CancellationToken, CoreError, HardwareProbe, HardwareProfile, InferenceProvider,
-    OffloadPlan, RequestId, StreamEvent,
+    CancellationToken, CoreError, HardwareProbe, HardwareProfile, InferenceProvider, OffloadPlan,
+    RequestId, StreamEvent,
 };
 use yali_hardware::SystemHardwareProbe;
 use yali_hub::{DownloadManager, HubClient};
 use yali_storage::SqliteRepository;
 
 use crate::coordinator_bootstrap::{
-    build_bootstrap_snapshot, build_provider, load_bootstrap_presets, load_bootstrap_repo_data,
-    open_repository, seed_missing_offloads,
+    build_bootstrap_snapshot, init_bootstrap_provider, load_bootstrap_presets,
+    load_bootstrap_repo_data, open_repository, reconcile_and_seed_models,
 };
 use crate::coordinator_hub::{init_hub_services, spawn_download_event_bridge};
 use crate::coordinator_server::{ServerRuntime, init_server_runtime};
@@ -117,8 +117,7 @@ impl CoordinatorWorker {
             .await
             .ok()
             .and_then(Result::ok);
-        seed_missing_offloads(&mut data, hardware.as_ref()).await;
-
+        reconcile_and_seed_models(&repo, &mut data, hardware.as_ref()).await;
         let (hub_client, download_manager) =
             init_hub_services(&repo, data.hf_token.clone()).map_err(|e| e.to_string())?;
         let downloads = download_manager
@@ -130,12 +129,7 @@ impl CoordinatorWorker {
             hub_events_tx.clone(),
             hardware.clone(),
         );
-        let unified = build_provider(&data.settings).map_err(|e| e.to_string())?;
-        let _ = unified.llama_manager().try_adopt_warm().await;
-        let llama_ok = unified
-            .health_check_for(BackendKind::LlamaServerLocal)
-            .await
-            .is_ok();
+        let (unified, llama_ok) = init_bootstrap_provider(&data.settings).await?;
         let server_rt = init_server_runtime(&repo, &data.offload_plans, hub_events_tx.clone())
             .map_err(|e| e.to_string())?;
         let (prompt_presets, sampling_profiles) = load_bootstrap_presets(&repo).await;

@@ -1,11 +1,13 @@
+use std::path::PathBuf;
+
 use iced::widget::{markdown, text_editor};
 use tokio::sync::mpsc;
 use yali_core::{
     ApiRequestLog, ApiServerStatus, AppCommand, BackendKind, ChatMessage, Conversation,
     ConversationId, DownloadId, DownloadJob, EngineBackend, EngineInstallProgress, ExportFormat,
-    HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery, InferenceRequest, MessageId,
-    ModelCapability, ModelDescriptor, OffloadPlan, PendingAttachment, QuantOption, SamplingProfile,
-    StreamEvent, SystemPromptPreset, ThemeMode,
+    HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery, ImageAttachment,
+    InferenceRequest, MessageId, ModelCapability, ModelDescriptor, OffloadPlan, PendingAttachment,
+    QuantOption, SamplingProfile, StreamEvent, SystemPromptPreset, ThemeMode,
 };
 
 pub use crate::chat_types::PendingConfirm;
@@ -107,6 +109,17 @@ pub enum CoordinatorCommand {
         target: FilePickerTarget,
         initial_dir: Option<String>,
     },
+    ResyncLibraryModels,
+    ScanModelsFolder {
+        root_dir: String,
+        context_length: u32,
+    },
+    HandleDroppedGguf {
+        path: String,
+        active_model_id: Option<String>,
+        context_length: u32,
+    },
+    PasteClipboardImage,
 }
 
 #[derive(Debug, Clone)]
@@ -158,6 +171,7 @@ pub enum CoordinatorEvent {
         notice: String,
     },
     AttachmentLoaded(PendingAttachment),
+    ClipboardImageLoaded(ImageAttachment),
     ConversationExported {
         path: String,
         format: ExportFormat,
@@ -194,6 +208,7 @@ pub enum UiMessage {
     ConfirmEditAndRegenerate,
     ForkEditAndRegenerate,
     RegenerateResponse(MessageId),
+    ContinueResponse(MessageId),
     ForkConversationHere(MessageId),
     ExportConversation(ExportFormat),
     RequestConfirm(PendingConfirm),
@@ -251,6 +266,10 @@ pub enum UiMessage {
     RemoveAttachment(usize),
     MarkdownLinkClicked(markdown::Uri),
     ComposerAction(text_editor::Action),
+    ComposerPaste,
+    ClipboardTextRead(Option<String>),
+    FileDropped(PathBuf),
+    ResyncLibraryModels,
     SubmitPrompt,
     CancelStream,
     SelectActiveModel(ModelChoice),

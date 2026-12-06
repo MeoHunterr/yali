@@ -3,6 +3,7 @@ use iced::widget::{button, column, container, row, text, text_editor, tooltip};
 use iced::{Center, Element, Fill, Font, Length};
 use yali_core::{ContextLevel, PendingAttachment};
 
+use crate::drop_paste::format_attachment_bytes;
 use crate::icons::{Icon, icon};
 use crate::layout_state::shortcut_message;
 use crate::message::{ActiveView, FilePickerTarget, PromptPresetChoice, UiMessage};
@@ -81,9 +82,11 @@ fn attachment_chips(state: &AppState) -> Element<'_, UiMessage> {
         .iter()
         .enumerate()
         .map(|(idx, att)| {
-            let (kind, label) = match att {
-                PendingAttachment::Text(t) => (Icon::Code, t.filename.as_str()),
-                PendingAttachment::Image(i) => (Icon::Eye, i.filename.as_str()),
+            let (kind, label, bytes) = match att {
+                PendingAttachment::Text(t) => (Icon::Code, t.filename.as_str(), t.content.len()),
+                PendingAttachment::Image(i) => {
+                    (Icon::Eye, i.filename.as_str(), i.estimated_decoded_bytes())
+                }
             };
             container(
                 row![
@@ -91,6 +94,10 @@ fn attachment_chips(state: &AppState) -> Element<'_, UiMessage> {
                     single_line(truncate(label, 24))
                         .size(11.5)
                         .color(theme::p().text),
+                    single_line(format_attachment_bytes(bytes))
+                        .size(10.5)
+                        .font(Font::MONOSPACE)
+                        .color(theme::p().text_muted),
                     button(icon(Icon::XClose, 11.0, theme::p().text_muted))
                         .padding(3)
                         .style(theme::ghost_button)
@@ -267,13 +274,16 @@ fn composer_key_binding(
     }
     if (key_press.modifiers.command() || key_press.modifiers.control())
         && !key_press.modifiers.alt()
-        && let Some(message) = shortcut_message(
-            key_press.key.to_latin(key_press.physical_key),
-            key_press.modifiers.shift(),
-            ActiveView::Chat,
-        )
     {
-        return Some(text_editor::Binding::Custom(message));
+        let latin = key_press.key.to_latin(key_press.physical_key);
+        if !key_press.modifiers.shift() && matches!(latin, Some('v' | 'V')) {
+            return Some(text_editor::Binding::Custom(UiMessage::ComposerPaste));
+        }
+        if let Some(message) =
+            shortcut_message(latin, key_press.modifiers.shift(), ActiveView::Chat)
+        {
+            return Some(text_editor::Binding::Custom(message));
+        }
     }
     match key_press.key.as_ref() {
         Key::Named(Named::Escape) if is_streaming => {

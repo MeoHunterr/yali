@@ -52,6 +52,7 @@ pub enum FilePickerTarget {
     GgufMmproj,
     ModelMmproj { model_id: String },
     ModelsDirectory,
+    ScanModelsFolder,
     LlamaBinary,
     ChatAttachment { allow_images: bool },
 }

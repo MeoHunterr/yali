@@ -26,6 +26,16 @@ impl AppState {
                 });
             }
             FilePickerTarget::ModelsDirectory => self.default_models_dir_input = path,
+            FilePickerTarget::ScanModelsFolder => {
+                let context_length = self
+                    .active_conversation()
+                    .map_or(4096, |c| c.params.context_length);
+                self.clear_toast();
+                self.dispatch(CoordinatorCommand::ScanModelsFolder {
+                    root_dir: path,
+                    context_length,
+                });
+            }
             FilePickerTarget::LlamaBinary => self.llama_binary_input = path,
             FilePickerTarget::ChatAttachment { .. } => {
                 if self.studio.pending_attachments.len() >= yali_core::MAX_ATTACHMENTS_PER_TURN {
@@ -64,8 +74,10 @@ impl AppState {
                         .or_else(|| parent_dir_of(&m.location))
                 })
                 .or_else(|| non_empty_trimmed(&self.settings.default_models_dir)),
-            FilePickerTarget::ModelsDirectory => non_empty_trimmed(&self.default_models_dir_input)
-                .or_else(|| non_empty_trimmed(&self.settings.default_models_dir)),
+            FilePickerTarget::ModelsDirectory | FilePickerTarget::ScanModelsFolder => {
+                non_empty_trimmed(&self.default_models_dir_input)
+                    .or_else(|| non_empty_trimmed(&self.settings.default_models_dir))
+            }
             FilePickerTarget::LlamaBinary => parent_dir_of(&self.llama_binary_input),
             FilePickerTarget::ChatAttachment { .. } => None,
         };
@@ -129,6 +141,10 @@ impl AppState {
                         m.supports_vision = false;
                     }
                 });
+            }
+            UiMessage::ResyncLibraryModels => {
+                self.clear_toast();
+                self.dispatch(CoordinatorCommand::ResyncLibraryModels);
             }
             UiMessage::SetAutoLoadLastModel(enabled) => {
                 self.settings.auto_load_last_model = enabled;

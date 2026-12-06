@@ -15,15 +15,32 @@ use crate::views::widgets::{
 };
 
 pub(crate) fn installed_models(state: &AppState) -> Element<'_, UiMessage> {
-    let count = Some(count_pill(state.models.len().to_string()));
+    let header_actions = row![
+        count_pill(state.models.len().to_string()),
+        icon_label_button(
+            Icon::Folder,
+            "Scan folder…",
+            Tone::Subtle,
+            Some(UiMessage::OpenFilePicker(
+                FilePickerTarget::ScanModelsFolder
+            )),
+        ),
+        icon_button(
+            Icon::Refresh,
+            "Re-scan local models & metadata",
+            Some(UiMessage::ResyncLibraryModels),
+        ),
+    ]
+    .spacing(theme::SPACE_SM)
+    .align_y(Center);
     if state.models.is_empty() {
         return card(
             "Installed Models",
-            count,
+            Some(header_actions.into()),
             empty_state(
                 Icon::Folder,
                 "No models yet",
-                "Download a GGUF from Model Search, register a local file below, or connect an Ollama / OpenAI endpoint in Settings.",
+                "Download a GGUF from Model Search, scan a folder, register a local file below, or connect Ollama / OpenAI in Settings.",
             ),
         );
     }
@@ -34,7 +51,7 @@ pub(crate) fn installed_models(state: &AppState) -> Element<'_, UiMessage> {
         }
         rows = rows.push(model_row(state, model));
     }
-    card("Installed Models", count, rows)
+    card("Installed Models", Some(header_actions.into()), rows)
 }
 
 fn model_row<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<'a, UiMessage> {

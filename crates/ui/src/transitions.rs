@@ -7,6 +7,7 @@ use yali_core::{
 
 use crate::message::{ActiveView, CoordinatorCommand};
 use crate::state::{AppState, MessageEntry, now_unix_ms};
+use crate::title_summary::{is_default_chat_title, summarize_title};
 
 impl AppState {
     pub(crate) fn create_new_chat(&mut self) {
@@ -212,7 +213,7 @@ impl AppState {
     ) -> Option<(Conversation, GenerationParams, Vec<ChatMessage>)> {
         let idx = self.conversations.iter().position(|c| &c.id == conv_id)?;
         let mut conv = self.conversations.remove(idx);
-        if conv.messages.is_empty() && conv.title == "New Chat" {
+        if conv.messages.is_empty() && is_default_chat_title(&conv.title) {
             conv.title = summarize_title(title_seed);
         }
         conv.model_id = Some(model_id.to_owned());
@@ -278,17 +279,4 @@ fn split_pending_attachments(
         }
     }
     (texts, images)
-}
-
-fn summarize_title(prompt: &str) -> String {
-    let first_line = prompt.lines().next().unwrap_or("New Chat").trim();
-    let mut out: String = first_line.chars().take(42).collect();
-    if first_line.chars().count() > 42 {
-        out.push('…');
-    }
-    if out.is_empty() {
-        "New Chat".to_owned()
-    } else {
-        out
-    }
 }

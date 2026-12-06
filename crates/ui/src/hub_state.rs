@@ -5,7 +5,10 @@ use yali_core::{
     DownloadJob, DownloadState, FitVerdict, HardwareProfile, HubModelDetails, HubModelSummary,
     HubSearchQuery, HubSortOrder, ModelCapability, QuantOption,
 };
-use yali_hub::{estimate_summary_q4_bytes, recommend_models_for_hardware};
+use yali_hub::{
+    RecommendedQuant, estimate_summary_q4_bytes, recommend_models_for_hardware,
+    recommend_quant_for_hardware,
+};
 
 use crate::message::LibraryTab;
 
@@ -37,6 +40,7 @@ pub struct HubState {
     pub selected_repo_id: Option<String>,
     pub selected_details: Option<HubModelDetails>,
     pub selected_quant_label: Option<String>,
+    pub recommended_quant: Option<RecommendedQuant>,
     pub readme_markdown: Option<markdown::Content>,
     pub details_loading: bool,
     pub downloads: Vec<DownloadJob>,
@@ -110,6 +114,14 @@ impl HubState {
             verified_indices,
             community_indices,
         };
+        self.refresh_recommended_quant(hardware);
+    }
+
+    pub fn refresh_recommended_quant(&mut self, hardware: Option<&HardwareProfile>) {
+        self.recommended_quant = self
+            .selected_details
+            .as_ref()
+            .and_then(|d| recommend_quant_for_hardware(&d.quant_options, hardware));
     }
 
     pub fn cached_visible_results(&self) -> Vec<&HubModelSummary> {

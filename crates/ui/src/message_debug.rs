@@ -138,6 +138,16 @@ fn fmt_studio_command(cmd: &CoordinatorCommand, f: &mut fmt::Formatter<'_>) -> f
             .debug_struct("OpenFilePicker")
             .field("target", target)
             .finish(),
+        CoordinatorCommand::ResyncLibraryModels => f.write_str("ResyncLibraryModels"),
+        CoordinatorCommand::ScanModelsFolder { root_dir, .. } => f
+            .debug_struct("ScanModelsFolder")
+            .field("root_dir", root_dir)
+            .finish(),
+        CoordinatorCommand::HandleDroppedGguf { path, .. } => f
+            .debug_struct("HandleDroppedGguf")
+            .field("path", path)
+            .finish(),
+        CoordinatorCommand::PasteClipboardImage => f.write_str("PasteClipboardImage"),
         _ => Ok(()),
     }
 }

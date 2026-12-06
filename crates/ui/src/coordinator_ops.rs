@@ -188,6 +188,9 @@ impl CoordinatorWorker {
             MessageId::new(format!("msg-user-{now}-{req_seq}")).map_err(|e| e.to_string())?;
         let asst_msg_id =
             MessageId::new(format!("msg-asst-{now}-{req_seq}")).map_err(|e| e.to_string())?;
+        if conv.messages.is_empty() && crate::title_summary::is_default_chat_title(&conv.title) {
+            conv.title = crate::title_summary::summarize_title(&content);
+        }
         conv.messages.push(ChatMessage {
             id: user_msg_id,
             conversation_id: conversation_id.clone(),

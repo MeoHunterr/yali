@@ -56,6 +56,15 @@ impl AppState {
                 }
                 Task::none()
             }
+            UiMessage::ComposerPaste => iced::clipboard::read().map(UiMessage::ClipboardTextRead),
+            UiMessage::ClipboardTextRead(text) => {
+                self.handle_clipboard_text_read(text);
+                Task::none()
+            }
+            UiMessage::FileDropped(path) => {
+                self.handle_file_dropped(path);
+                Task::none()
+            }
             UiMessage::SubmitPrompt => {
                 if self.has_blocking_overlay() {
                     return Task::none();

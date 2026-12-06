@@ -239,12 +239,22 @@ impl AppState {
                 }
             }
             CoordinatorEvent::HubModelDetailsLoaded(details) => {
-                let preferred = pick_default_quant(&details.quant_options);
                 self.hub.selected_repo_id = Some(details.summary.repo_id.clone());
-                self.hub.selected_quant_label = preferred;
                 self.hub.readme_markdown = (!details.readme_markdown.trim().is_empty())
                     .then(|| markdown::Content::parse(&details.readme_markdown));
                 self.hub.selected_details = Some(*details);
+                self.hub.refresh_recommended_quant(self.hardware.as_ref());
+                self.hub.selected_quant_label = self
+                    .hub
+                    .recommended_quant
+                    .as_ref()
+                    .map(|r| r.quant_label.clone())
+                    .or_else(|| {
+                        self.hub
+                            .selected_details
+                            .as_ref()
+                            .and_then(|d| pick_default_quant(&d.quant_options))
+                    });
                 self.hub.details_loading = false;
             }
             CoordinatorEvent::DownloadUpdated(job) => {

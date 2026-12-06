@@ -90,6 +90,21 @@ pub(crate) async fn inspect_explicit_mmproj(raw: &str) -> Result<DetectedMmproj,
     })
 }
 
+pub(crate) async fn collect_mmproj_sizes(
+    models: &[yali_core::ModelDescriptor],
+) -> Vec<(String, u64)> {
+    let mut out = Vec::new();
+    for model in models {
+        if let Some(path) = model.mmproj_path.as_deref() {
+            let bytes = mmproj_file_size_if_present(Some(path)).await;
+            if bytes > 0 {
+                out.push((model.id.clone(), bytes));
+            }
+        }
+    }
+    out
+}
+
 pub(crate) async fn mmproj_file_size_if_present(path: Option<&str>) -> u64 {
     let Some(raw) = path.map(str::trim).filter(|s| !s.is_empty()) else {
         return 0;

@@ -175,7 +175,18 @@ impl AppState {
             _ => None,
         });
         let close_sub = iced::window::close_requests().map(|_| UiMessage::WindowCloseRequested);
-        Subscription::batch([coordinator::subscription(), keyboard_sub, close_sub])
+        let drop_sub = iced::event::listen_with(|event, _status, _id| match event {
+            iced::Event::Window(iced::window::Event::FileDropped(path)) => {
+                Some(UiMessage::FileDropped(path))
+            }
+            _ => None,
+        });
+        Subscription::batch([
+            coordinator::subscription(),
+            keyboard_sub,
+            close_sub,
+            drop_sub,
+        ])
     }
 
     pub fn is_streaming(&self) -> bool {

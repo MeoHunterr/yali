@@ -30,6 +30,7 @@ impl CoordinatorWorker {
                         | FilePickerTarget::GgufMmproj
                         | FilePickerTarget::ModelMmproj { .. }
                         | FilePickerTarget::ModelsDirectory
+                        | FilePickerTarget::ScanModelsFolder
                 )
                 .then_some(fallback_dir)
             });
@@ -66,6 +67,11 @@ async fn run_native_picker(
             .map(|h| h.path().to_path_buf()),
         FilePickerTarget::ModelsDirectory => dialog
             .set_title("Select Default Models Directory")
+            .pick_folder()
+            .await
+            .map(|h| h.path().to_path_buf()),
+        FilePickerTarget::ScanModelsFolder => dialog
+            .set_title("Scan Folder for GGUF Models")
             .pick_folder()
             .await
             .map(|h| h.path().to_path_buf()),

@@ -18,7 +18,7 @@ use yali_hardware::plan_offload_with_mmproj;
 use yali_storage::SqliteRepository;
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
-use crate::coordinator_mmproj::mmproj_file_size_if_present;
+use crate::coordinator_mmproj::collect_mmproj_sizes;
 use crate::coordinator_signal::spawn_os_signal_handler;
 #[cfg(test)]
 pub(crate) use crate::coordinator_signal::trigger_graceful_shutdown;
@@ -178,17 +178,19 @@ pub(crate) fn build_bootstrap_snapshot(
     (snapshot, data.settings, data.offload_plans)
 }
 
-pub(crate) async fn collect_mmproj_sizes(models: &[ModelDescriptor]) -> Vec<(String, u64)> {
-    let mut out = Vec::new();
-    for model in models {
-        if let Some(path) = model.mmproj_path.as_deref() {
-            let bytes = mmproj_file_size_if_present(Some(path)).await;
-            if bytes > 0 {
-                out.push((model.id.clone(), bytes));
-            }
-        }
-    }
-    out
+pub(crate) async fn reconcile_and_seed_models(
+    repo: &SqliteRepository,
+    data: &mut BootstrapRepoData,
+    hardware: Option<&HardwareProfile>,
+) {
+    let _ = crate::coordinator_resync::resync_registered_models(
+        repo,
+        &mut data.models,
+        &mut data.offload_plans,
+        hardware,
+    )
+    .await;
+    seed_missing_offloads(data, hardware).await;
 }
 
 pub(crate) async fn seed_missing_offloads(
@@ -275,6 +277,18 @@ pub(crate) fn build_remote_endpoints(
         openai = openai.with_api_key(key);
     }
     (EndpointConfig::new(&settings.ollama_url), openai)
+}
+
+pub(crate) async fn init_bootstrap_provider(
+    settings: &StudioSettings,
+) -> Result<(UnifiedInferenceProvider, bool), String> {
+    let unified = build_provider(settings).map_err(|e| e.to_string())?;
+    let _ = unified.llama_manager().try_adopt_warm().await;
+    let llama_ok = unified
+        .health_check_for(BackendKind::LlamaServerLocal)
+        .await
+        .is_ok();
+    Ok((unified, llama_ok))
 }
 
 pub(crate) fn build_provider(

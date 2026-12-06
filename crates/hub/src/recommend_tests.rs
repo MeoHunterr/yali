@@ -208,3 +208,135 @@ async fn live_browse_fetches_trending_and_query_prioritizes_verified_first()
     assert!(!queried[2].is_verified);
     Ok(())
 }
+
+fn mock_quant(
+    label: &str,
+    size_gib: f64,
+    verdict: yali_core::FitVerdict,
+    est_vram: u64,
+) -> yali_core::QuantOption {
+    let total_bytes = (size_gib * 1024.0 * 1024.0 * 1024.0) as u64;
+    yali_core::QuantOption {
+        quant_label: label.to_owned(),
+        primary_and_shard_files: vec![yali_core::QuantFile {
+            filename: format!("model-{label}.gguf"),
+            size_bytes: total_bytes,
+            sha256: None,
+        }],
+        mmproj_file: None,
+        total_bytes,
+        sha256_hashes: std::collections::BTreeMap::new(),
+        fit_verdict: verdict,
+        estimated_vram_bytes: est_vram,
+    }
+}
+
+#[test]
+fn recommend_quant_picks_highest_quality_full_vram_for_rtx_3070_8gb() {
+    let rtx_3070 = HardwareProfile {
+        total_system_ram_bytes: 32 * 1024 * 1024 * 1024,
+        available_system_ram_bytes: 24 * 1024 * 1024 * 1024,
+        cpu_cores: 8,
+        gpus: vec![GpuDevice {
+            index: 0,
+            name: "NVIDIA GeForce RTX 3070".to_owned(),
+            vendor: GpuVendor::Nvidia,
+            total_vram_bytes: 8 * 1024 * 1024 * 1024,
+            free_vram_bytes: 7_500_000_000,
+        }],
+    };
+    let options_7b = vec![
+        mock_quant(
+            "IQ2_XXS",
+            2.4,
+            yali_core::FitVerdict::FitsInVram,
+            3_000_000_000,
+        ),
+        mock_quant(
+            "Q4_K_M",
+            4.6,
+            yali_core::FitVerdict::FitsInVram,
+            5_400_000_000,
+        ),
+        mock_quant(
+            "Q5_K_M",
+            5.4,
+            yali_core::FitVerdict::FitsInVram,
+            6_200_000_000,
+        ),
+        mock_quant(
+            "Q6_K",
+            6.2,
+            yali_core::FitVerdict::FitsInVram,
+            6_900_000_000,
+        ),
+        mock_quant(
+            "Q8_0",
+            8.1,
+            yali_core::FitVerdict::PartialGpuOffload,
+            7_000_000_000,
+        ),
+        mock_quant("F16", 15.2, yali_core::FitVerdict::FitsInSystemRam, 0),
+    ];
+    let rec = crate::recommend_quant_for_hardware(&options_7b, Some(&rtx_3070));
+    assert!(rec.is_some());
+    let rec = rec.unwrap_or_else(|| unreachable!());
+    assert_eq!(rec.quant_label, "Q6_K");
+    assert_eq!(rec.fit_verdict, yali_core::FitVerdict::FitsInVram);
+    assert_eq!(rec.fit_badge, "Full GPU offload");
+    assert_eq!(rec.gpu_name.as_deref(), Some("NVIDIA GeForce RTX 3070"));
+
+    let options_small = vec![
+        mock_quant(
+            "Q4_K_M",
+            1.8,
+            yali_core::FitVerdict::FitsInVram,
+            2_300_000_000,
+        ),
+        mock_quant(
+            "Q8_0",
+            3.1,
+            yali_core::FitVerdict::FitsInVram,
+            3_800_000_000,
+        ),
+        mock_quant(
+            "BF16",
+            5.8,
+            yali_core::FitVerdict::FitsInVram,
+            6_500_000_000,
+        ),
+    ];
+    let rec_small = crate::recommend_quant_for_hardware(&options_small, Some(&rtx_3070));
+    assert_eq!(rec_small.map(|r| r.quant_label).as_deref(), Some("Q8_0"));
+}
+
+#[test]
+fn recommend_quant_falls_back_to_q4_k_m_on_partial_offload() {
+    let rtx_3070 = gpu_hw(8, 32);
+    let options_14b = vec![
+        mock_quant(
+            "IQ4_XS",
+            8.0,
+            yali_core::FitVerdict::PartialGpuOffload,
+            6_800_000_000,
+        ),
+        mock_quant(
+            "Q4_K_M",
+            8.9,
+            yali_core::FitVerdict::PartialGpuOffload,
+            6_900_000_000,
+        ),
+        mock_quant(
+            "Q8_0",
+            15.0,
+            yali_core::FitVerdict::PartialGpuOffload,
+            7_000_000_000,
+        ),
+    ];
+    let rec = crate::recommend_quant_for_hardware(&options_14b, Some(&rtx_3070));
+    assert!(rec.is_some());
+    let rec = rec.unwrap_or_else(|| unreachable!());
+    assert_eq!(rec.quant_label, "Q4_K_M");
+    assert_eq!(rec.fit_verdict, yali_core::FitVerdict::PartialGpuOffload);
+    assert_eq!(rec.fit_badge, "Partial GPU offload");
+}

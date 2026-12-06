@@ -18,6 +18,7 @@ mod modality;
 pub mod parser;
 pub mod quants;
 pub mod recommend;
+pub mod recommend_quant;
 mod transfer;
 mod transfer_io;
 pub mod verify;
@@ -41,6 +42,7 @@ pub use recommend::{
     MAX_HARDWARE_RECOMMENDATIONS, estimate_summary_q4_bytes, parse_parameter_billions,
     pick_default_quant, rank_query_results, recommend_models_for_hardware,
 };
+pub use recommend_quant::{RecommendedQuant, recommend_quant_for_hardware};
 
 #[cfg(test)]
 mod client_schema_tests;

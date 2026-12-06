@@ -74,6 +74,9 @@ impl AppState {
                     self.studio.pending_attachments.push(att);
                 }
             }
+            CoordinatorEvent::ClipboardImageLoaded(img) => {
+                self.handle_clipboard_image_loaded(img);
+            }
             CoordinatorEvent::ConversationExported { path, format } => {
                 self.show_notice(format!("Exported .{format} conversation to {path}"));
             }
