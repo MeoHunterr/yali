@@ -122,8 +122,7 @@ impl AppState {
             self.show_error("Edited message must not be empty.");
             return None;
         }
-        if !existing_images.is_empty() && !model.is_vision_capable() {
-            self.show_error("Active model does not support Vision attachments.");
+        if !existing_images.is_empty() && !self.check_vision_attachment_allowed() {
             return None;
         }
         Some((
@@ -234,8 +233,7 @@ impl AppState {
             .iter()
             .take_while(|m| m.id != asst_msg_id)
             .any(|m| !m.images.is_empty());
-        if has_prior_images && !model.is_vision_capable() {
-            self.show_error("Active model does not support Vision history in this chat.");
+        if has_prior_images && !self.check_vision_attachment_allowed() {
             return;
         }
 

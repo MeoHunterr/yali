@@ -6,11 +6,18 @@ on:
       - "v*"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
   RUST_BACKTRACE: "1"
 
 jobs:
@@ -25,6 +32,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            lld \
             pkg-config \
             libwayland-dev \
             libxkbcommon-dev \
@@ -42,6 +50,9 @@ jobs:
 
       - name: Cache Cargo build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          shared-key: yali-workspace
 
       - name: Cache appimagetool
         uses: actions/cache@v4
@@ -65,7 +76,7 @@ jobs:
         run: |
           rm -rf target/release-pkg
           mkdir -p target/release-pkg dist
-          install -m 0755 target/release/yali target/release-pkg/yali
+          install -m 0755 target/dist/yali target/release-pkg/yali
           install -m 0644 LICENSE README.md target/release-pkg/
           tar -C target/release-pkg -czf dist/yali-linux-x86_64.tar.gz yali LICENSE README.md
 
@@ -91,15 +102,18 @@ jobs:
 
       - name: Cache Cargo build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+          shared-key: yali-workspace
 
-      - name: Build release binary
-        run: cargo build --release -p yali
+      - name: Build dist binary
+        run: cargo build --profile dist -p yali
 
       - name: Package Windows archive
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path target\release\yali.exe, LICENSE, README.md -DestinationPath dist\yali-windows-x86_64.zip -Force
+          Compress-Archive -Path target\dist\yali.exe, LICENSE, README.md -DestinationPath dist\yali-windows-x86_64.zip -Force
 
       - name: Upload Windows release artifact
         uses: actions/upload-artifact@v4

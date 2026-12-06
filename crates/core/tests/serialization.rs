@@ -68,6 +68,8 @@ fn sample_conversation() -> Result<Conversation, CoreError> {
             context_length: 8192,
             seed: Some(42),
             system_prompt: Some("Be concise.".to_owned()),
+            thinking_enabled: true,
+            vision_enabled: false,
         },
         messages: vec![user_msg, assistant_msg],
         created_at_unix_ms: 1_700_000_000_000,

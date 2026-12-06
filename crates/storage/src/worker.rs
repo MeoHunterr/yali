@@ -147,6 +147,27 @@ pub(crate) enum WorkerCommand {
     LoadThemeMode {
         reply: oneshot::Sender<StorageResult<ThemeMode>>,
     },
+    SaveAutoLoadLastModel {
+        enabled: bool,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    LoadAutoLoadLastModel {
+        reply: oneshot::Sender<StorageResult<bool>>,
+    },
+    SaveEjectModelOnExit {
+        enabled: bool,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    LoadEjectModelOnExit {
+        reply: oneshot::Sender<StorageResult<bool>>,
+    },
+    SaveLastUsedModelId {
+        model_id: Option<String>,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
+    LoadLastUsedModelId {
+        reply: oneshot::Sender<StorageResult<Option<String>>>,
+    },
 }
 
 pub(crate) fn handle_command(db: &mut Database, cmd: WorkerCommand) {
@@ -322,6 +343,33 @@ fn handle_download_command(db: &mut Database, cmd: WorkerCommand) {
         }
         WorkerCommand::LoadThemeMode { reply } => {
             let _ = reply.send(db.load_theme_mode().map_err(Into::into));
+        }
+        other => handle_lifecycle_command(db, other),
+    }
+}
+
+fn handle_lifecycle_command(db: &mut Database, cmd: WorkerCommand) {
+    match cmd {
+        WorkerCommand::SaveAutoLoadLastModel { enabled, reply } => {
+            let _ = reply.send(db.save_auto_load_last_model(enabled).map_err(Into::into));
+        }
+        WorkerCommand::LoadAutoLoadLastModel { reply } => {
+            let _ = reply.send(db.load_auto_load_last_model().map_err(Into::into));
+        }
+        WorkerCommand::SaveEjectModelOnExit { enabled, reply } => {
+            let _ = reply.send(db.save_eject_model_on_exit(enabled).map_err(Into::into));
+        }
+        WorkerCommand::LoadEjectModelOnExit { reply } => {
+            let _ = reply.send(db.load_eject_model_on_exit().map_err(Into::into));
+        }
+        WorkerCommand::SaveLastUsedModelId { model_id, reply } => {
+            let _ = reply.send(
+                db.save_last_used_model_id(model_id.as_deref())
+                    .map_err(Into::into),
+            );
+        }
+        WorkerCommand::LoadLastUsedModelId { reply } => {
+            let _ = reply.send(db.load_last_used_model_id().map_err(Into::into));
         }
         _ => {}
     }

@@ -44,10 +44,11 @@ impl Toast {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FilePickerTarget {
     GgufModel,
     GgufMmproj,
+    ModelMmproj { model_id: String },
     ModelsDirectory,
     LlamaBinary,
     ChatAttachment { allow_images: bool },
@@ -179,6 +180,12 @@ pub struct StudioSettings {
     pub api_server_cors: bool,
     #[serde(default)]
     pub api_server_key: Option<String>,
+    #[serde(default)]
+    pub auto_load_last_model: bool,
+    #[serde(default = "default_eject_model_on_exit")]
+    pub eject_model_on_exit: bool,
+    #[serde(default)]
+    pub last_used_model_id: Option<String>,
 }
 
 const fn default_api_port() -> u16 {
@@ -186,6 +193,10 @@ const fn default_api_port() -> u16 {
 }
 
 const fn default_enable_cors() -> bool {
+    true
+}
+
+const fn default_eject_model_on_exit() -> bool {
     true
 }
 
@@ -201,6 +212,9 @@ impl Default for StudioSettings {
             api_server_port: DEFAULT_API_SERVER_PORT,
             api_server_cors: true,
             api_server_key: None,
+            auto_load_last_model: false,
+            eject_model_on_exit: true,
+            last_used_model_id: None,
         }
     }
 }

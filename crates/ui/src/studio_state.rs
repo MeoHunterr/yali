@@ -79,7 +79,27 @@ impl AppState {
         self.models
             .iter()
             .find(|m| m.id == active_id)
-            .is_some_and(|m| m.is_vision_capable())
+            .is_some_and(yali_core::ModelDescriptor::is_vision_capable)
+    }
+
+    pub fn active_vision_enabled(&self) -> bool {
+        self.active_model_supports_vision() && self.active_params().vision_enabled
+    }
+
+    pub(crate) fn check_vision_attachment_allowed(&mut self) -> bool {
+        if !self.active_model_supports_vision() {
+            self.show_error(
+                "Active model does not support Vision attachments (requires companion mmproj or Vision-capable endpoint).",
+            );
+            return false;
+        }
+        if !self.active_params().vision_enabled {
+            self.show_error(
+                "Vision is turned OFF — enable the Vision toggle chip to attach images.",
+            );
+            return false;
+        }
+        true
     }
 
     pub fn sampling_choices(&self) -> Vec<SamplingChoice> {
@@ -228,6 +248,18 @@ impl AppState {
                     .retain(|p| p.id != id || p.is_builtin);
                 self.dispatch(CoordinatorCommand::DeleteSamplingProfile(id));
             }
+            UiMessage::SetThinkingEnabled(enabled) => {
+                self.mutate_active_params(|p| p.thinking_enabled = enabled);
+            }
+            UiMessage::SetVisionEnabled(enabled) => {
+                if enabled && !self.active_model_supports_vision() {
+                    self.show_error(
+                        "Active model has no Vision support — enable Vision or attach an mmproj in Library.",
+                    );
+                } else {
+                    self.mutate_active_params(|p| p.vision_enabled = enabled);
+                }
+            }
             _ => return false,
         }
         true
@@ -279,11 +311,9 @@ impl AppState {
             self.show_error("Enter a file or image path to attach to the prompt.");
             return;
         }
-        if yali_core::infer_image_mime_type(&path).is_some() && !self.active_model_supports_vision()
+        if yali_core::infer_image_mime_type(&path).is_some()
+            && !self.check_vision_attachment_allowed()
         {
-            self.show_error(
-                "Active model does not support Vision attachments (requires companion mmproj or Vision-capable endpoint).",
-            );
             return;
         }
         self.clear_toast();

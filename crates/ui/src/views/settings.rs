@@ -16,7 +16,7 @@ use crate::views::widgets::{
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     let left = column![
         appearance_card(state),
-        runtime_card(state, Some(binary_row(state))),
+        runtime_card(state, Some(runtime_extras(state))),
         hub_card(state),
         remote_card(state),
     ]
@@ -90,6 +90,26 @@ fn appearance_card(state: &AppState) -> Element<'_, UiMessage> {
         ]
         .spacing(theme::SPACE_MD),
     )
+}
+
+fn runtime_extras(state: &AppState) -> Element<'_, UiMessage> {
+    column![
+        binary_row(state),
+        checkbox(state.settings.auto_load_last_model)
+            .label("Auto-load last used model on startup")
+            .size(16)
+            .text_size(12.5)
+            .style(theme::studio_checkbox)
+            .on_toggle(UiMessage::SetAutoLoadLastModel),
+        checkbox(state.settings.eject_model_on_exit)
+            .label("Automatically eject model when closing app")
+            .size(16)
+            .text_size(12.5)
+            .style(theme::studio_checkbox)
+            .on_toggle(UiMessage::SetEjectModelOnExit),
+    ]
+    .spacing(theme::SPACE_MD)
+    .into()
 }
 
 fn binary_row(state: &AppState) -> Element<'_, UiMessage> {

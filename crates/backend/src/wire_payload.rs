@@ -18,7 +18,16 @@ pub(crate) struct WireChatRequest<'a> {
     pub stream: bool,
     pub stream_options: WireStreamOptions,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat_template_kwargs: Option<WireChatTemplateKwargs>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub think: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub options: Option<WireOllamaOptions>,
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct WireChatTemplateKwargs {
+    pub enable_thinking: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -64,28 +73,13 @@ pub(crate) struct WireOllamaOptions {
 
 impl<'a> WireChatRequest<'a> {
     pub(crate) fn from_request(kind: BackendKind, req: &'a InferenceRequest) -> Self {
-        let mut messages = Vec::with_capacity(req.messages.len() + 1);
-        if let Some(sys) = req.params.system_prompt.as_deref()
-            && !sys.trim().is_empty()
-        {
-            let already_prefixed = req
-                .messages
-                .first()
-                .is_some_and(|m| m.role == Role::System && m.content == sys);
-            if !already_prefixed {
-                messages.push(WireMessage {
-                    role: "system",
-                    content: WireMessageContent::Text(sys),
-                });
-            }
-        }
-        for msg in &req.messages {
-            messages.push(WireMessage::from_chat_message(msg));
-        }
-
+        let messages = collect_wire_messages(req);
         let min_p_opt = (req.params.min_p > 0.0).then_some(req.params.min_p);
         let repeat_opt =
             ((req.params.repeat_penalty - 1.0).abs() > 1e-6).then_some(req.params.repeat_penalty);
+        let ollama_think = (kind == BackendKind::Ollama
+            && (req.model.supports_reasoning || req.params.thinking_enabled))
+            .then_some(req.params.thinking_enabled);
 
         Self {
             model: &req.model.id,
@@ -104,6 +98,12 @@ impl<'a> WireChatRequest<'a> {
             stream_options: WireStreamOptions {
                 include_usage: true,
             },
+            chat_template_kwargs: (kind == BackendKind::LlamaServerLocal).then_some(
+                WireChatTemplateKwargs {
+                    enable_thinking: req.params.thinking_enabled,
+                },
+            ),
+            think: ollama_think,
             options: (kind == BackendKind::Ollama).then_some(WireOllamaOptions {
                 num_ctx: req.params.context_length,
                 min_p: min_p_opt,
@@ -114,14 +114,39 @@ impl<'a> WireChatRequest<'a> {
     }
 }
 
+fn collect_wire_messages(req: &InferenceRequest) -> Vec<WireMessage<'_>> {
+    let mut messages = Vec::with_capacity(req.messages.len() + 1);
+    if let Some(sys) = req.params.system_prompt.as_deref()
+        && !sys.trim().is_empty()
+    {
+        let already_prefixed = req
+            .messages
+            .first()
+            .is_some_and(|m| m.role == Role::System && m.content == sys);
+        if !already_prefixed {
+            messages.push(WireMessage {
+                role: "system",
+                content: WireMessageContent::Text(sys),
+            });
+        }
+    }
+    for msg in &req.messages {
+        messages.push(WireMessage::from_chat_message(
+            msg,
+            req.params.vision_enabled,
+        ));
+    }
+    messages
+}
+
 impl<'a> WireMessage<'a> {
-    fn from_chat_message(msg: &'a ChatMessage) -> Self {
+    fn from_chat_message(msg: &'a ChatMessage, vision_enabled: bool) -> Self {
         let role = match msg.role {
             Role::System => "system",
             Role::User => "user",
             Role::Assistant => "assistant",
         };
-        let content = if msg.images.is_empty() {
+        let content = if !vision_enabled || msg.images.is_empty() {
             WireMessageContent::Text(&msg.content)
         } else {
             let mut parts = Vec::with_capacity(msg.images.len() + 1);
@@ -206,6 +231,8 @@ fn looks_like_reasoning_model(model_id: &str) -> bool {
     let lower = model_id.to_ascii_lowercase();
     lower.contains("deepseek-r1")
         || lower.contains("qwq")
+        || lower.contains("qwen3")
+        || lower.contains("glm-z1")
         || lower.contains("thinking")
         || lower.contains("reasoner")
 }

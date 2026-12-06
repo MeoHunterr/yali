@@ -1,15 +1,17 @@
-use iced::widget::{column, container, progress_bar, row, slider};
+use std::path::Path;
+
+use iced::widget::{checkbox, column, container, progress_bar, row, slider};
 use iced::{Center, Color, Element, Fill, Font, Length};
-use yali_core::{GgufMetadata, ModelDescriptor, OffloadPlan};
+use yali_core::{BackendKind, GgufMetadata, ModelDescriptor, OffloadPlan};
 
 use crate::icons::{Icon, icon};
 use crate::layout_state::model_badge;
-use crate::message::{UiMessage, format_bytes_gib};
+use crate::message::{FilePickerTarget, UiMessage, format_bytes_gib};
 use crate::state::AppState;
 use crate::theme;
 use crate::views::widgets::{
     Tone, card, count_pill, empty_state, hairline_h, icon_button, icon_label_button, icon_tag,
-    single_line, split_row, tag, wrapped,
+    single_line, split_row, tag, text_button, wrapped,
 };
 
 pub(crate) fn installed_models(state: &AppState) -> Element<'_, UiMessage> {
@@ -42,6 +44,7 @@ fn model_row<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<'a,
             .size(11)
             .font(Font::MONOSPACE)
             .color(theme::p().text_muted),
+        capability_editor_row(model),
     ]
     .spacing(6);
     if let Some(gguf) = &model.gguf {
@@ -60,6 +63,74 @@ fn model_row<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<'a,
     container(body).width(Fill).padding([12, 0]).into()
 }
 
+fn capability_editor_row(model: &ModelDescriptor) -> Element<'_, UiMessage> {
+    let id_reason = model.id.clone();
+    let id_vision = model.id.clone();
+    let toggles = row![
+        checkbox(model.supports_reasoning)
+            .label("Reasoning / Thinking")
+            .size(15)
+            .text_size(12)
+            .style(theme::studio_checkbox)
+            .on_toggle(move |enabled| UiMessage::ToggleModelReasoning {
+                model_id: id_reason.clone(),
+                enabled,
+            }),
+        checkbox(model.is_vision_capable())
+            .label("Vision")
+            .size(15)
+            .text_size(12)
+            .style(theme::studio_checkbox)
+            .on_toggle(move |enabled| UiMessage::ToggleModelVision {
+                model_id: id_vision.clone(),
+                enabled,
+            }),
+    ]
+    .spacing(theme::SPACE_LG)
+    .align_y(Center);
+
+    if model.backend != BackendKind::LlamaServerLocal {
+        return toggles.into();
+    }
+    split_row(toggles, mmproj_picker_controls(model))
+}
+
+fn mmproj_picker_controls(model: &ModelDescriptor) -> Element<'_, UiMessage> {
+    let mmproj_label = model
+        .mmproj_path
+        .as_deref()
+        .and_then(|p| Path::new(p).file_name().and_then(|n| n.to_str()))
+        .map_or_else(
+            || "mmproj: none".to_owned(),
+            |name| format!("mmproj: {name}"),
+        );
+    let mut controls = row![
+        single_line(mmproj_label)
+            .size(11.5)
+            .font(Font::MONOSPACE)
+            .color(theme::p().text_secondary),
+        icon_label_button(
+            Icon::Folder,
+            "Browse…",
+            Tone::Subtle,
+            Some(UiMessage::OpenFilePicker(FilePickerTarget::ModelMmproj {
+                model_id: model.id.clone(),
+            })),
+        ),
+    ]
+    .spacing(theme::SPACE_SM)
+    .align_y(Center);
+
+    if model.mmproj_path.is_some() {
+        controls = controls.push(text_button(
+            "Clear",
+            Tone::Ghost,
+            Some(UiMessage::ClearModelMmproj(model.id.clone())),
+        ));
+    }
+    controls.into()
+}
+
 fn model_header<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<'a, UiMessage> {
     let pal = theme::p();
     let is_active = state.active_model_id.as_deref() == Some(model.id.as_str());
@@ -67,22 +138,19 @@ fn model_header<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<
         .spacing(6)
         .align_y(Center);
     if model.supports_reasoning {
-        tags = tags.push(icon_tag(Icon::Sparkles, "Reasoning", pal.text_secondary));
+        tags = tags.push(icon_tag(Icon::Sparkles, "Reasoning", theme::WARNING));
     }
     if model.is_vision_capable() {
         tags = tags.push(icon_tag(Icon::Eye, "Vision", pal.text_secondary));
     }
+    let cpu_tint = if is_active {
+        pal.accent
+    } else {
+        pal.text_muted
+    };
     let info = column![
         row![
-            icon(
-                Icon::Cpu,
-                theme::ICON_MD,
-                if is_active {
-                    pal.accent
-                } else {
-                    pal.text_muted
-                }
-            ),
+            icon(Icon::Cpu, theme::ICON_MD, cpu_tint),
             wrapped(&model.display_name)
                 .size(13.5)
                 .font(theme::SEMIBOLD)
@@ -94,18 +162,17 @@ fn model_header<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<
     ]
     .spacing(6);
 
-    let use_btn = if is_active {
-        icon_label_button(Icon::Check, "Active", Tone::Ghost, None)
+    let (btn_icon, btn_label, btn_msg) = if is_active {
+        (Icon::Eject, "Eject", UiMessage::EjectModel)
     } else {
-        icon_label_button(
+        (
             Icon::Chat,
             "Use in chat",
-            Tone::Subtle,
-            Some(UiMessage::UseModelInChat(model.id.clone())),
+            UiMessage::UseModelInChat(model.id.clone()),
         )
     };
     let controls = row![
-        use_btn,
+        icon_label_button(btn_icon, btn_label, Tone::Subtle, Some(btn_msg)),
         icon_button(
             Icon::Trash,
             "Remove model",

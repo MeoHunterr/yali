@@ -63,7 +63,11 @@ fn booted_state() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
             models: vec![model.clone()],
             offload_plans: vec![(model.id, plan)],
             hardware: Some(sample_hardware(16)),
-            settings: StudioSettings::default(),
+            settings: StudioSettings {
+                auto_load_last_model: true,
+                last_used_model_id: Some("llama3-8b-q4".to_owned()),
+                ..StudioSettings::default()
+            },
             downloads: Vec::new(),
             hf_token: None,
             llama_binary_available: true,

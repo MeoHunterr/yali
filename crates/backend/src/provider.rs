@@ -247,8 +247,12 @@ impl UnifiedInferenceProvider {
             request.params.context_length,
             request.offload_plan,
         )
-        .and_then(|s| s.with_mmproj(request.model.mmproj_path.as_deref()))
-        {
+        .and_then(|s| {
+            s.with_mmproj_if_enabled(
+                request.model.mmproj_path.as_deref(),
+                request.params.vision_enabled,
+            )
+        }) {
             Ok(spec) => spec,
             Err(err) => {
                 let _ = sink

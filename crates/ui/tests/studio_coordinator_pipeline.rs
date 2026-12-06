@@ -255,3 +255,96 @@ async fn coordinator_loads_attachments_syncs_truncated_turns_presets_and_exports
     let _ = std::fs::remove_dir_all(&scratch_dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn coordinator_persists_lifecycle_unload_and_exit_handshake() -> anyhow::Result<()> {
+    let repo = SqliteRepository::open_in_memory()?;
+    let model = ModelDescriptor {
+        id: "qwen3-local".to_owned(),
+        display_name: "Qwen3 Local".to_owned(),
+        backend: BackendKind::LlamaServerLocal,
+        location: "/models/qwen3.gguf".to_owned(),
+        gguf: None,
+        mmproj_path: None,
+        supports_reasoning: false,
+        supports_vision: false,
+    };
+    repo.upsert_model(&model).await?;
+
+    let mut coordinator =
+        CoordinatorHandle::spawn_headless(repo.clone(), Arc::new(StaticReplyProvider)).await?;
+
+    coordinator
+        .cmd_tx
+        .send(CoordinatorCommand::SaveActiveModel {
+            model_id: Some(model.id.clone()),
+        })
+        .await?;
+    coordinator
+        .cmd_tx
+        .send(CoordinatorCommand::Core(yali_core::AppCommand::UnloadModel))
+        .await?;
+    coordinator
+        .cmd_tx
+        .send(CoordinatorCommand::SaveLifecycleSettings {
+            auto_load_last_model: true,
+            eject_model_on_exit: false,
+        })
+        .await?;
+    match next_coordinator_event(&mut coordinator).await? {
+        CoordinatorEvent::SettingsSaved { settings, .. } => {
+            assert!(settings.auto_load_last_model);
+            assert!(!settings.eject_model_on_exit);
+            assert_eq!(settings.active_model_id, None);
+            assert_eq!(settings.last_used_model_id.as_deref(), Some("qwen3-local"));
+        }
+        other => anyhow::bail!("expected SettingsSaved, got {other:?}"),
+    }
+    assert!(repo.load_auto_load_last_model().await?);
+    assert!(!repo.load_eject_model_on_exit().await?);
+    assert_eq!(
+        repo.load_last_used_model_id().await?.as_deref(),
+        Some("qwen3-local")
+    );
+    verify_capability_update_and_exit(&mut coordinator, &model.id).await
+}
+
+async fn verify_capability_update_and_exit(
+    coordinator: &mut CoordinatorHandle,
+    model_id: &str,
+) -> anyhow::Result<()> {
+    coordinator
+        .cmd_tx
+        .send(CoordinatorCommand::UpdateModelCapabilities {
+            model_id: model_id.to_owned(),
+            supports_reasoning: true,
+            supports_vision: true,
+            mmproj_path: Some("/models/mmproj-qwen3.gguf".to_owned()),
+        })
+        .await?;
+    match next_coordinator_event(coordinator).await? {
+        CoordinatorEvent::ModelsUpdated { models, .. } => {
+            let updated = models
+                .iter()
+                .find(|m| m.id == model_id)
+                .ok_or_else(|| anyhow::anyhow!("missing {model_id}"))?;
+            assert!(updated.supports_reasoning);
+            assert!(updated.supports_vision);
+            assert_eq!(
+                updated.mmproj_path.as_deref(),
+                Some("/models/mmproj-qwen3.gguf")
+            );
+        }
+        other => anyhow::bail!("expected ModelsUpdated, got {other:?}"),
+    }
+
+    coordinator
+        .cmd_tx
+        .send(CoordinatorCommand::ShutdownForExit)
+        .await?;
+    assert!(matches!(
+        next_coordinator_event(coordinator).await?,
+        CoordinatorEvent::ExitReady
+    ));
+    Ok(())
+}

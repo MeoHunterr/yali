@@ -11,13 +11,30 @@ enum ThinkMode {
     Passthrough,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct ThinkTagSplitter {
     mode: ThinkMode,
     buffer: String,
+    thinking_enabled: bool,
+    emitted_thought: bool,
+}
+
+impl Default for ThinkTagSplitter {
+    fn default() -> Self {
+        Self::with_thinking(true)
+    }
 }
 
 impl ThinkTagSplitter {
+    pub(crate) const fn with_thinking(thinking_enabled: bool) -> Self {
+        Self {
+            mode: ThinkMode::Initial,
+            buffer: String::new(),
+            thinking_enabled,
+            emitted_thought: false,
+        }
+    }
+
     pub(crate) fn note_native_reasoning(&mut self, out: &mut Vec<ParsedSseItem>) {
         if self.mode == ThinkMode::Initial && !self.buffer.is_empty() {
             let buffered = std::mem::take(&mut self.buffer);
@@ -46,7 +63,12 @@ impl ThinkTagSplitter {
         }
         let leftover = std::mem::take(&mut self.buffer);
         match self.mode {
-            ThinkMode::InsideThink => out.push(ParsedSseItem::ReasoningDelta(leftover)),
+            ThinkMode::InsideThink => {
+                if self.thinking_enabled && (self.emitted_thought || !leftover.trim().is_empty()) {
+                    self.emitted_thought = true;
+                    out.push(ParsedSseItem::ReasoningDelta(leftover));
+                }
+            }
             ThinkMode::Initial | ThinkMode::Passthrough => {
                 out.push(ParsedSseItem::ContentDelta(leftover));
             }
@@ -87,7 +109,11 @@ impl ThinkTagSplitter {
     fn drain_inside_think(&mut self, out: &mut Vec<ParsedSseItem>) {
         if let Some(close_idx) = self.buffer.find(CLOSE_TAG) {
             let thought = &self.buffer[..close_idx];
-            if !thought.is_empty() {
+            if self.thinking_enabled
+                && (self.emitted_thought || !thought.trim().is_empty())
+                && !thought.is_empty()
+            {
+                self.emitted_thought = true;
                 out.push(ParsedSseItem::ReasoningDelta(thought.to_owned()));
             }
             let after_close = &self.buffer[close_idx + CLOSE_TAG.len()..];
@@ -100,11 +126,21 @@ impl ThinkTagSplitter {
             return;
         }
 
+        if !self.thinking_enabled {
+            let hold_bytes = trailing_close_tag_prefix(&self.buffer);
+            let discard_end = self.buffer.len().saturating_sub(hold_bytes);
+            if discard_end > 0 {
+                self.buffer.drain(..discard_end);
+            }
+            return;
+        }
+
         let hold_bytes = trailing_close_tag_prefix(&self.buffer);
         let emit_end = self.buffer.len().saturating_sub(hold_bytes);
-        if emit_end > 0 {
+        if emit_end > 0 && (self.emitted_thought || !self.buffer[..emit_end].trim().is_empty()) {
             let ready = self.buffer[..emit_end].to_owned();
             self.buffer.drain(..emit_end);
+            self.emitted_thought = true;
             out.push(ParsedSseItem::ReasoningDelta(ready));
         }
     }

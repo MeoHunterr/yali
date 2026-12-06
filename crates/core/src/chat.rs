@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::attachments::ImageAttachment;
 use crate::error::CoreError;
+use crate::model::ModelDescriptor;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -141,6 +142,10 @@ const fn default_repeat_penalty() -> f32 {
     1.0
 }
 
+const fn default_vision_enabled() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GenerationParams {
     pub temperature: f32,
@@ -154,6 +159,10 @@ pub struct GenerationParams {
     #[serde(default)]
     pub seed: Option<i64>,
     pub system_prompt: Option<String>,
+    #[serde(default)]
+    pub thinking_enabled: bool,
+    #[serde(default = "default_vision_enabled")]
+    pub vision_enabled: bool,
 }
 
 impl Default for GenerationParams {
@@ -167,11 +176,21 @@ impl Default for GenerationParams {
             context_length: 4096,
             seed: None,
             system_prompt: None,
+            thinking_enabled: false,
+            vision_enabled: true,
         }
     }
 }
 
 impl GenerationParams {
+    pub fn for_model(model: Option<&ModelDescriptor>) -> Self {
+        Self {
+            thinking_enabled: model.is_some_and(|m| m.supports_reasoning),
+            vision_enabled: model.is_some_and(ModelDescriptor::is_vision_capable),
+            ..Self::default()
+        }
+    }
+
     /// Validates sampling bounds and context limits before dispatching inference.
     pub fn validate(&self) -> Result<(), CoreError> {
         if !self.temperature.is_finite() || !(0.0..=2.0).contains(&self.temperature) {

@@ -64,6 +64,17 @@ pub enum CoordinatorCommand {
     SaveActiveModel {
         model_id: Option<String>,
     },
+    SaveLifecycleSettings {
+        auto_load_last_model: bool,
+        eject_model_on_exit: bool,
+    },
+    UpdateModelCapabilities {
+        model_id: String,
+        supports_reasoning: bool,
+        supports_vision: bool,
+        mmproj_path: Option<String>,
+    },
+    ShutdownForExit,
     StartChatStream {
         conversation: Box<Conversation>,
         request: Box<InferenceRequest>,
@@ -151,6 +162,7 @@ pub enum CoordinatorEvent {
         path: String,
     },
     ThemeModeLoaded(ThemeMode),
+    ExitReady,
     Error(String),
 }
 
@@ -190,6 +202,21 @@ pub enum UiMessage {
     EjectModel,
     ReloadLastModel,
     EscapePressed,
+    WindowCloseRequested,
+    ForceExit,
+    SetAutoLoadLastModel(bool),
+    SetEjectModelOnExit(bool),
+    SetThinkingEnabled(bool),
+    SetVisionEnabled(bool),
+    ToggleModelReasoning {
+        model_id: String,
+        enabled: bool,
+    },
+    ToggleModelVision {
+        model_id: String,
+        enabled: bool,
+    },
+    ClearModelMmproj(String),
     SelectPromptPreset(PromptPresetChoice),
     SystemPromptChanged(String),
     PresetNameChanged(String),

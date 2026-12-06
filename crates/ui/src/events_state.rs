@@ -1,0 +1,131 @@
+use yali_core::GenerationParams;
+
+use crate::message::{BootstrapSnapshot, CoordinatorEvent};
+use crate::state::AppState;
+
+impl AppState {
+    pub(crate) fn handle_coordinator_event(&mut self, event: CoordinatorEvent) {
+        match event {
+            CoordinatorEvent::Ready(tx) => self.coordinator_tx = Some(tx),
+            CoordinatorEvent::Bootstrapped(snapshot) => self.apply_bootstrap(*snapshot),
+            CoordinatorEvent::HardwareUpdated(profile) => {
+                self.server.sync_hardware_recommendation(Some(&profile));
+                self.hardware = Some(profile);
+            }
+            CoordinatorEvent::ModelsUpdated {
+                models,
+                offload_plans,
+                notice,
+            } => self.apply_models_updated(models, offload_plans, notice),
+            CoordinatorEvent::ModelRegistered {
+                model,
+                offload_plan,
+                notice,
+            } => self.apply_registered_model(model, offload_plan, notice),
+            CoordinatorEvent::SearchCompleted {
+                query,
+                matching_ids,
+            } => {
+                if query == self.search_query {
+                    self.fts_matched_ids = Some(matching_ids.into_iter().collect());
+                }
+            }
+            CoordinatorEvent::SettingsSaved {
+                settings,
+                llama_binary_available,
+                notice,
+            } => {
+                self.llama_binary_input
+                    .clone_from(&settings.llama_binary_path);
+                self.server.engine_configured = llama_binary_available;
+                self.settings = settings;
+                self.show_notice(notice);
+            }
+            CoordinatorEvent::Error(err) => {
+                self.hub.search_loading = false;
+                self.hub.details_loading = false;
+                self.show_error(err);
+            }
+            other => self.handle_studio_or_hub_event(other),
+        }
+    }
+
+    fn handle_studio_or_hub_event(&mut self, event: CoordinatorEvent) {
+        match event {
+            CoordinatorEvent::PresetsUpdated {
+                prompt_presets,
+                sampling_profiles,
+                notice,
+            } => {
+                self.studio.prompt_presets = prompt_presets;
+                self.studio.sampling_profiles = sampling_profiles;
+                self.show_notice(notice);
+            }
+            CoordinatorEvent::AttachmentLoaded(att) => {
+                self.studio.attach_path_input.clear();
+                self.studio.attach_bar_open = false;
+                self.studio.pending_attachments.push(att);
+            }
+            CoordinatorEvent::ConversationExported { path, format } => {
+                self.show_notice(format!("Exported .{format} conversation to {path}"));
+            }
+            CoordinatorEvent::PathPicked { target, path } => self.apply_picked_path(target, path),
+            other => self.handle_hub_coordinator_event(other),
+        }
+    }
+
+    fn apply_bootstrap(&mut self, snapshot: BootstrapSnapshot) {
+        self.server.apply_bootstrap_settings(
+            &snapshot.settings,
+            snapshot.hardware.as_ref(),
+            snapshot.llama_binary_available,
+        );
+        self.conversations = snapshot.conversations;
+        self.models = snapshot.models;
+        self.offload_plans = snapshot.offload_plans.into_iter().collect();
+        self.hardware = snapshot.hardware;
+        self.hub.downloads = snapshot.downloads;
+        self.hub.hf_token_configured = snapshot.hf_token.is_some();
+        self.hf_token_input = snapshot.hf_token.unwrap_or_default();
+        if !snapshot.prompt_presets.is_empty() {
+            self.studio.prompt_presets = snapshot.prompt_presets;
+        }
+        if !snapshot.sampling_profiles.is_empty() {
+            self.studio.sampling_profiles = snapshot.sampling_profiles;
+        }
+        self.default_models_dir_input
+            .clone_from(&snapshot.settings.default_models_dir);
+        self.llama_binary_input
+            .clone_from(&snapshot.settings.llama_binary_path);
+        self.remote_url_input
+            .clone_from(&snapshot.settings.ollama_url);
+        self.remote_api_key_input = snapshot.settings.openai_api_key.clone().unwrap_or_default();
+
+        let last_used = snapshot
+            .settings
+            .last_used_model_id
+            .clone()
+            .or_else(|| snapshot.settings.active_model_id.clone())
+            .filter(|id| self.models.iter().any(|m| &m.id == id));
+        self.active_model_id = if snapshot.settings.auto_load_last_model {
+            last_used.clone()
+        } else {
+            None
+        };
+        self.layout.ejected_model_id = None;
+
+        let mut settings = snapshot.settings;
+        settings.last_used_model_id = last_used;
+        settings.active_model_id.clone_from(&self.active_model_id);
+        self.settings = settings;
+        self.studio.default_params = GenerationParams::for_model(self.active_model());
+
+        if self.active_conversation_id.is_none() {
+            self.active_conversation_id = self.conversations.first().map(|c| c.id.clone());
+            if let Some(params) = self.active_conversation().map(|c| c.params.clone()) {
+                self.studio.sync_inputs_from_params(&params);
+            }
+            self.rebuild_active_entries();
+        }
+    }
+}

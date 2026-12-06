@@ -117,6 +117,8 @@ pub(crate) fn map_conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversati
         .transpose()?;
     let context_raw: i64 = row.get(9)?;
     let context_length = u32::try_from(context_raw).map_err(|_| invalid_col("context_length"))?;
+    let thinking_raw: i64 = row.get(11)?;
+    let vision_raw: i64 = row.get(12)?;
 
     Ok(Conversation {
         id,
@@ -131,10 +133,12 @@ pub(crate) fn map_conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversati
             max_tokens,
             context_length,
             seed: row.get(10)?,
+            thinking_enabled: thinking_raw != 0,
+            vision_enabled: vision_raw != 0,
         },
         messages: Vec::new(),
-        created_at_unix_ms: row.get(11)?,
-        updated_at_unix_ms: row.get(12)?,
+        created_at_unix_ms: row.get(13)?,
+        updated_at_unix_ms: row.get(14)?,
     })
 }
 

@@ -4,7 +4,7 @@ use iced::widget::{
 };
 use iced::{Background, Color, Shadow, Theme, Vector, border};
 
-use super::{DANGER, RADIUS, RADIUS_PILL, p};
+use super::{DANGER, RADIUS, RADIUS_PILL, WARNING, p};
 
 fn flat(bg: Color, fg: Color) -> button::Style {
     button::Style {
@@ -134,6 +134,24 @@ pub fn chip_button(is_active: bool) -> impl Fn(&Theme, button::Status) -> button
                 outlined(pal.hover, pal.text, pal.border_strong, RADIUS_PILL)
             }
             _ => outlined(pal.surface, pal.text_secondary, pal.border, RADIUS_PILL),
+        }
+    }
+}
+
+pub fn amber_chip_button(is_active: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
+    move |_theme: &Theme, status: button::Status| {
+        let pal = p();
+        match (is_active, status) {
+            (true, _) => outlined(
+                Color { a: 0.16, ..WARNING },
+                WARNING,
+                Color { a: 0.50, ..WARNING },
+                RADIUS_PILL,
+            ),
+            (false, button::Status::Hovered | button::Status::Pressed) => {
+                outlined(pal.hover, pal.text, pal.border_strong, RADIUS_PILL)
+            }
+            _ => outlined(pal.surface, pal.text_muted, pal.border, RADIUS_PILL),
         }
     }
 }

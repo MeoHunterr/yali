@@ -308,4 +308,29 @@ impl StorageRepository for SqliteRepository {
     fn load_theme_mode(&self) -> Result<ThemeMode, CoreError> {
         self.send_sync(|reply| WorkerCommand::LoadThemeMode { reply })
     }
+
+    fn save_auto_load_last_model(&self, enabled: bool) -> Result<(), CoreError> {
+        self.send_sync(|reply| WorkerCommand::SaveAutoLoadLastModel { enabled, reply })
+    }
+
+    fn load_auto_load_last_model(&self) -> Result<bool, CoreError> {
+        self.send_sync(|reply| WorkerCommand::LoadAutoLoadLastModel { reply })
+    }
+
+    fn save_eject_model_on_exit(&self, enabled: bool) -> Result<(), CoreError> {
+        self.send_sync(|reply| WorkerCommand::SaveEjectModelOnExit { enabled, reply })
+    }
+
+    fn load_eject_model_on_exit(&self) -> Result<bool, CoreError> {
+        self.send_sync(|reply| WorkerCommand::LoadEjectModelOnExit { reply })
+    }
+
+    fn save_last_used_model_id(&self, model_id: Option<&str>) -> Result<(), CoreError> {
+        let model_id = model_id.map(str::to_owned);
+        self.send_sync(|reply| WorkerCommand::SaveLastUsedModelId { model_id, reply })
+    }
+
+    fn load_last_used_model_id(&self) -> Result<Option<String>, CoreError> {
+        self.send_sync(|reply| WorkerCommand::LoadLastUsedModelId { reply })
+    }
 }

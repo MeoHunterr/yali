@@ -5,7 +5,7 @@ use yali_core::{
     format_prompt_with_attachments,
 };
 
-use crate::message::{ActiveView, BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent};
+use crate::message::{ActiveView, CoordinatorCommand};
 use crate::state::{AppState, MessageEntry, now_unix_ms};
 
 impl AppState {
@@ -42,7 +42,8 @@ impl AppState {
         self.switch_view(ActiveView::Chat);
         self.studio.editing_message_id = None;
         if let Some(conv) = self.conversations.iter().find(|c| c.id == id) {
-            if let Some(model_id) = conv.model_id.clone()
+            if self.active_model_id.is_some()
+                && let Some(model_id) = conv.model_id.clone()
                 && self.models.iter().any(|m| m.id == model_id)
             {
                 self.active_model_id = Some(model_id);
@@ -169,11 +170,19 @@ impl AppState {
             return None;
         };
         let (text_files, images) = split_pending_attachments(&self.studio.pending_attachments);
-        if !images.is_empty() && !model.is_vision_capable() {
-            self.show_error(
-                "Selected model does not support Vision attachments (requires companion mmproj or Vision-capable endpoint).",
-            );
-            return None;
+        if !images.is_empty() {
+            if !model.is_vision_capable() {
+                self.show_error(
+                    "Selected model does not support Vision attachments (attach an mmproj in Library or select a Vision model).",
+                );
+                return None;
+            }
+            if !self.active_params().vision_enabled {
+                self.show_error(
+                    "Vision is turned OFF — enable the Vision toggle chip to send image attachments.",
+                );
+                return None;
+            }
         }
         let final_prompt = format_prompt_with_attachments(prompt, &text_files);
         let title_seed = if prompt.is_empty() {
@@ -253,119 +262,6 @@ impl AppState {
             request_id: stream.request_id,
         }));
         self.finalize_aborted_assistant_message(&stream);
-    }
-
-    pub(crate) fn handle_coordinator_event(&mut self, event: CoordinatorEvent) {
-        match event {
-            CoordinatorEvent::Ready(tx) => self.coordinator_tx = Some(tx),
-            CoordinatorEvent::Bootstrapped(snapshot) => self.apply_bootstrap(*snapshot),
-            CoordinatorEvent::HardwareUpdated(profile) => {
-                self.server.sync_hardware_recommendation(Some(&profile));
-                self.hardware = Some(profile);
-            }
-            CoordinatorEvent::ModelsUpdated {
-                models,
-                offload_plans,
-                notice,
-            } => self.apply_models_updated(models, offload_plans, notice),
-            CoordinatorEvent::ModelRegistered {
-                model,
-                offload_plan,
-                notice,
-            } => self.apply_registered_model(model, offload_plan, notice),
-            CoordinatorEvent::SearchCompleted {
-                query,
-                matching_ids,
-            } => {
-                if query == self.search_query {
-                    self.fts_matched_ids = Some(matching_ids.into_iter().collect());
-                }
-            }
-            CoordinatorEvent::SettingsSaved {
-                settings,
-                llama_binary_available,
-                notice,
-            } => {
-                self.llama_binary_input
-                    .clone_from(&settings.llama_binary_path);
-                self.server.engine_configured = llama_binary_available;
-                self.settings = settings;
-                self.show_notice(notice);
-            }
-            CoordinatorEvent::Error(err) => {
-                self.hub.search_loading = false;
-                self.hub.details_loading = false;
-                self.show_error(err);
-            }
-            other => self.handle_studio_or_hub_event(other),
-        }
-    }
-
-    fn handle_studio_or_hub_event(&mut self, event: CoordinatorEvent) {
-        match event {
-            CoordinatorEvent::PresetsUpdated {
-                prompt_presets,
-                sampling_profiles,
-                notice,
-            } => {
-                self.studio.prompt_presets = prompt_presets;
-                self.studio.sampling_profiles = sampling_profiles;
-                self.show_notice(notice);
-            }
-            CoordinatorEvent::AttachmentLoaded(att) => {
-                self.studio.attach_path_input.clear();
-                self.studio.attach_bar_open = false;
-                self.studio.pending_attachments.push(att);
-            }
-            CoordinatorEvent::ConversationExported { path, format } => {
-                self.show_notice(format!("Exported .{format} conversation to {path}"));
-            }
-            CoordinatorEvent::PathPicked { target, path } => self.apply_picked_path(target, path),
-            other => self.handle_hub_coordinator_event(other),
-        }
-    }
-
-    fn apply_bootstrap(&mut self, snapshot: BootstrapSnapshot) {
-        self.server.apply_bootstrap_settings(
-            &snapshot.settings,
-            snapshot.hardware.as_ref(),
-            snapshot.llama_binary_available,
-        );
-        self.conversations = snapshot.conversations;
-        self.models = snapshot.models;
-        self.offload_plans = snapshot.offload_plans.into_iter().collect();
-        self.hardware = snapshot.hardware;
-        self.hub.downloads = snapshot.downloads;
-        self.hub.hf_token_configured = snapshot.hf_token.is_some();
-        self.hf_token_input = snapshot.hf_token.unwrap_or_default();
-        if !snapshot.prompt_presets.is_empty() {
-            self.studio.prompt_presets = snapshot.prompt_presets;
-        }
-        if !snapshot.sampling_profiles.is_empty() {
-            self.studio.sampling_profiles = snapshot.sampling_profiles;
-        }
-        self.default_models_dir_input
-            .clone_from(&snapshot.settings.default_models_dir);
-        self.llama_binary_input
-            .clone_from(&snapshot.settings.llama_binary_path);
-        self.remote_url_input
-            .clone_from(&snapshot.settings.ollama_url);
-        self.remote_api_key_input = snapshot.settings.openai_api_key.clone().unwrap_or_default();
-        self.active_model_id = snapshot
-            .settings
-            .active_model_id
-            .clone()
-            .filter(|id| self.models.iter().any(|m| &m.id == id))
-            .or_else(|| self.models.first().map(|m| m.id.clone()));
-        self.settings = snapshot.settings;
-
-        if self.active_conversation_id.is_none() {
-            self.active_conversation_id = self.conversations.first().map(|c| c.id.clone());
-            if let Some(params) = self.active_conversation().map(|c| c.params.clone()) {
-                self.studio.sync_inputs_from_params(&params);
-            }
-            self.rebuild_active_entries();
-        }
     }
 }
 

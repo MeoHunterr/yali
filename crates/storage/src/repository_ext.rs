@@ -151,4 +151,35 @@ impl SqliteRepository {
         self.send_async(|reply| WorkerCommand::LoadThemeMode { reply })
             .await
     }
+
+    pub async fn save_auto_load_last_model(&self, enabled: bool) -> StorageResult<()> {
+        self.send_async(|reply| WorkerCommand::SaveAutoLoadLastModel { enabled, reply })
+            .await
+    }
+
+    pub async fn load_auto_load_last_model(&self) -> StorageResult<bool> {
+        self.send_async(|reply| WorkerCommand::LoadAutoLoadLastModel { reply })
+            .await
+    }
+
+    pub async fn save_eject_model_on_exit(&self, enabled: bool) -> StorageResult<()> {
+        self.send_async(|reply| WorkerCommand::SaveEjectModelOnExit { enabled, reply })
+            .await
+    }
+
+    pub async fn load_eject_model_on_exit(&self) -> StorageResult<bool> {
+        self.send_async(|reply| WorkerCommand::LoadEjectModelOnExit { reply })
+            .await
+    }
+
+    pub async fn save_last_used_model_id(&self, model_id: Option<&str>) -> StorageResult<()> {
+        let model_id = model_id.map(str::to_owned);
+        self.send_async(|reply| WorkerCommand::SaveLastUsedModelId { model_id, reply })
+            .await
+    }
+
+    pub async fn load_last_used_model_id(&self) -> StorageResult<Option<String>> {
+        self.send_async(|reply| WorkerCommand::LoadLastUsedModelId { reply })
+            .await
+    }
 }

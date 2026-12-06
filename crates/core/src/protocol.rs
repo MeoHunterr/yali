@@ -90,6 +90,7 @@ pub enum AppCommand {
         conversation_id: ConversationId,
         model_id: String,
     },
+    UnloadModel,
     ProbeHardware,
     SearchHub {
         query: HubSearchQuery,

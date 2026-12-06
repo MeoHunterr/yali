@@ -52,7 +52,8 @@ fn layout_boot() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
             offload_plans: Vec::new(),
             hardware: None,
             settings: StudioSettings {
-                active_model_id: Some("llama-q4".to_owned()),
+                auto_load_last_model: true,
+                last_used_model_id: Some("llama-q4".to_owned()),
                 ..StudioSettings::default()
             },
             downloads: Vec::new(),
@@ -76,23 +77,32 @@ fn drain(rx: &mut mpsc::Receiver<CoordinatorCommand>) -> Vec<CoordinatorCommand>
 #[test]
 fn keyboard_shortcuts_map_to_layout_messages() {
     assert!(matches!(
-        shortcut_message(Some('b')),
+        shortcut_message(Some('b'), false),
         Some(UiMessage::ToggleConversations)
     ));
     assert!(matches!(
-        shortcut_message(Some('i')),
+        shortcut_message(Some('i'), false),
         Some(UiMessage::ToggleInspector)
     ));
     assert!(matches!(
-        shortcut_message(Some('l')),
+        shortcut_message(Some('l'), false),
         Some(UiMessage::ToggleModelSwitcher)
     ));
     assert!(matches!(
-        shortcut_message(Some('n')),
+        shortcut_message(Some('r'), false),
+        Some(UiMessage::ReloadLastModel)
+    ));
+    assert!(matches!(
+        shortcut_message(Some('n'), false),
         Some(UiMessage::NewChat)
     ));
-    assert!(shortcut_message(Some('x')).is_none());
-    assert!(shortcut_message(None).is_none());
+    assert!(matches!(
+        shortcut_message(Some('e'), true),
+        Some(UiMessage::EjectModel)
+    ));
+    assert!(shortcut_message(Some('e'), false).is_none());
+    assert!(shortcut_message(Some('x'), false).is_none());
+    assert!(shortcut_message(None, false).is_none());
 }
 
 #[test]
@@ -169,7 +179,7 @@ fn eject_and_reload_last_model_round_trip() {
     assert!(
         drain(&mut rx)
             .iter()
-            .any(|cmd| matches!(cmd, CoordinatorCommand::SaveActiveModel { model_id: None }))
+            .any(|cmd| matches!(cmd, CoordinatorCommand::Core(AppCommand::UnloadModel)))
     );
 
     let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::ModelsUpdated {
@@ -238,4 +248,60 @@ fn top_bar_tabs_switch_views_and_trigger_hub_search() {
 
     let _ = state.update(UiMessage::NewChat);
     assert_eq!(state.active_view, ActiveView::Chat);
+}
+
+#[test]
+fn cold_start_defaults_keep_model_unloaded_and_preserve_reload_pill() {
+    let defaults = StudioSettings::default();
+    assert!(!defaults.auto_load_last_model);
+    assert!(defaults.eject_model_on_exit);
+
+    let (tx, mut rx) = mpsc::channel(64);
+    let mut state = AppState::with_command_channel(tx);
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
+        Box::new(BootstrapSnapshot {
+            conversations: Vec::new(),
+            models: layout_models(),
+            offload_plans: Vec::new(),
+            hardware: None,
+            settings: StudioSettings {
+                last_used_model_id: Some("qwen-ollama".to_owned()),
+                ..StudioSettings::default()
+            },
+            downloads: Vec::new(),
+            hf_token: None,
+            llama_binary_available: true,
+            prompt_presets: Vec::new(),
+            sampling_profiles: Vec::new(),
+        }),
+    )));
+    assert!(state.active_model_id.is_none());
+    assert_eq!(
+        state.reloadable_model().map(|m| m.id.as_str()),
+        Some("qwen-ollama")
+    );
+
+    let _ = state.update(UiMessage::ReloadLastModel);
+    assert_eq!(state.active_model_id.as_deref(), Some("qwen-ollama"));
+    assert!(state.active_params().thinking_enabled);
+    drain(&mut rx);
+
+    let _ = state.update(UiMessage::SetAutoLoadLastModel(true));
+    let _ = state.update(UiMessage::SetEjectModelOnExit(false));
+    assert!(state.settings.auto_load_last_model);
+    assert!(!state.settings.eject_model_on_exit);
+    assert!(drain(&mut rx).iter().any(|cmd| matches!(
+        cmd,
+        CoordinatorCommand::SaveLifecycleSettings {
+            auto_load_last_model: true,
+            eject_model_on_exit: false,
+        }
+    )));
+
+    let _ = state.update(UiMessage::WindowCloseRequested);
+    assert!(
+        drain(&mut rx)
+            .iter()
+            .any(|cmd| matches!(cmd, CoordinatorCommand::ShutdownForExit))
+    );
 }

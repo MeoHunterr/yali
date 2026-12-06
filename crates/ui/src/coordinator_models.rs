@@ -175,7 +175,7 @@ impl CoordinatorWorker {
         .await
     }
 
-    async fn emit_models_updated(
+    pub(crate) async fn emit_models_updated(
         &self,
         notice: Option<String>,
         output: &mut futures_mpsc::Sender<UiMessage>,
@@ -273,6 +273,8 @@ fn infer_reasoning_flag(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.contains("deepseek-r1")
         || lower.contains("qwq")
+        || lower.contains("qwen3")
+        || lower.contains("glm-z1")
         || lower.contains("thinking")
         || lower.contains("reason")
 }

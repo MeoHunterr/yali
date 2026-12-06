@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::sync::Mutex as AsyncMutex;
@@ -91,6 +93,18 @@ impl LlamaLaunchSpec {
         self.mmproj_path = Some(path);
         Ok(self)
     }
+
+    pub fn with_mmproj_if_enabled(
+        mut self,
+        mmproj_path: Option<impl Into<PathBuf>>,
+        vision_enabled: bool,
+    ) -> Result<Self, CoreError> {
+        if !vision_enabled {
+            self.mmproj_path = None;
+            return Ok(self);
+        }
+        self.with_mmproj(mmproj_path)
+    }
 }
 
 fn has_gguf_extension(path: &Path) -> bool {
@@ -104,6 +118,7 @@ pub struct LlamaServerManager {
     config: LlamaServerConfig,
     http_client: reqwest::Client,
     active: AsyncMutex<Option<RunningInstance>>,
+    eject_on_exit: Arc<AtomicBool>,
 }
 
 impl LlamaServerManager {
@@ -119,6 +134,7 @@ impl LlamaServerManager {
             config,
             http_client,
             active: AsyncMutex::new(None),
+            eject_on_exit: Arc::new(AtomicBool::new(true)),
         })
     }
 
@@ -127,6 +143,24 @@ impl LlamaServerManager {
             config,
             http_client,
             active: AsyncMutex::new(None),
+            eject_on_exit: Arc::new(AtomicBool::new(true)),
+        }
+    }
+
+    pub fn set_eject_on_exit(&self, enabled: bool) {
+        self.eject_on_exit.store(enabled, Ordering::Release);
+    }
+
+    pub fn eject_on_exit(&self) -> bool {
+        self.eject_on_exit.load(Ordering::Acquire)
+    }
+
+    pub async fn active_pid(&self) -> Option<u32> {
+        let mut guard = self.active.lock().await;
+        let running = guard.as_mut()?;
+        match running.child.try_wait() {
+            Ok(None) => running.child.id(),
+            _ => None,
         }
     }
 
@@ -160,8 +194,17 @@ impl LlamaServerManager {
     }
 
     pub fn kill_active_now(&self) {
-        if let Ok(mut guard) = self.active.try_lock() {
-            let _ = guard.take();
+        if let Ok(mut guard) = self.active.try_lock()
+            && let Some(mut instance) = guard.take()
+        {
+            let _ = instance.child.start_kill();
+            let _ = std::fs::remove_file(&instance.stderr_path);
+        }
+    }
+
+    pub fn kill_active_on_exit(&self) {
+        if self.eject_on_exit() {
+            self.kill_active_now();
         }
     }
 
@@ -193,7 +236,8 @@ impl LlamaServerManager {
             verify_gguf_exists(mmproj).await?;
         }
         let port = allocate_localhost_port().await?;
-        let mut instance = spawn_llama_child(&self.config, spec, port)?;
+        let mut instance =
+            spawn_llama_child(&self.config, spec, port, Arc::clone(&self.eject_on_exit))?;
         self.wait_until_healthy(&mut instance, cancel).await?;
         let base_url = format!("http://127.0.0.1:{}", instance.port);
         *guard = Some(instance);
@@ -220,7 +264,7 @@ impl LlamaServerManager {
             }
 
             if Instant::now() >= deadline {
-                let stderr = read_stderr_tail(&instance.stderr_tail);
+                let stderr = read_stderr_tail(&instance.stderr_path).await;
                 abort_child(instance, self.config.shutdown_timeout).await;
                 let msg = if stderr.is_empty() {
                     format!(

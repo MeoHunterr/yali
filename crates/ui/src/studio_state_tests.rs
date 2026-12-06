@@ -45,7 +45,8 @@ fn studio_boot() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
             offload_plans: Vec::new(),
             hardware: None,
             settings: StudioSettings {
-                active_model_id: Some("coder-text".to_owned()),
+                auto_load_last_model: true,
+                last_used_model_id: Some("coder-text".to_owned()),
                 ..StudioSettings::default()
             },
             downloads: Vec::new(),
@@ -328,5 +329,43 @@ fn code_snippet_and_vision_image_attachments_flow() -> anyhow::Result<()> {
     } else {
         anyhow::bail!("expected StartChatStream");
     }
+
+    let _ = state.update(UiMessage::SetVisionEnabled(false));
+    assert!(!state.active_vision_enabled());
+    let _ = state.update(UiMessage::AttachPathChanged("/tmp/blocked.png".to_owned()));
+    let _ = state.update(UiMessage::RequestAttachFile);
+    assert!(
+        state
+            .toast_for_active_view()
+            .is_some_and(|t| t.message.contains("Vision is turned OFF"))
+    );
+
+    let _ = state.update(UiMessage::SetThinkingEnabled(true));
+    assert!(state.active_params().thinking_enabled);
+    let _ = state.update(UiMessage::ToggleModelReasoning {
+        model_id: "coder-text".to_owned(),
+        enabled: true,
+    });
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::PathPicked {
+        target: crate::message::FilePickerTarget::ModelMmproj {
+            model_id: "coder-text".to_owned(),
+        },
+        path: "/models/mmproj-coder.gguf".to_owned(),
+    }));
+    let coder = state
+        .models
+        .iter()
+        .find(|m| m.id == "coder-text")
+        .ok_or_else(|| anyhow::anyhow!("missing coder-text"))?;
+    assert!(coder.supports_reasoning);
+    assert!(coder.is_vision_capable());
+    let _ = state.update(UiMessage::ClearModelMmproj("coder-text".to_owned()));
+    let cleared = state
+        .models
+        .iter()
+        .find(|m| m.id == "coder-text")
+        .ok_or_else(|| anyhow::anyhow!("missing coder-text"))?;
+    assert_eq!(cleared.mmproj_path, None);
+    assert!(!cleared.supports_vision);
     Ok(())
 }

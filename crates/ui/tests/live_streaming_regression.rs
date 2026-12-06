@@ -124,7 +124,11 @@ async fn boot_gated_session() -> anyhow::Result<(AppState, CoordinatorHandle, Ar
             models: vec![model],
             offload_plans: Vec::new(),
             hardware: None,
-            settings: StudioSettings::default(),
+            settings: StudioSettings {
+                auto_load_last_model: true,
+                last_used_model_id: Some("qwen3-8b-q4".to_owned()),
+                ..StudioSettings::default()
+            },
             downloads: Vec::new(),
             hf_token: None,
             llama_binary_available: true,

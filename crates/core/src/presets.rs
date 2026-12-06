@@ -99,6 +99,7 @@ impl SamplingProfile {
             context_length: self.ctx_size,
             seed: self.seed,
             system_prompt: None,
+            ..GenerationParams::default()
         };
         candidate.validate()
     }

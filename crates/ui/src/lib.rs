@@ -2,12 +2,14 @@ pub mod brand_icons;
 pub mod coordinator;
 mod coordinator_bootstrap;
 mod coordinator_hub;
+mod coordinator_lifecycle;
 mod coordinator_models;
 mod coordinator_ops;
 mod coordinator_picker;
 pub mod coordinator_server;
 mod coordinator_studio;
 mod coordinator_turns;
+mod events_state;
 pub mod hub_state;
 pub mod icons;
 pub mod layout_state;
@@ -52,6 +54,7 @@ pub fn run() -> anyhow::Result<()> {
         .title(AppState::title)
         .theme(AppState::theme)
         .subscription(AppState::subscription)
+        .exit_on_close_request(false)
         .window_size((1280.0, 820.0))
         .centered()
         .antialiasing(true)

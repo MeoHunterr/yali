@@ -48,6 +48,7 @@ impl CoordinatorWorker {
                 self.mutate_stored_conversation(&conversation_id, |c| c.model_id = Some(model_id))
                     .await
             }
+            AppCommand::UnloadModel => self.unload_active_model().await,
             AppCommand::CancelGeneration { request_id } => {
                 if let Some(token) = self.active_cancels.remove(&request_id) {
                     token.cancel();
@@ -241,6 +242,20 @@ impl CoordinatorWorker {
             .await;
         self.repo
             .delete_model(&model_id)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    pub(crate) async fn unload_active_model(&mut self) -> Result<(), String> {
+        for (_, token) in self.active_cancels.drain() {
+            token.cancel();
+        }
+        if let Some(unified) = &self.unified_provider {
+            unified.shutdown().await.map_err(|e| e.to_string())?;
+        }
+        self.settings.active_model_id = None;
+        self.repo
+            .save_setting(crate::coordinator::SETTINGS_KEY, &self.settings)
             .await
             .map_err(|e| e.to_string())
     }

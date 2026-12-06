@@ -8,6 +8,7 @@ use crate::icons::Icon;
 use crate::message::{PromptPresetChoice, SamplingChoice, UiMessage};
 use crate::state::AppState;
 use crate::theme;
+use crate::views::chat::composer::{think_toggle_chip, vision_toggle_chip};
 use crate::views::resources::system_resources_card;
 use crate::views::widgets::{Tone, card, hairline_h, icon_button, section_label, text_button};
 
@@ -17,6 +18,8 @@ const DEFAULT_CTX_CEILING: u32 = 32_768;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     let body = column![
+        capabilities_section(state),
+        hairline_h(),
         prompt_section(state),
         hairline_h(),
         sampling_section(state),
@@ -67,6 +70,16 @@ where
     .spacing(4)
     .align_y(Center)
     .into()
+}
+
+fn capabilities_section(state: &AppState) -> Element<'_, UiMessage> {
+    let mut chips = row![think_toggle_chip(state)].spacing(8).align_y(Center);
+    if state.active_model_supports_vision() {
+        chips = chips.push(vision_toggle_chip(state));
+    }
+    column![section_label("REASONING & VISION"), chips]
+        .spacing(theme::SPACE_SM)
+        .into()
 }
 
 fn prompt_section(state: &AppState) -> Element<'_, UiMessage> {

@@ -43,6 +43,24 @@ pub trait StorageRepository: Send + Sync {
     fn load_llama_binary_path(&self) -> Result<Option<String>, CoreError>;
     fn save_theme_mode(&self, mode: ThemeMode) -> Result<(), CoreError>;
     fn load_theme_mode(&self) -> Result<ThemeMode, CoreError>;
+    fn save_auto_load_last_model(&self, _enabled: bool) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn load_auto_load_last_model(&self) -> Result<bool, CoreError> {
+        Ok(false)
+    }
+    fn save_eject_model_on_exit(&self, _enabled: bool) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn load_eject_model_on_exit(&self) -> Result<bool, CoreError> {
+        Ok(true)
+    }
+    fn save_last_used_model_id(&self, _model_id: Option<&str>) -> Result<(), CoreError> {
+        Ok(())
+    }
+    fn load_last_used_model_id(&self) -> Result<Option<String>, CoreError> {
+        Ok(None)
+    }
 }
 
 /// Backpressure-aware asynchronous sink receiving streaming inference events.

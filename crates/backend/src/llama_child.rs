@@ -1,12 +1,12 @@
-use std::path::Path;
+use std::fs::OpenOptions;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
-use tokio::process::{Child, ChildStderr, Command};
-use tokio::task::JoinHandle;
+use tokio::process::{Child, Command};
 use yali_core::{BackendKind, CoreError};
 
 use crate::llama_process::{LlamaLaunchSpec, LlamaServerConfig};
@@ -19,14 +19,16 @@ pub(crate) struct RunningInstance {
     pub spec: LlamaLaunchSpec,
     pub port: u16,
     pub child: Child,
-    pub stderr_tail: Arc<StdMutex<Vec<u8>>>,
-    pub stderr_task: JoinHandle<()>,
+    pub stderr_path: PathBuf,
+    pub eject_on_exit: Arc<AtomicBool>,
 }
 
 impl Drop for RunningInstance {
     fn drop(&mut self) {
-        let _ = self.child.start_kill();
-        self.stderr_task.abort();
+        if self.eject_on_exit.load(Ordering::Acquire) {
+            let _ = self.child.start_kill();
+            let _ = std::fs::remove_file(&self.stderr_path);
+        }
     }
 }
 
@@ -36,9 +38,8 @@ pub(crate) async fn check_child_alive(
 ) -> Result<(), CoreError> {
     match instance.child.try_wait() {
         Ok(Some(status)) => {
-            let _ =
-                tokio::time::timeout(Duration::from_millis(100), &mut instance.stderr_task).await;
-            let stderr = read_stderr_tail(&instance.stderr_tail);
+            let stderr = read_stderr_tail(&instance.stderr_path).await;
+            let _ = tokio::fs::remove_file(&instance.stderr_path).await;
             let detail = if stderr.is_empty() {
                 format!("llama-server exited early with {status}")
             } else {
@@ -94,6 +95,7 @@ pub(crate) fn spawn_llama_child(
     config: &LlamaServerConfig,
     spec: LlamaLaunchSpec,
     port: u16,
+    eject_on_exit: Arc<AtomicBool>,
 ) -> Result<RunningInstance, CoreError> {
     let resolved_bin = resolve_llama_server_binary(&config.binary_path).ok_or_else(|| {
         CoreError::Backend {
@@ -104,14 +106,16 @@ pub(crate) fn spawn_llama_child(
             ),
         }
     })?;
+    // Redirect stderr to a temp file instead of a pipe so keeping `llama-server` warm after UI exit
+    // (`eject_on_exit == false`) can never hit SIGPIPE/EPIPE when the parent process terminates.
+    let (stderr_path, stderr_stdio) = open_stderr_log_file(port);
+
     let mut cmd = Command::new(&resolved_bin);
     cmd.arg("--model").arg(&spec.model_path);
     if let Some(mmproj) = &spec.mmproj_path {
         cmd.arg("--mmproj").arg(mmproj);
     }
-    cmd.arg("--host")
-        .arg("127.0.0.1")
-        .arg("--port")
+    cmd.args(["--host", "127.0.0.1", "--port"])
         .arg(port.to_string())
         .arg("--ctx-size")
         .arg(spec.ctx_size.to_string())
@@ -120,63 +124,50 @@ pub(crate) fn spawn_llama_child(
         .args(&config.extra_args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .stderr(stderr_stdio)
+        .kill_on_drop(false);
+    #[cfg(unix)]
+    cmd.process_group(0);
     apply_companion_library_env(&mut cmd, &resolved_bin);
 
-    let mut child = cmd.spawn().map_err(|err| CoreError::Backend {
+    let child = cmd.spawn().map_err(|err| CoreError::Backend {
         kind: BackendKind::LlamaServerLocal,
         message: format!("failed to spawn {}: {err}", resolved_bin.display()),
     })?;
-
-    let stderr_tail = Arc::new(StdMutex::new(Vec::new()));
-    let stderr_task = spawn_stderr_drain(child.stderr.take(), Arc::clone(&stderr_tail));
 
     Ok(RunningInstance {
         spec,
         port,
         child,
-        stderr_tail,
-        stderr_task,
+        stderr_path,
+        eject_on_exit,
     })
 }
 
-fn spawn_stderr_drain(stderr: Option<ChildStderr>, tail: Arc<StdMutex<Vec<u8>>>) -> JoinHandle<()> {
-    // Continuously drain stderr so pipe buffer saturation (>64 KiB) never blocks `llama-server`.
-    tokio::spawn(async move {
-        let Some(mut reader) = stderr else {
-            return;
-        };
-        let mut chunk = [0_u8; 1024];
-        loop {
-            match reader.read(&mut chunk).await {
-                Ok(0) | Err(_) => break,
-                Ok(read_len) => {
-                    let mut guard = match tail.lock() {
-                        Ok(g) => g,
-                        Err(poisoned) => poisoned.into_inner(),
-                    };
-                    guard.extend_from_slice(&chunk[..read_len]);
-                    if guard.len() > MAX_STDERR_TAIL_BYTES {
-                        let excess = guard.len() - MAX_STDERR_TAIL_BYTES;
-                        guard.drain(..excess);
-                    }
-                }
-            }
-        }
-    })
+fn open_stderr_log_file(port: u16) -> (PathBuf, Stdio) {
+    let path = std::env::temp_dir().join(format!(
+        "yali-llama-stderr-{}-{port}.log",
+        std::process::id()
+    ));
+    let stdio = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&path)
+        .map_or_else(|_| Stdio::null(), Stdio::from);
+    (path, stdio)
 }
 
-pub(crate) fn read_stderr_tail(tail: &Arc<StdMutex<Vec<u8>>>) -> String {
-    let guard = match tail.lock() {
-        Ok(g) => g,
-        Err(poisoned) => poisoned.into_inner(),
+pub(crate) async fn read_stderr_tail(path: &Path) -> String {
+    let Ok(bytes) = tokio::fs::read(path).await else {
+        return String::new();
     };
-    String::from_utf8_lossy(&guard).trim().to_owned()
+    let start = bytes.len().saturating_sub(MAX_STDERR_TAIL_BYTES);
+    String::from_utf8_lossy(&bytes[start..]).trim().to_owned()
 }
 
 pub(crate) async fn abort_child(instance: &mut RunningInstance, timeout: Duration) {
     let _ = instance.child.start_kill();
     let _ = tokio::time::timeout(timeout, instance.child.wait()).await;
-    instance.stderr_task.abort();
+    let _ = tokio::fs::remove_file(&instance.stderr_path).await;
 }

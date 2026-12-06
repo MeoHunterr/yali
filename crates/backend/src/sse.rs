@@ -43,13 +43,21 @@ pub struct SseParser {
     data_lines: Vec<String>,
     event_name: Option<String>,
     saw_first_line: bool,
+    saw_native_reasoning: bool,
     think: ThinkTagSplitter,
     done: bool,
 }
 
 impl SseParser {
     pub fn new() -> Self {
-        Self::default()
+        Self::with_thinking(true)
+    }
+
+    pub fn with_thinking(thinking_enabled: bool) -> Self {
+        Self {
+            think: ThinkTagSplitter::with_thinking(thinking_enabled),
+            ..Self::default()
+        }
     }
 
     pub fn is_done(&self) -> bool {
@@ -288,7 +296,9 @@ impl SseParser {
     ) {
         if let Some(reasoning) = delta.reasoning_content.or(delta.reasoning)
             && !reasoning.is_empty()
+            && (self.saw_native_reasoning || !reasoning.trim().is_empty())
         {
+            self.saw_native_reasoning = true;
             self.think.note_native_reasoning(items);
             items.push(ParsedSseItem::ReasoningDelta(reasoning));
         }
@@ -373,16 +383,12 @@ struct LlamaTimings {
 
 pub(crate) fn extract_error_message(raw: &str) -> String {
     if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) {
-        if let Some(msg) = val
+        let extracted = val
             .get("error")
             .and_then(|err| err.get("message").and_then(serde_json::Value::as_str))
-        {
-            return msg.to_owned();
-        }
-        if let Some(msg) = val.get("error").and_then(serde_json::Value::as_str) {
-            return msg.to_owned();
-        }
-        if let Some(msg) = val.get("message").and_then(serde_json::Value::as_str) {
+            .or_else(|| val.get("error").and_then(serde_json::Value::as_str))
+            .or_else(|| val.get("message").and_then(serde_json::Value::as_str));
+        if let Some(msg) = extracted {
             return msg.to_owned();
         }
     }

@@ -187,14 +187,15 @@ impl AppState {
                 if matches!(key.as_ref(), Key::Named(Named::Escape)) {
                     Some(UiMessage::EscapePressed)
                 } else if modifiers.command() || modifiers.control() {
-                    shortcut_message(key.to_latin(physical_key))
+                    shortcut_message(key.to_latin(physical_key), modifiers.shift())
                 } else {
                     None
                 }
             }
             _ => None,
         });
-        Subscription::batch([coordinator::subscription(), keyboard_sub])
+        let close_sub = iced::window::close_requests().map(|_| UiMessage::WindowCloseRequested);
+        Subscription::batch([coordinator::subscription(), keyboard_sub, close_sub])
     }
 
     pub fn is_streaming(&self) -> bool {
@@ -288,6 +289,10 @@ impl AppState {
             UiMessage::SelectActiveModel(choice) => {
                 self.apply_active_model(choice.id);
                 Task::none()
+            }
+            UiMessage::WindowCloseRequested => self.request_window_close(),
+            UiMessage::ForceExit | UiMessage::Coordinator(CoordinatorEvent::ExitReady) => {
+                iced::exit()
             }
             msg @ (UiMessage::HubSearchQueryChanged(_) | UiMessage::HubCopyRepoId(_)) => {
                 self.handle_hub_task_message(msg)

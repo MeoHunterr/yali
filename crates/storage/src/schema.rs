@@ -9,7 +9,7 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-pub const LATEST_SCHEMA_VERSION: u32 = 3;
+pub const LATEST_SCHEMA_VERSION: u32 = 4;
 
 const MIGRATION_V1_SQL: &str = "
 CREATE TABLE conversations (
@@ -210,6 +210,11 @@ INSERT INTO sampling_profiles (
     ('builtin-creative', 'Creative', 0.95, 0.95, 0.05, 1.12, 2048, 8192, NULL, 1, 0);
 ";
 
+const MIGRATION_V4_SQL: &str = "
+ALTER TABLE conversations ADD COLUMN thinking_enabled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE conversations ADD COLUMN vision_enabled INTEGER NOT NULL DEFAULT 1;
+";
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: 1,
@@ -225,6 +230,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 3,
         name: "studio_presets_and_multimodal",
         sql: MIGRATION_V3_SQL,
+    },
+    Migration {
+        version: 4,
+        name: "conversation_thinking_and_vision_flags",
+        sql: MIGRATION_V4_SQL,
     },
 ];
 

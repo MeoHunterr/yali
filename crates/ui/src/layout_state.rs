@@ -1,3 +1,6 @@
+use std::time::Duration;
+
+use iced::Task;
 use yali_core::{AppCommand, BackendKind, ModelDescriptor, ThemeMode};
 
 use crate::message::{ActiveView, CoordinatorCommand, UiMessage};
@@ -32,11 +35,19 @@ pub const NAV_TABS: [ActiveView; 4] = [
     ActiveView::Server,
 ];
 
-pub(crate) fn shortcut_message(key: Option<char>) -> Option<UiMessage> {
-    match key? {
+pub(crate) fn shortcut_message(key: Option<char>, shift: bool) -> Option<UiMessage> {
+    let ch = key?.to_ascii_lowercase();
+    if shift {
+        return match ch {
+            'e' => Some(UiMessage::EjectModel),
+            _ => None,
+        };
+    }
+    match ch {
         'n' => Some(UiMessage::NewChat),
         'b' => Some(UiMessage::ToggleConversations),
         'l' => Some(UiMessage::ToggleModelSwitcher),
+        'r' => Some(UiMessage::ReloadLastModel),
         'i' => Some(UiMessage::ToggleInspector),
         _ => None,
     }
@@ -61,8 +72,28 @@ impl AppState {
         if self.active_model_id.is_some() {
             return None;
         }
-        let id = self.layout.ejected_model_id.as_deref()?;
+        let id = self
+            .layout
+            .ejected_model_id
+            .as_deref()
+            .or(self.settings.last_used_model_id.as_deref())?;
         self.models.iter().find(|m| m.id == id)
+    }
+
+    pub(crate) fn request_window_close(&mut self) -> Task<UiMessage> {
+        self.cancel_active_stream();
+        let Some(tx) = &self.coordinator_tx else {
+            return iced::exit();
+        };
+        if tx.try_send(CoordinatorCommand::ShutdownForExit).is_err() {
+            return iced::exit();
+        }
+        Task::perform(
+            async {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+            },
+            |()| UiMessage::ForceExit,
+        )
     }
 
     pub(crate) fn apply_loaded_theme_mode(&mut self, mode: ThemeMode) {
@@ -121,9 +152,13 @@ impl AppState {
         let Some(previous) = self.active_model_id.take() else {
             return;
         };
-        self.layout.ejected_model_id = Some(previous);
+        if self.is_streaming() {
+            self.cancel_active_stream();
+        }
+        self.layout.ejected_model_id = Some(previous.clone());
+        self.settings.last_used_model_id = Some(previous);
         self.layout.model_switcher_open = false;
         self.settings.active_model_id = None;
-        self.dispatch(CoordinatorCommand::SaveActiveModel { model_id: None });
+        self.dispatch(CoordinatorCommand::Core(AppCommand::UnloadModel));
     }
 }

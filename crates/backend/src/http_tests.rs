@@ -44,6 +44,7 @@ fn build_request(
         }],
         params: GenerationParams {
             system_prompt: Some("Reply tersely.".to_owned()),
+            thinking_enabled: true,
             ..GenerationParams::default()
         },
         offload_plan: None,

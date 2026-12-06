@@ -34,16 +34,20 @@ fn v2_database_migrates_to_v3_preserving_rows_and_seeding_builtins() -> Result<(
     )?;
 
     assert_eq!(run_migrations(&mut conn)?, LATEST_SCHEMA_VERSION);
-    assert_eq!(LATEST_SCHEMA_VERSION, 3);
+    assert_eq!(LATEST_SCHEMA_VERSION, 4);
 
-    let (min_p, repeat_penalty, seed): (f32, f32, Option<i64>) = conn.query_row(
-        "SELECT min_p, repeat_penalty, seed FROM conversations WHERE id = 'legacy-c1'",
-        [],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
+    let (min_p, repeat_penalty, seed, thinking, vision_enabled): (f32, f32, Option<i64>, i64, i64) =
+        conn.query_row(
+            "SELECT min_p, repeat_penalty, seed, thinking_enabled, vision_enabled
+             FROM conversations WHERE id = 'legacy-c1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
     assert!((min_p - 0.05).abs() < 1e-6);
     assert!((repeat_penalty - 1.0).abs() < 1e-6);
     assert_eq!(seed, None);
+    assert_eq!(thinking, 0);
+    assert_eq!(vision_enabled, 1);
 
     let (mmproj, vision): (Option<String>, i64) = conn.query_row(
         "SELECT mmproj_path, supports_vision FROM models WHERE id = 'legacy-m1'",
@@ -83,6 +87,8 @@ async fn fork_truncate_and_multimodal_messages_persist_and_clean_fts() -> Result
             context_length: 16384,
             seed: Some(777),
             system_prompt: Some("Inspect diagrams carefully.".to_owned()),
+            thinking_enabled: true,
+            vision_enabled: true,
         },
         messages: vec![
             ChatMessage {
@@ -223,5 +229,62 @@ async fn presets_and_sampling_profiles_persist_and_protect_builtins() -> Result<
             .iter()
             .any(|p| p.id == "user-preset-1")
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn lifecycle_settings_and_model_capabilities_roundtrip() -> Result<(), Box<dyn Error>> {
+    let repo = SqliteRepository::open_in_memory()?;
+
+    assert!(!repo.load_auto_load_last_model().await?);
+    assert!(repo.load_eject_model_on_exit().await?);
+    assert_eq!(repo.load_last_used_model_id().await?, None);
+
+    repo.save_auto_load_last_model(true).await?;
+    repo.save_eject_model_on_exit(false).await?;
+    repo.save_last_used_model_id(Some("  qwen3-8b-q4  "))
+        .await?;
+    assert!(repo.load_auto_load_last_model().await?);
+    assert!(!repo.load_eject_model_on_exit().await?);
+    assert_eq!(
+        repo.load_last_used_model_id().await?.as_deref(),
+        Some("qwen3-8b-q4")
+    );
+
+    repo.save_last_used_model_id(Some("   ")).await?;
+    assert_eq!(repo.load_last_used_model_id().await?, None);
+
+    let mut model = ModelDescriptor {
+        id: "qwen2.5-vl-7b".to_owned(),
+        display_name: "Qwen 2.5 VL 7B".to_owned(),
+        backend: BackendKind::LlamaServerLocal,
+        location: "/models/qwen2.5-vl-7b.gguf".to_owned(),
+        gguf: None,
+        mmproj_path: None,
+        supports_reasoning: false,
+        supports_vision: false,
+    };
+    repo.upsert_model(&model).await?;
+
+    model.supports_reasoning = true;
+    model.supports_vision = true;
+    model.mmproj_path = Some("/models/mmproj-qwen2.5-vl-f16.gguf".to_owned());
+    repo.upsert_model(&model).await?;
+
+    let updated = repo.get_model("qwen2.5-vl-7b").await?.ok_or("missing")?;
+    assert!(updated.supports_reasoning);
+    assert!(updated.supports_vision);
+    assert_eq!(
+        updated.mmproj_path.as_deref(),
+        Some("/models/mmproj-qwen2.5-vl-f16.gguf")
+    );
+
+    model.mmproj_path = None;
+    model.supports_vision = false;
+    repo.upsert_model(&model).await?;
+    let cleared = repo.get_model("qwen2.5-vl-7b").await?.ok_or("missing")?;
+    assert!(cleared.supports_reasoning);
+    assert!(!cleared.supports_vision);
+    assert_eq!(cleared.mmproj_path, None);
     Ok(())
 }

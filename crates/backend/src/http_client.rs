@@ -174,8 +174,16 @@ impl HttpStreamClient {
         let response = self
             .open_sse_response(kind, endpoint, &request, stop)
             .await?;
-        self.pump_sse_stream(kind, request.request_id, started_at, response, sink, stop)
-            .await
+        pump_sse_stream(
+            kind,
+            request.request_id,
+            request.params.thinking_enabled,
+            started_at,
+            response,
+            sink,
+            stop,
+        )
+        .await
     }
 
     async fn open_sse_response(
@@ -211,58 +219,58 @@ impl HttpStreamClient {
         }
         Ok(response)
     }
+}
 
-    async fn pump_sse_stream(
-        &self,
-        kind: BackendKind,
-        request_id: RequestId,
-        started_at: Instant,
-        response: reqwest::Response,
-        sink: &dyn EventSink,
-        stop: &mut CancelSignal,
-    ) -> Result<(), CoreError> {
-        let mut byte_stream = response.bytes_stream();
-        let mut parser = SseParser::new();
-        let mut tracker = StreamTimingTracker::new(started_at);
+async fn pump_sse_stream(
+    kind: BackendKind,
+    request_id: RequestId,
+    thinking_enabled: bool,
+    started_at: Instant,
+    response: reqwest::Response,
+    sink: &dyn EventSink,
+    stop: &mut CancelSignal,
+) -> Result<(), CoreError> {
+    let mut byte_stream = response.bytes_stream();
+    let mut parser = SseParser::with_thinking(thinking_enabled);
+    let mut tracker = StreamTimingTracker::new(started_at);
 
-        while !parser.is_done() {
-            // Poll cancellation first so buffered socket data never delays an explicit Stop action.
-            let next_chunk = tokio::select! {
-                biased;
-                () = stop.cancelled() => return Err(CoreError::Cancelled),
-                chunk = byte_stream.next() => chunk,
-            };
+    while !parser.is_done() {
+        // Poll cancellation first so buffered socket data never delays an explicit Stop action.
+        let next_chunk = tokio::select! {
+            biased;
+            () = stop.cancelled() => return Err(CoreError::Cancelled),
+            chunk = byte_stream.next() => chunk,
+        };
 
-            let Some(chunk_res) = next_chunk else {
-                let trailing = parser.finish().map_err(|err| map_sse_err(kind, err))?;
-                emit_items(request_id, trailing, &mut tracker, sink, stop).await?;
-                break;
-            };
+        let Some(chunk_res) = next_chunk else {
+            let trailing = parser.finish().map_err(|err| map_sse_err(kind, err))?;
+            emit_items(request_id, trailing, &mut tracker, sink, stop).await?;
+            break;
+        };
 
-            let bytes = chunk_res.map_err(|err| map_reqwest_err(kind, err))?;
-            let items = parser
-                .push_bytes(&bytes)
-                .map_err(|err| map_sse_err(kind, err))?;
-            if emit_items(request_id, items, &mut tracker, sink, stop).await? {
-                break;
-            }
+        let bytes = chunk_res.map_err(|err| map_reqwest_err(kind, err))?;
+        let items = parser
+            .push_bytes(&bytes)
+            .map_err(|err| map_sse_err(kind, err))?;
+        if emit_items(request_id, items, &mut tracker, sink, stop).await? {
+            break;
         }
-
-        if !tracker.emitted_usage && tracker.observed_deltas > 0 {
-            let stats = tracker.build_stats(0, tracker.observed_deltas, Instant::now());
-            send_cancellable(sink, StreamEvent::UsageStats { request_id, stats }, stop).await?;
-        }
-
-        send_cancellable(
-            sink,
-            StreamEvent::Completed {
-                request_id,
-                finish_reason: tracker.finish_reason,
-            },
-            stop,
-        )
-        .await
     }
+
+    if !tracker.emitted_usage && tracker.observed_deltas > 0 {
+        let stats = tracker.build_stats(0, tracker.observed_deltas, Instant::now());
+        send_cancellable(sink, StreamEvent::UsageStats { request_id, stats }, stop).await?;
+    }
+
+    send_cancellable(
+        sink,
+        StreamEvent::Completed {
+            request_id,
+            finish_reason: tracker.finish_reason,
+        },
+        stop,
+    )
+    .await
 }
 
 async fn emit_items(

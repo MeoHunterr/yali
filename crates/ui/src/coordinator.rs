@@ -94,7 +94,7 @@ impl Drop for CoordinatorWorker {
             token.cancel();
         }
         if let Some(unified) = &self.unified_provider {
-            unified.llama_manager().kill_active_now();
+            unified.llama_manager().kill_active_on_exit();
         }
     }
 }
@@ -228,7 +228,9 @@ impl CoordinatorWorker {
         if let Some(srv) = self.server_rt.api_server.take() {
             srv.stop().await;
         }
-        if let Some(unified) = &self.unified_provider {
+        if self.settings.eject_model_on_exit
+            && let Some(unified) = &self.unified_provider
+        {
             let _ = unified.shutdown().await;
         }
     }
@@ -352,14 +354,7 @@ impl CoordinatorWorker {
             CoordinatorCommand::SaveLlamaBinaryPath { binary_path } => {
                 self.update_llama_binary(binary_path, output).await
             }
-            CoordinatorCommand::SaveActiveModel { model_id } => {
-                self.settings.active_model_id = model_id;
-                self.repo
-                    .save_setting(SETTINGS_KEY, &self.settings)
-                    .await
-                    .map_err(|e| e.to_string())
-            }
-            other => self.execute_studio_command(other, output).await,
+            other => self.execute_lifecycle_command(other, output).await,
         }
     }
 }

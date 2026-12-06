@@ -28,6 +28,7 @@ impl CoordinatorWorker {
                     target,
                     FilePickerTarget::GgufModel
                         | FilePickerTarget::GgufMmproj
+                        | FilePickerTarget::ModelMmproj { .. }
                         | FilePickerTarget::ModelsDirectory
                 )
                 .then_some(fallback_dir)
@@ -50,14 +51,14 @@ async fn run_native_picker(
         }
     }
 
-    let picked = match target {
+    let picked = match &target {
         FilePickerTarget::GgufModel => dialog
             .set_title("Select Local GGUF Model")
             .add_filter("GGUF Model", &["gguf"])
             .pick_file()
             .await
             .map(|h| h.path().to_path_buf()),
-        FilePickerTarget::GgufMmproj => dialog
+        FilePickerTarget::GgufMmproj | FilePickerTarget::ModelMmproj { .. } => dialog
             .set_title("Select Companion mmproj GGUF")
             .add_filter("GGUF Multimodal Projector", &["gguf"])
             .pick_file()
@@ -70,7 +71,7 @@ async fn run_native_picker(
             .map(|h| h.path().to_path_buf()),
         FilePickerTarget::LlamaBinary => pick_llama_binary(dialog).await,
         FilePickerTarget::ChatAttachment { allow_images } => {
-            pick_chat_attachment(dialog, allow_images).await
+            pick_chat_attachment(dialog, *allow_images).await
         }
     };
 

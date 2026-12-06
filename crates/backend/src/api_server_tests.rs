@@ -70,7 +70,10 @@ fn sample_stream_request(model_id: &str, url: String) -> Result<InferenceRequest
             metrics: None,
             created_at_unix_ms: 1,
         }],
-        params: GenerationParams::default(),
+        params: GenerationParams {
+            thinking_enabled: true,
+            ..GenerationParams::default()
+        },
         offload_plan: None,
     })
 }

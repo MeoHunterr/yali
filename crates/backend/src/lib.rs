@@ -18,6 +18,8 @@ mod cancel_tests;
 #[cfg(test)]
 mod http_tests;
 #[cfg(test)]
+mod lifecycle_tests;
+#[cfg(test)]
 mod mock_server;
 #[cfg(test)]
 mod multimodal_tests;

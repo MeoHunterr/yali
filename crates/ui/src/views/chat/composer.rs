@@ -9,13 +9,16 @@ use crate::message::{FilePickerTarget, PromptPresetChoice, UiMessage};
 use crate::state::AppState;
 use crate::theme;
 use crate::views::chat::FEED_MAX_WIDTH;
-use crate::views::widgets::{Tone, icon_button, icon_tag, text_button, with_tooltip};
+use crate::views::widgets::{Tone, icon_button, text_button, with_tooltip};
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     let is_streaming = state.is_streaming();
     let mut dock = column![].spacing(6);
     if !state.studio.pending_attachments.is_empty() {
         dock = dock.push(attachment_chips(state));
+    }
+    if has_blocked_vision_attachments(state) {
+        dock = dock.push(vision_disabled_hint(state));
     }
     if state.studio.attach_bar_open {
         dock = dock.push(attach_bar(state));
@@ -50,6 +53,27 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     .into()
 }
 
+fn has_blocked_vision_attachments(state: &AppState) -> bool {
+    state
+        .studio
+        .pending_attachments
+        .iter()
+        .any(|att| matches!(att, PendingAttachment::Image(_)))
+        && !state.active_vision_enabled()
+}
+
+fn vision_disabled_hint(state: &AppState) -> Element<'_, UiMessage> {
+    let msg = if state.active_model_supports_vision() {
+        "Vision is OFF — enable the Vision chip below (or remove image attachments) before sending."
+    } else {
+        "Active model has no Vision support — remove image attachments or switch to a Vision model."
+    };
+    container(text(msg).size(11.5).color(theme::WARNING))
+        .padding([4, 10])
+        .style(theme::pill(theme::WARNING))
+        .into()
+}
+
 fn attachment_chips(state: &AppState) -> Element<'_, UiMessage> {
     let chips = state
         .studio
@@ -81,17 +105,21 @@ fn attachment_chips(state: &AppState) -> Element<'_, UiMessage> {
 }
 
 fn attach_bar(state: &AppState) -> Element<'_, UiMessage> {
-    let allow_images = state.active_model_supports_vision();
+    let allow_images = state.active_vision_enabled();
+    let placeholder = if allow_images {
+        "Path to a text file or image…"
+    } else if state.active_model_supports_vision() {
+        "Path to a code/text file (enable Vision chip for images)…"
+    } else {
+        "Path to a code/text file…"
+    };
     row![
-        text_input(
-            "Path to a text file or image…",
-            &state.studio.attach_path_input
-        )
-        .on_input(UiMessage::AttachPathChanged)
-        .on_submit(UiMessage::RequestAttachFile)
-        .size(12.5)
-        .padding([6, 10])
-        .style(theme::studio_text_input),
+        text_input(placeholder, &state.studio.attach_path_input)
+            .on_input(UiMessage::AttachPathChanged)
+            .on_submit(UiMessage::RequestAttachFile)
+            .size(12.5)
+            .padding([6, 10])
+            .style(theme::studio_text_input),
         icon_button(
             Icon::Folder,
             "Browse…",
@@ -108,7 +136,14 @@ fn attach_bar(state: &AppState) -> Element<'_, UiMessage> {
 }
 
 fn toolbar(state: &AppState) -> Element<'_, UiMessage> {
-    let allow_images = state.active_model_supports_vision();
+    let allow_images = state.active_vision_enabled();
+    let attach_tip = if allow_images {
+        "Attach file or image"
+    } else if state.active_model_supports_vision() {
+        "Attach code/text file (Vision is OFF)"
+    } else {
+        "Attach code/text file"
+    };
     let preset_label = match state.selected_prompt_preset_choice() {
         PromptPresetChoice::Preset(p) => p.name,
         PromptPresetChoice::None => state.selected_sampling_choice().to_string(),
@@ -130,17 +165,18 @@ fn toolbar(state: &AppState) -> Element<'_, UiMessage> {
     let mut left = row![
         icon_button(
             Icon::Plus,
-            "Attach file or image",
+            attach_tip,
             Some(UiMessage::OpenFilePicker(
                 FilePickerTarget::ChatAttachment { allow_images }
             )),
         ),
         with_tooltip(preset_badge, "Preset & sampling", tooltip::Position::Top),
+        think_toggle_chip(state),
     ]
-    .spacing(4)
+    .spacing(6)
     .align_y(Center);
-    if allow_images {
-        left = left.push(icon_tag(Icon::Eye, "Vision", theme::p().text_secondary));
+    if state.active_model_supports_vision() {
+        left = left.push(vision_toggle_chip(state));
     }
 
     row![
@@ -154,6 +190,58 @@ fn toolbar(state: &AppState) -> Element<'_, UiMessage> {
     .into()
 }
 
+pub(crate) fn think_toggle_chip(state: &AppState) -> Element<'_, UiMessage> {
+    let on = state.active_params().thinking_enabled;
+    let tint = if on {
+        theme::WARNING
+    } else {
+        theme::p().text_muted
+    };
+    let btn = button(
+        row![
+            icon(Icon::Sparkles, 12.0, tint),
+            text("Think").size(11.5).font(theme::SEMIBOLD),
+        ]
+        .spacing(5)
+        .align_y(Center),
+    )
+    .padding([4, 10])
+    .style(theme::amber_chip_button(on))
+    .on_press(UiMessage::SetThinkingEnabled(!on));
+    let tip = if on {
+        "Thinking enabled — click to disable"
+    } else {
+        "Thinking disabled — click to enable"
+    };
+    with_tooltip(btn, tip, tooltip::Position::Top)
+}
+
+pub(crate) fn vision_toggle_chip(state: &AppState) -> Element<'_, UiMessage> {
+    let on = state.active_params().vision_enabled;
+    let tint = if on {
+        theme::p().accent_hover
+    } else {
+        theme::p().text_muted
+    };
+    let btn = button(
+        row![
+            icon(Icon::Eye, 12.0, tint),
+            text("Vision").size(11.5).font(theme::SEMIBOLD),
+        ]
+        .spacing(5)
+        .align_y(Center),
+    )
+    .padding([4, 10])
+    .style(theme::chip_button(on))
+    .on_press(UiMessage::SetVisionEnabled(!on));
+    let tip = if on {
+        "Vision enabled (loads mmproj) — click to disable & save VRAM"
+    } else {
+        "Vision disabled (mmproj unloaded) — click to enable"
+    };
+    with_tooltip(btn, tip, tooltip::Position::Top)
+}
+
 fn send_or_stop(state: &AppState) -> Element<'_, UiMessage> {
     if state.is_streaming() {
         let btn = button(container(icon(Icon::StopSquare, 12.0, theme::p().text)).center(30))
@@ -164,7 +252,8 @@ fn send_or_stop(state: &AppState) -> Element<'_, UiMessage> {
     }
     let has_payload = !state.composer_content.text().trim().is_empty()
         || !state.studio.pending_attachments.is_empty();
-    let can_send = has_payload && state.active_model_id.is_some();
+    let can_send =
+        has_payload && state.active_model_id.is_some() && !has_blocked_vision_attachments(state);
     let tint = if can_send {
         theme::p().on_accent
     } else {
@@ -199,7 +288,10 @@ fn composer_key_binding(
         return None;
     }
     if (key_press.modifiers.command() || key_press.modifiers.control())
-        && let Some(message) = shortcut_message(key_press.key.to_latin(key_press.physical_key))
+        && let Some(message) = shortcut_message(
+            key_press.key.to_latin(key_press.physical_key),
+            key_press.modifiers.shift(),
+        )
     {
         return Some(text_editor::Binding::Custom(message));
     }

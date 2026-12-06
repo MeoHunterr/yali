@@ -10,13 +10,18 @@ use crate::state::AppState;
 
 impl AppState {
     pub(crate) fn apply_active_model(&mut self, model_id: String) {
-        if !self.models.iter().any(|m| m.id == model_id) {
+        let Some(model) = self.models.iter().find(|m| m.id == model_id).cloned() else {
             return;
-        }
+        };
+        let reasoning_default = model.supports_reasoning;
+        let vision_default = model.is_vision_capable();
         self.active_model_id = Some(model_id.clone());
         self.settings.active_model_id = Some(model_id.clone());
+        self.settings.last_used_model_id = Some(model_id.clone());
         self.layout.ejected_model_id = None;
         self.layout.model_switcher_open = false;
+        self.studio.default_params.thinking_enabled = reasoning_default;
+        self.studio.default_params.vision_enabled = vision_default;
         self.dispatch(CoordinatorCommand::SaveActiveModel {
             model_id: Some(model_id.clone()),
         });
@@ -27,6 +32,8 @@ impl AppState {
                     .find(|c| c.id == conv_id)
                     .map(|conv| {
                         conv.model_id = Some(model_id.clone());
+                        conv.params.thinking_enabled = reasoning_default;
+                        conv.params.vision_enabled = vision_default;
                         conv.clone()
                     });
             if let Some(conv) = updated_conv {
@@ -133,11 +140,16 @@ impl AppState {
     pub(crate) fn remove_model(&mut self, model_id: String) {
         self.models.retain(|m| m.id != model_id);
         self.offload_plans.remove(&model_id);
+        if self.layout.ejected_model_id.as_deref() == Some(model_id.as_str()) {
+            self.layout.ejected_model_id = None;
+        }
+        if self.settings.last_used_model_id.as_deref() == Some(model_id.as_str()) {
+            self.settings.last_used_model_id = None;
+        }
         if self.active_model_id.as_deref() == Some(model_id.as_str()) {
-            self.active_model_id = self.models.first().map(|m| m.id.clone());
-            self.dispatch(CoordinatorCommand::SaveActiveModel {
-                model_id: self.active_model_id.clone(),
-            });
+            self.active_model_id = None;
+            self.settings.active_model_id = None;
+            self.dispatch(CoordinatorCommand::Core(AppCommand::UnloadModel));
         }
         self.dispatch(CoordinatorCommand::DeleteModel { model_id });
     }
@@ -156,10 +168,14 @@ impl AppState {
             .active_model_id
             .as_deref()
             .is_some_and(|id| !self.models.iter().any(|m| m.id == id));
-        let idle_without_eject =
-            self.active_model_id.is_none() && self.layout.ejected_model_id.is_none();
-        if active_missing || idle_without_eject {
-            self.active_model_id = self.models.first().map(|m| m.id.clone());
+        if active_missing {
+            self.active_model_id = None;
+            self.settings.active_model_id = None;
+        }
+        if let Some(active) = self.active_model().cloned()
+            && !active.is_vision_capable()
+        {
+            self.mutate_active_params(|p| p.vision_enabled = false);
         }
         if let Some(msg) = notice {
             self.show_notice(msg);
@@ -182,8 +198,8 @@ impl AppState {
             self.models
                 .sort_by(|a, b| a.display_name.cmp(&b.display_name));
         }
-        if self.active_model_id.is_none() {
-            self.active_model_id = Some(model.id);
+        if self.settings.last_used_model_id.is_none() {
+            self.settings.last_used_model_id = Some(model.id);
         }
         self.gguf_path_input.clear();
         self.studio.gguf_mmproj_input.clear();
@@ -204,15 +220,18 @@ impl AppState {
                 self.gguf_path_input = path;
             }
             FilePickerTarget::GgufMmproj => self.studio.gguf_mmproj_input = path,
+            FilePickerTarget::ModelMmproj { model_id } => {
+                self.mutate_model_capabilities(&model_id, |m| {
+                    m.mmproj_path = Some(path);
+                    m.supports_vision = true;
+                });
+            }
             FilePickerTarget::ModelsDirectory => self.default_models_dir_input = path,
             FilePickerTarget::LlamaBinary => self.llama_binary_input = path,
             FilePickerTarget::ChatAttachment { .. } => {
                 if yali_core::infer_image_mime_type(&path).is_some()
-                    && !self.active_model_supports_vision()
+                    && !self.check_vision_attachment_allowed()
                 {
-                    self.show_error(
-                        "Active model does not support Vision attachments (requires companion mmproj or Vision-capable endpoint).",
-                    );
                     return;
                 }
                 self.clear_toast();
@@ -222,11 +241,22 @@ impl AppState {
     }
 
     fn open_file_picker(&mut self, target: FilePickerTarget) {
-        let initial_dir = match target {
+        let initial_dir = match &target {
             FilePickerTarget::GgufModel => parent_dir_of(&self.gguf_path_input)
                 .or_else(|| non_empty_trimmed(&self.settings.default_models_dir)),
             FilePickerTarget::GgufMmproj => parent_dir_of(&self.studio.gguf_mmproj_input)
                 .or_else(|| parent_dir_of(&self.gguf_path_input))
+                .or_else(|| non_empty_trimmed(&self.settings.default_models_dir)),
+            FilePickerTarget::ModelMmproj { model_id } => self
+                .models
+                .iter()
+                .find(|m| &m.id == model_id)
+                .and_then(|m| {
+                    m.mmproj_path
+                        .as_deref()
+                        .and_then(parent_dir_of)
+                        .or_else(|| parent_dir_of(&m.location))
+                })
                 .or_else(|| non_empty_trimmed(&self.settings.default_models_dir)),
             FilePickerTarget::ModelsDirectory => non_empty_trimmed(&self.default_models_dir_input)
                 .or_else(|| non_empty_trimmed(&self.settings.default_models_dir)),
@@ -236,6 +266,33 @@ impl AppState {
         self.dispatch(CoordinatorCommand::OpenFilePicker {
             target,
             initial_dir,
+        });
+    }
+
+    fn mutate_model_capabilities(
+        &mut self,
+        model_id: &str,
+        mutate: impl FnOnce(&mut ModelDescriptor),
+    ) {
+        let Some(updated) = self.models.iter_mut().find(|m| m.id == model_id).map(|m| {
+            mutate(m);
+            m.clone()
+        }) else {
+            return;
+        };
+        if self.active_model_id.as_deref() == Some(model_id) {
+            let reason = updated.supports_reasoning;
+            let vision = updated.is_vision_capable();
+            self.mutate_active_params(|p| {
+                p.thinking_enabled = reason;
+                p.vision_enabled = vision;
+            });
+        }
+        self.dispatch(CoordinatorCommand::UpdateModelCapabilities {
+            model_id: updated.id,
+            supports_reasoning: updated.supports_reasoning,
+            supports_vision: updated.supports_vision,
+            mmproj_path: updated.mmproj_path,
         });
     }
 
@@ -280,6 +337,41 @@ impl AppState {
                 self.switch_view(ActiveView::Chat);
             }
             UiMessage::DeleteModel(model_id) => self.remove_model(model_id),
+            other => return self.handle_capability_or_lifecycle_message(other),
+        }
+        true
+    }
+
+    fn handle_capability_or_lifecycle_message(&mut self, message: UiMessage) -> bool {
+        match message {
+            UiMessage::ToggleModelReasoning { model_id, enabled } => {
+                self.mutate_model_capabilities(&model_id, |m| m.supports_reasoning = enabled);
+            }
+            UiMessage::ToggleModelVision { model_id, enabled } => {
+                self.mutate_model_capabilities(&model_id, |m| m.supports_vision = enabled);
+            }
+            UiMessage::ClearModelMmproj(model_id) => {
+                self.mutate_model_capabilities(&model_id, |m| {
+                    m.mmproj_path = None;
+                    if m.backend == BackendKind::LlamaServerLocal {
+                        m.supports_vision = false;
+                    }
+                });
+            }
+            UiMessage::SetAutoLoadLastModel(enabled) => {
+                self.settings.auto_load_last_model = enabled;
+                self.dispatch(CoordinatorCommand::SaveLifecycleSettings {
+                    auto_load_last_model: enabled,
+                    eject_model_on_exit: self.settings.eject_model_on_exit,
+                });
+            }
+            UiMessage::SetEjectModelOnExit(enabled) => {
+                self.settings.eject_model_on_exit = enabled;
+                self.dispatch(CoordinatorCommand::SaveLifecycleSettings {
+                    auto_load_last_model: self.settings.auto_load_last_model,
+                    eject_model_on_exit: enabled,
+                });
+            }
             _ => return false,
         }
         true

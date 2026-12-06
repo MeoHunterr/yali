@@ -73,6 +73,8 @@ fn multimodal_wire_payload_serializes_openai_image_url_parts_and_sampling() -> T
             context_length: 8192,
             seed: Some(12345),
             system_prompt: Some("Analyze images accurately.".to_owned()),
+            thinking_enabled: false,
+            vision_enabled: true,
         },
         offload_plan: None,
     };
@@ -183,7 +185,7 @@ async fn passes_mmproj_flag_to_local_llama_server() -> TestResult {
     let (sink, mut rx) = bounded_event_channel(8);
     let dyn_sink: Arc<dyn EventSink> = sink;
     provider
-        .stream_chat(req, dyn_sink, CancellationToken::new())
+        .stream_chat(req.clone(), dyn_sink, CancellationToken::new())
         .await?;
 
     let mut delta_text = String::new();
@@ -192,8 +194,26 @@ async fn passes_mmproj_flag_to_local_llama_server() -> TestResult {
             delta_text.push_str(&delta);
         }
     }
-    provider.shutdown().await?;
     assert!(delta_text.contains("model=vl-weights"));
     assert!(delta_text.contains("mmproj=mmproj-vl-f16"));
+
+    let mut text_only_req = req;
+    text_only_req.request_id = RequestId::new(502);
+    text_only_req.params.vision_enabled = false;
+    let (sink2, mut rx2) = bounded_event_channel(8);
+    let dyn_sink2: Arc<dyn EventSink> = sink2;
+    provider
+        .stream_chat(text_only_req, dyn_sink2, CancellationToken::new())
+        .await?;
+
+    let mut text_only_delta = String::new();
+    while let Some(ev) = rx2.recv().await {
+        if let StreamEvent::TokenDelta { delta, .. } = ev {
+            text_only_delta.push_str(&delta);
+        }
+    }
+    provider.shutdown().await?;
+    assert!(text_only_delta.contains("model=vl-weights"));
+    assert!(!text_only_delta.contains("mmproj="));
     Ok(())
 }

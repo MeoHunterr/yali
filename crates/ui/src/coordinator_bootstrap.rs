@@ -6,10 +6,12 @@ use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
 use tokio::sync::mpsc;
 use yali_backend::{
-    BackendConfig, EndpointConfig, LlamaServerConfig, MpscEventSink, UnifiedInferenceProvider,
-    resolve_llama_server_binary,
+    BackendConfig, EndpointConfig, LlamaLaunchSpec, LlamaServerConfig, MpscEventSink,
+    UnifiedInferenceProvider, resolve_llama_server_binary,
 };
-use yali_core::{BackendKind, CoreError, HardwareProfile, ModelDescriptor, OffloadPlan};
+use yali_core::{
+    BackendKind, CancellationToken, CoreError, HardwareProfile, ModelDescriptor, OffloadPlan,
+};
 use yali_hardware::plan_offload;
 use yali_storage::SqliteRepository;
 
@@ -28,6 +30,7 @@ pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMess
 
     let mut worker = match CoordinatorWorker::bootstrap(sink, hub_tx).await {
         Ok((worker, snapshot)) => {
+            maybe_warm_startup_model(&worker, &snapshot.models);
             let _ = output
                 .send(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
                     Box::new(snapshot),
@@ -79,6 +82,27 @@ pub(crate) async fn load_bootstrap_repo_data(
     let conversations = repo.list_conversations().await.unwrap_or_default();
     let models = repo.list_models().await.unwrap_or_default();
     let hf_token = repo.load_hf_token().await.ok().flatten();
+
+    let auto_load = repo.load_auto_load_last_model().await.unwrap_or(false);
+    let eject_on_exit = repo.load_eject_model_on_exit().await.unwrap_or(true);
+    let last_used = repo
+        .load_last_used_model_id()
+        .await
+        .ok()
+        .flatten()
+        .or_else(|| settings.last_used_model_id.clone())
+        .or_else(|| settings.active_model_id.clone());
+    settings.auto_load_last_model = auto_load;
+    settings.eject_model_on_exit = eject_on_exit;
+    settings.last_used_model_id = last_used;
+    settings.active_model_id = if auto_load {
+        settings
+            .last_used_model_id
+            .clone()
+            .filter(|id| models.iter().any(|m| &m.id == id))
+    } else {
+        None
+    };
     (settings, offload_plans, conversations, models, hf_token)
 }
 
@@ -145,7 +169,7 @@ pub(crate) fn build_provider(
     if let Some(key) = &settings.openai_api_key {
         openai = openai.with_api_key(key);
     }
-    UnifiedInferenceProvider::new(BackendConfig {
+    let provider = UnifiedInferenceProvider::new(BackendConfig {
         default_kind: BackendKind::LlamaServerLocal,
         llama_server: LlamaServerConfig {
             binary_path: PathBuf::from(&settings.llama_binary_path),
@@ -154,7 +178,42 @@ pub(crate) fn build_provider(
         local_models_dir: None,
         ollama: EndpointConfig::new(&settings.ollama_url),
         openai_compatible: openai,
-    })
+    })?;
+    provider
+        .llama_manager()
+        .set_eject_on_exit(settings.eject_model_on_exit);
+    Ok(provider)
+}
+
+fn maybe_warm_startup_model(worker: &CoordinatorWorker, models: &[ModelDescriptor]) {
+    if !worker.settings.auto_load_last_model {
+        return;
+    }
+    let Some(active_id) = worker.settings.active_model_id.as_deref() else {
+        return;
+    };
+    let Some(model) = models
+        .iter()
+        .find(|m| m.id == active_id && m.backend == BackendKind::LlamaServerLocal)
+    else {
+        return;
+    };
+    let Some(unified) = &worker.unified_provider else {
+        return;
+    };
+    let ctx_len = model.gguf.as_ref().map_or(4096, |g| g.context_length);
+    let plan = worker.offload_plans.get(&model.id).copied();
+    let Ok(spec) = LlamaLaunchSpec::new(&model.location, ctx_len, plan).and_then(|s| {
+        s.with_mmproj_if_enabled(model.mmproj_path.as_deref(), model.is_vision_capable())
+    }) else {
+        return;
+    };
+    let manager = Arc::clone(unified.llama_manager());
+    tokio::spawn(async move {
+        let _ = manager
+            .ensure_running(spec, &CancellationToken::new())
+            .await;
+    });
 }
 
 fn normalize_configured_llama_binary(settings: &mut StudioSettings) {

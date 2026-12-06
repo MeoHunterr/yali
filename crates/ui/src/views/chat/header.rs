@@ -1,4 +1,4 @@
-use iced::widget::{Row, button, container, row, text, tooltip};
+use iced::widget::{button, container, row, text, tooltip};
 use iced::{Alignment, Center, Element, Fill, Font, Length};
 use yali_core::ExportFormat;
 
@@ -119,73 +119,99 @@ fn trailing_actions(state: &AppState) -> Element<'_, UiMessage> {
         .into()
 }
 
-type PillParts<'a> = (Row<'a, UiMessage>, UiMessage, &'static str);
-
-fn pill_parts(state: &AppState) -> PillParts<'_> {
-    let chevron = icon(Icon::ChevronDown, 12.0, theme::p().text_muted);
+fn switcher_pill(state: &AppState) -> Element<'_, UiMessage> {
     if let Some(model) = state.active_model() {
-        let content = row![
+        return active_switcher_pill(state, model);
+    }
+    idle_switcher_pill(state)
+}
+
+fn active_switcher_pill<'a>(
+    state: &'a AppState,
+    model: &'a yali_core::ModelDescriptor,
+) -> Element<'a, UiMessage> {
+    let active_pill = button(
+        row![
             icon(Icon::Cpu, theme::ICON_SM, theme::p().accent),
-            text(truncate(&model.display_name, 34))
+            text(truncate(&model.display_name, 30))
                 .size(12.5)
                 .color(theme::p().text)
                 .wrapping(text::Wrapping::None),
             container(text(model_badge(model)).size(10.5).font(Font::MONOSPACE))
                 .padding([1, 6])
                 .style(theme::neutral_pill),
-            chevron,
-        ];
-        (
-            content,
-            UiMessage::ToggleModelSwitcher,
+            icon(Icon::ChevronDown, 12.0, theme::p().text_muted),
+        ]
+        .spacing(theme::SPACE_SM)
+        .align_y(Center),
+    )
+    .padding([5, 12])
+    .width(Length::Shrink)
+    .style(theme::switcher_pill(state.layout.model_switcher_open))
+    .on_press(UiMessage::ToggleModelSwitcher);
+
+    row![
+        with_tooltip(
+            active_pill,
             "Switch model  Ctrl+L",
-        )
-    } else if let Some(model) = state.reloadable_model() {
-        let content = row![
-            icon(Icon::Refresh, theme::ICON_SM, theme::p().accent),
-            text("Reload last model").size(12.5).color(theme::p().text),
-            text(truncate(&model.display_name, 22))
-                .size(12)
-                .color(theme::p().text_muted)
-                .wrapping(text::Wrapping::None),
-        ];
-        (
-            content,
-            UiMessage::ReloadLastModel,
-            "Reload the ejected model",
-        )
-    } else {
-        let content = row![
-            icon(Icon::Cpu, theme::ICON_SM, theme::p().text_muted),
-            text("Select a model")
-                .size(12.5)
-                .color(theme::p().text_secondary),
-            chevron,
-        ];
-        (
-            content,
-            UiMessage::ToggleModelSwitcher,
-            "Select a model  Ctrl+L",
-        )
-    }
+            tooltip::Position::Bottom
+        ),
+        icon_button(
+            Icon::Eject,
+            "Eject model  Ctrl+Shift+E",
+            Some(UiMessage::EjectModel),
+        ),
+    ]
+    .spacing(4)
+    .align_y(Center)
+    .into()
 }
 
-fn switcher_pill(state: &AppState) -> Element<'_, UiMessage> {
-    let (content, on_press, tip) = pill_parts(state);
-    let pill = button(content.spacing(theme::SPACE_SM).align_y(Center))
-        .padding([5, 12])
-        .width(Length::Shrink)
-        .style(theme::switcher_pill(state.layout.model_switcher_open))
-        .on_press(on_press);
+fn idle_switcher_pill(state: &AppState) -> Element<'_, UiMessage> {
+    let select_pill = button(
+        row![
+            icon(Icon::Cpu, theme::ICON_SM, theme::p().text_muted),
+            text("Select a model (Ctrl+L)")
+                .size(12.5)
+                .color(theme::p().text_secondary),
+            icon(Icon::ChevronDown, 12.0, theme::p().text_muted),
+        ]
+        .spacing(theme::SPACE_SM)
+        .align_y(Center),
+    )
+    .padding([5, 12])
+    .width(Length::Shrink)
+    .style(theme::switcher_pill(state.layout.model_switcher_open))
+    .on_press(UiMessage::ToggleModelSwitcher);
 
-    let mut group = row![with_tooltip(pill, tip, tooltip::Position::Bottom)]
-        .spacing(4)
-        .align_y(Center);
-    if state.reloadable_model().is_some() {
-        group = group.push(icon_button(
-            Icon::ChevronDown,
-            "Choose another model",
-            Some(UiMessage::ToggleModelSwitcher),
+    let mut group = row![with_tooltip(
+        select_pill,
+        "Select a model  Ctrl+L",
+        tooltip::Position::Bottom
+    )]
+    .spacing(6)
+    .align_y(Center);
+
+    if let Some(last) = state.reloadable_model() {
+        let reload_label = format!("Reload {} (Ctrl+R)", truncate(&last.display_name, 20));
+        let reload_pill = button(
+            row![
+                icon(Icon::Refresh, theme::ICON_SM, theme::p().accent),
+                text(reload_label)
+                    .size(12)
+                    .color(theme::p().text)
+                    .wrapping(text::Wrapping::None),
+            ]
+            .spacing(6)
+            .align_y(Center),
+        )
+        .padding([5, 11])
+        .style(theme::chip_button(false))
+        .on_press(UiMessage::ReloadLastModel);
+        group = group.push(with_tooltip(
+            reload_pill,
+            "Reload last used model  Ctrl+R",
+            tooltip::Position::Bottom,
         ));
     }
     group.into()

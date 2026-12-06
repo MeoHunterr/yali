@@ -32,6 +32,8 @@ fn make_conversation(id: &str, title: &str, created: i64) -> Result<Conversation
             context_length: 16384,
             seed: None,
             system_prompt: Some("Answer directly.".to_owned()),
+            thinking_enabled: true,
+            vision_enabled: false,
         },
         messages: Vec::new(),
         created_at_unix_ms: created,

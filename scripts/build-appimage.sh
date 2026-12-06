@@ -16,7 +16,7 @@ APPIMAGETOOL_BIN="${CACHE_DIR}/appimagetool-x86_64.AppImage"
 APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
 
 cd "${REPO_ROOT}"
-cargo build --release -p yali
+cargo build --profile dist -p yali
 
 rm -rf "${APPDIR}"
 mkdir -p \
@@ -29,7 +29,7 @@ mkdir -p \
 # Do not bundle libvulkan, libwayland, libGL, libEGL, or Mesa/NVIDIA drivers into AppDir:
 # iced/wgpu loads the host's native GPU and compositor stack via dlopen, which must stay
 # host-provided to work across Bazzite, SteamOS, Fedora, Arch, and Ubuntu.
-install -m 0755 "${REPO_ROOT}/target/release/yali" "${APPDIR}/usr/bin/yali"
+install -m 0755 "${REPO_ROOT}/target/dist/yali" "${APPDIR}/usr/bin/yali"
 install -m 0755 "${PACKAGING_DIR}/AppRun" "${APPDIR}/AppRun"
 
 install -m 0644 "${PACKAGING_DIR}/${APP_ID}.desktop" "${APPDIR}/${APP_ID}.desktop"
