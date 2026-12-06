@@ -6,7 +6,10 @@ use std::sync::{Arc, RwLock};
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
 use tokio::sync::{broadcast, mpsc};
-use yali_backend::{LlamaServerConfig, LlamaServerManager, LocalApiServer};
+use yali_backend::{
+    HttpStreamClient, LlamaServerConfig, LlamaServerManager, LocalApiServer,
+    generate_server_api_key, send_loopback_test_request,
+};
 use yali_core::{
     ApiRequestLog, ApiServerConfig, ApiServerStatus, CoreError, EngineBackend, EngineInstallPhase,
     EngineInstallProgress, OffloadPlan,
@@ -21,6 +24,7 @@ pub(crate) struct ServerRuntime {
     pub engine_installer: EngineInstaller,
     pub shared_offloads: Arc<RwLock<HashMap<String, OffloadPlan>>>,
     pub api_server: Option<LocalApiServer>,
+    pub running_api_key: Option<String>,
     pub api_log_tx: mpsc::Sender<ApiRequestLog>,
     pub install_in_flight: Arc<AtomicBool>,
 }
@@ -51,6 +55,7 @@ pub(crate) fn init_server_runtime(
         engine_installer,
         shared_offloads: Arc::new(RwLock::new(offload_plans.clone())),
         api_server: None,
+        running_api_key: None,
         api_log_tx,
         install_in_flight: Arc::new(AtomicBool::new(false)),
     })
@@ -147,6 +152,7 @@ impl CoordinatorWorker {
                 Arc::new(mgr)
             }
         };
+        let active_key = config.api_key.clone();
         let srv = LocalApiServer::start(
             config,
             Arc::new(self.repo.clone()),
@@ -159,6 +165,7 @@ impl CoordinatorWorker {
         let status = srv.status();
         let endpoint = srv.endpoint_url();
         self.server_rt.api_server = Some(srv);
+        self.server_rt.running_api_key = active_key;
 
         let _ = output
             .send(UiMessage::Coordinator(
@@ -178,6 +185,7 @@ impl CoordinatorWorker {
         if let Some(srv) = self.server_rt.api_server.take() {
             srv.stop().await;
         }
+        self.server_rt.running_api_key = None;
         let status = ApiServerStatus {
             running: false,
             bind_addr: None,
@@ -197,6 +205,51 @@ impl CoordinatorWorker {
                 },
             ))
             .await;
+        Ok(())
+    }
+
+    pub(crate) async fn generate_new_server_api_key(
+        &self,
+        output: &mut futures_mpsc::Sender<UiMessage>,
+    ) -> Result<(), String> {
+        let key = tokio::task::spawn_blocking(generate_server_api_key)
+            .await
+            .map_err(|e| format!("key generation task failed: {e}"))?
+            .map_err(|e| e.to_string())?;
+        let _ = output
+            .send(UiMessage::Coordinator(
+                CoordinatorEvent::ServerApiKeyGenerated(key),
+            ))
+            .await;
+        Ok(())
+    }
+
+    pub(crate) fn dispatch_server_test_request(&self, model_id: String) -> Result<(), String> {
+        let Some(srv) = self.server_rt.api_server.as_ref() else {
+            return Err("Model Server is not running.".to_owned());
+        };
+        let port = srv.status().port;
+        let api_key = self.server_rt.running_api_key.clone();
+        let client = match &self.unified_provider {
+            Some(unified) => unified.http_client().reqwest_client().clone(),
+            None => HttpStreamClient::new()
+                .map_err(|e| e.to_string())?
+                .reqwest_client()
+                .clone(),
+        };
+        let tx = self.hub_events_tx.clone();
+        tokio::spawn(async move {
+            let res =
+                send_loopback_test_request(&client, port, api_key.as_deref(), &model_id).await;
+            let _ = tx
+                .send(CoordinatorEvent::ServerTestCompleted {
+                    status: res.status,
+                    latency_ms: res.latency_ms,
+                    preview: res.reply_preview,
+                    error: res.error,
+                })
+                .await;
+        });
         Ok(())
     }
 

@@ -1,12 +1,13 @@
+use std::io::Read;
 use std::path::Path;
 
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
-use tokio::io::AsyncReadExt;
 use yali_core::{
     ImageAttachment, PendingAttachment, TextAttachment, has_valid_image_magic_bytes,
     infer_image_mime_type,
 };
+use yali_storage::{extract_pdf_text, has_pdf_magic_header};
 
 use crate::coordinator::CoordinatorWorker;
 #[cfg(test)]
@@ -14,7 +15,7 @@ pub(crate) use crate::coordinator_export::resolve_exports_dir_with;
 pub(crate) use crate::coordinator_export::{resolve_exports_dir, write_conversation_export_to_dir};
 use crate::message::{CoordinatorCommand, CoordinatorEvent, UiMessage};
 
-const MAX_TEXT_ATTACHMENT_BYTES: u64 = 512 * 1024;
+const MAX_DOC_ATTACHMENT_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_IMAGE_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
 
 impl CoordinatorWorker {
@@ -130,6 +131,13 @@ impl CoordinatorWorker {
 }
 
 pub(crate) async fn load_attachment_from_disk(path: &Path) -> Result<PendingAttachment, String> {
+    let owned_path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || load_attachment_from_disk_sync(&owned_path))
+        .await
+        .map_err(|e| format!("Attachment loading task failed: {e}"))?
+}
+
+fn load_attachment_from_disk_sync(path: &Path) -> Result<PendingAttachment, String> {
     let filename = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -137,12 +145,16 @@ pub(crate) async fn load_attachment_from_disk(path: &Path) -> Result<PendingAtta
         .unwrap_or("attachment")
         .to_owned();
     let image_mime = infer_image_mime_type(&filename);
+    let is_pdf = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
     let limit = if image_mime.is_some() {
         MAX_IMAGE_ATTACHMENT_BYTES
     } else {
-        MAX_TEXT_ATTACHMENT_BYTES
+        MAX_DOC_ATTACHMENT_BYTES
     };
-    let bytes = read_bounded_regular_file(path, limit, &filename, image_mime.is_some()).await?;
+    let bytes = read_bounded_regular_file_sync(path, limit, &filename, image_mime.is_some())?;
 
     if let Some(expected_mime) = image_mime {
         if !has_valid_image_magic_bytes(expected_mime, &bytes) {
@@ -150,17 +162,24 @@ pub(crate) async fn load_attachment_from_disk(path: &Path) -> Result<PendingAtta
                 "Image '{filename}' does not match a valid {expected_mime} file signature."
             ));
         }
-        let img =
-            tokio::task::spawn_blocking(move || ImageAttachment::from_bytes(filename, &bytes))
-                .await
-                .map_err(|e| format!("Image encoding task failed: {e}"))?
-                .map_err(|e| e.to_string())?;
+        let img = ImageAttachment::from_bytes(filename, &bytes).map_err(|e| e.to_string())?;
         return Ok(PendingAttachment::Image(img));
+    }
+
+    if is_pdf {
+        if !has_pdf_magic_header(&bytes) {
+            return Err(format!(
+                "PDF '{filename}' does not have a valid %PDF- file header."
+            ));
+        }
+        let extracted = extract_pdf_text(&bytes).map_err(|e| format!("PDF '{filename}': {e}"))?;
+        let txt = TextAttachment::from_utf8(filename, extracted).map_err(|e| e.to_string())?;
+        return Ok(PendingAttachment::Text(txt));
     }
 
     let content = String::from_utf8(bytes).map_err(|_| {
         format!(
-            "Unsupported binary file '{}' (attach UTF-8 code/text files or .png/.jpg/.webp images).",
+            "Unsupported binary file '{}' (attach UTF-8 code/text, .pdf documents, or .png/.jpg/.webp images).",
             filename
         )
     })?;
@@ -168,18 +187,32 @@ pub(crate) async fn load_attachment_from_disk(path: &Path) -> Result<PendingAtta
     Ok(PendingAttachment::Text(txt))
 }
 
-async fn read_bounded_regular_file(
+fn read_bounded_regular_file_sync(
     path: &Path,
     limit: u64,
     filename: &str,
     is_image: bool,
 ) -> Result<Vec<u8>, String> {
-    let file = tokio::fs::File::open(path)
-        .await
+    let link_meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("Failed inspecting {}: {e}", path.display()))?;
+    if link_meta.file_type().is_symlink() || !link_meta.is_file() {
+        return Err(format!(
+            "Attachment path must be a regular non-symlink file: {}",
+            path.display()
+        ));
+    }
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW);
+    }
+    let file = opts
+        .open(path)
         .map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
     let meta = file
         .metadata()
-        .await
         .map_err(|e| format!("Failed inspecting {}: {e}", path.display()))?;
     if !meta.is_file() {
         return Err(format!(
@@ -190,13 +223,12 @@ async fn read_bounded_regular_file(
     let mut bytes = Vec::with_capacity(usize::try_from(meta.len().min(64 * 1024)).unwrap_or(0));
     file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
-        .await
         .map_err(|e| format!("Failed reading {filename}: {e}"))?;
     if (bytes.len() as u64) > limit {
         return Err(if is_image {
             format!("Image {filename} exceeds 20 MiB Vision attachment limit.")
         } else {
-            format!("Code/text file {filename} exceeds 512 KiB snippet attachment limit.")
+            format!("Document {filename} exceeds 32 MiB attachment limit.")
         });
     }
     Ok(bytes)

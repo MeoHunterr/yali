@@ -1,12 +1,12 @@
 use iced::widget::text_editor;
 use yali_core::{
     AppCommand, ChatMessage, Conversation, ConversationId, GenerationParams, ImageAttachment,
-    MessageId, ModelDescriptor, PendingAttachment, Role, TextAttachment,
-    format_prompt_with_attachments,
+    InferenceRequest, MessageId, ModelDescriptor, PendingAttachment, RequestId, Role,
+    TextAttachment, attachments_exceed_inline_budget, format_prompt_with_documents,
 };
 
 use crate::message::{ActiveView, CoordinatorCommand};
-use crate::state::{AppState, MessageEntry, now_unix_ms};
+use crate::state::{ActiveStream, AppState, MessageEntry, now_unix_ms};
 use crate::title_summary::{is_default_chat_title, summarize_title};
 
 impl AppState {
@@ -110,8 +110,7 @@ impl AppState {
     }
 
     pub(crate) fn submit_prompt(&mut self) {
-        let Some((model, final_prompt, title_seed, images)) = self.prepare_prompt_submission()
-        else {
+        let Some(sub) = self.prepare_prompt_submission() else {
             return;
         };
         if self.active_conversation_id.is_none() {
@@ -126,11 +125,11 @@ impl AppState {
         };
         let Some((conv_for_storage, params, messages)) = self.append_turn_messages(
             &conv_id,
-            &model.id,
-            &final_prompt,
-            &title_seed,
-            images,
-            user_id,
+            &sub.model.id,
+            &sub.initial_content,
+            &sub.title_seed,
+            sub.images,
+            user_id.clone(),
             asst_id.clone(),
             now_unix_ms(),
         ) else {
@@ -140,20 +139,66 @@ impl AppState {
         self.composer_has_text = false;
         self.composer_draft_tokens = 0;
         self.studio.pending_attachments.clear();
-        self.launch_turn_stream(
-            conv_id,
-            asst_id,
-            model,
-            conv_for_storage,
-            messages,
-            params,
-            false,
-        );
+        if sub.deferred_docs.is_empty() {
+            self.launch_turn_stream(
+                conv_id,
+                asst_id,
+                sub.model,
+                conv_for_storage,
+                messages,
+                params,
+                false,
+            );
+        } else {
+            self.launch_turn_stream_with_docs(
+                conv_id,
+                user_id,
+                asst_id,
+                sub.model,
+                conv_for_storage,
+                messages,
+                params,
+                sub.raw_prompt,
+                sub.deferred_docs,
+            );
+        }
     }
 
-    fn prepare_prompt_submission(
+    #[allow(clippy::too_many_arguments)]
+    fn launch_turn_stream_with_docs(
         &mut self,
-    ) -> Option<(ModelDescriptor, String, String, Vec<ImageAttachment>)> {
+        conv_id: ConversationId,
+        user_id: MessageId,
+        asst_id: MessageId,
+        model: ModelDescriptor,
+        conv_for_storage: Conversation,
+        messages: Vec<ChatMessage>,
+        params: GenerationParams,
+        raw_prompt: String,
+        documents: Vec<TextAttachment>,
+    ) {
+        let request_id = RequestId::new(self.allocate_request_seq());
+        let offload_plan = self.offload_plans.get(&model.id).copied();
+        self.clear_toast();
+        self.layout.chat_pinned_to_bottom = true;
+        self.active_stream = Some(ActiveStream::new(request_id, conv_id, asst_id));
+        self.dispatch(CoordinatorCommand::StartChatStreamWithDocs {
+            conversation: Box::new(conv_for_storage),
+            request: Box::new(InferenceRequest {
+                request_id,
+                model,
+                messages,
+                params,
+                offload_plan,
+            }),
+            user_message_id: user_id,
+            raw_prompt,
+            documents,
+            sync_messages: false,
+        });
+    }
+
+    fn prepare_prompt_submission(&mut self) -> Option<PreparedSubmission> {
         if self.is_streaming() {
             return None;
         }
@@ -186,7 +231,24 @@ impl AppState {
                 return None;
             }
         }
-        let final_prompt = format_prompt_with_attachments(prompt, &text_files);
+        let effective_ctx = model
+            .gguf
+            .as_ref()
+            .map_or(self.active_params().context_length, |g| {
+                self.active_params()
+                    .context_length
+                    .min(g.context_length.max(1))
+            });
+        let needs_bm25 =
+            !text_files.is_empty() && attachments_exceed_inline_budget(&text_files, effective_ctx);
+        let (initial_content, deferred_docs) = if needs_bm25 {
+            (prompt.to_owned(), text_files)
+        } else {
+            (
+                format_prompt_with_documents(prompt, &text_files),
+                Vec::new(),
+            )
+        };
         let title_seed = if prompt.is_empty() {
             self.studio
                 .pending_attachments
@@ -196,7 +258,14 @@ impl AppState {
         } else {
             prompt.to_owned()
         };
-        Some((model, final_prompt, title_seed, images))
+        Some(PreparedSubmission {
+            model,
+            initial_content,
+            raw_prompt: prompt.to_owned(),
+            title_seed,
+            images,
+            deferred_docs,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -265,6 +334,15 @@ impl AppState {
         }));
         self.finalize_aborted_assistant_message(&stream);
     }
+}
+
+struct PreparedSubmission {
+    model: ModelDescriptor,
+    initial_content: String,
+    raw_prompt: String,
+    title_seed: String,
+    images: Vec<ImageAttachment>,
+    deferred_docs: Vec<TextAttachment>,
 }
 
 fn split_pending_attachments(

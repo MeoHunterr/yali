@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedRwLockReadGuard;
-use yali_core::{CoreError, MAX_CONTEXT_LENGTH, OffloadPlan};
+use yali_core::{CoreError, KvCacheQuant, MAX_CONTEXT_LENGTH, OffloadPlan};
 
 use crate::llama_child::RunningInstance;
 
@@ -67,12 +67,20 @@ impl Default for LlamaServerConfig {
     }
 }
 
+const fn default_flash_attention() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlamaLaunchSpec {
     pub model_path: PathBuf,
     pub mmproj_path: Option<PathBuf>,
     pub ctx_size: u32,
     pub n_gpu_layers: u32,
+    #[serde(default = "default_flash_attention")]
+    pub flash_attention: bool,
+    #[serde(default)]
+    pub kv_cache_quant: KvCacheQuant,
 }
 
 impl LlamaLaunchSpec {
@@ -109,7 +117,23 @@ impl LlamaLaunchSpec {
             mmproj_path: None,
             ctx_size,
             n_gpu_layers,
+            flash_attention: default_flash_attention(),
+            kv_cache_quant: KvCacheQuant::F16,
         })
+    }
+
+    pub const fn with_vram_saver(
+        mut self,
+        flash_attention: bool,
+        kv_cache_quant: KvCacheQuant,
+    ) -> Self {
+        self.flash_attention = flash_attention || kv_cache_quant.requires_flash_attention();
+        self.kv_cache_quant = kv_cache_quant;
+        self
+    }
+
+    pub const fn effective_flash_attention(&self) -> bool {
+        self.flash_attention || self.kv_cache_quant.requires_flash_attention()
     }
 
     pub fn with_mmproj(

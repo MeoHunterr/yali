@@ -95,7 +95,8 @@ impl Database {
             .query_row(
                 "SELECT id, title, model_id, system_prompt, temperature, top_p,
                         min_p, repeat_penalty, max_tokens, context_length, seed,
-                        thinking_enabled, vision_enabled, created_at, updated_at
+                        thinking_enabled, vision_enabled, flash_attention, kv_cache_quant,
+                        created_at, updated_at
                  FROM conversations
                  WHERE id = ?1",
                 params![id.as_str()],
@@ -113,7 +114,8 @@ impl Database {
         let mut stmt = self.conn.prepare(
             "SELECT id, title, model_id, system_prompt, temperature, top_p,
                     min_p, repeat_penalty, max_tokens, context_length, seed,
-                    thinking_enabled, vision_enabled, created_at, updated_at
+                    thinking_enabled, vision_enabled, flash_attention, kv_cache_quant,
+                    created_at, updated_at
              FROM conversations
              ORDER BY updated_at DESC, created_at DESC, id ASC",
         )?;
@@ -203,9 +205,9 @@ pub(crate) fn upsert_conversation_header(
         "INSERT INTO conversations (
             id, title, model_id, system_prompt, temperature, top_p,
             min_p, repeat_penalty, max_tokens, context_length, seed,
-            thinking_enabled, vision_enabled, created_at, updated_at,
-            title_search, system_prompt_search
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+            thinking_enabled, vision_enabled, flash_attention, kv_cache_quant,
+            created_at, updated_at, title_search, system_prompt_search
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
          ON CONFLICT(id) DO UPDATE SET
             title = excluded.title,
             model_id = excluded.model_id,
@@ -219,6 +221,8 @@ pub(crate) fn upsert_conversation_header(
             seed = excluded.seed,
             thinking_enabled = excluded.thinking_enabled,
             vision_enabled = excluded.vision_enabled,
+            flash_attention = excluded.flash_attention,
+            kv_cache_quant = excluded.kv_cache_quant,
             created_at = excluded.created_at,
             updated_at = excluded.updated_at,
             title_search = excluded.title_search,
@@ -237,6 +241,8 @@ pub(crate) fn upsert_conversation_header(
             conversation.params.seed,
             i64::from(conversation.params.thinking_enabled),
             i64::from(conversation.params.vision_enabled),
+            i64::from(conversation.params.flash_attention),
+            conversation.params.kv_cache_quant.as_cli_arg(),
             conversation.created_at_unix_ms,
             conversation.updated_at_unix_ms,
             title_search,

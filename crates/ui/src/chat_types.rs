@@ -1,7 +1,9 @@
 use std::time::Instant;
 
 use iced::widget::markdown;
-use yali_core::{ChatMessage, ConversationId, DownloadId, MessageId, RequestId};
+use yali_core::{
+    ChatMessage, ConversationId, DownloadId, MessageId, RequestId, parse_retrieval_badges,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingConfirm {
@@ -15,15 +17,18 @@ pub struct MessageEntry {
     pub message: ChatMessage,
     pub markdown: markdown::Content,
     pub reasoning_expanded: bool,
+    pub retrieval_badges: Vec<String>,
 }
 
 impl MessageEntry {
     pub fn from_message(message: ChatMessage) -> Self {
         let markdown = markdown::Content::parse(&message.content);
+        let retrieval_badges = parse_retrieval_badges(&message.content);
         Self {
             message,
             markdown,
             reasoning_expanded: false,
+            retrieval_badges,
         }
     }
 }

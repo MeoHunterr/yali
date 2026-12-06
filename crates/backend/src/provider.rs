@@ -285,8 +285,14 @@ pub(crate) fn build_local_launch_spec(
             request.params.context_length.min(g.context_length.max(1))
         });
     let attach_mmproj = request.params.vision_enabled && request.model.is_vision_capable();
-    LlamaLaunchSpec::new(&request.model.location, ctx_size, request.offload_plan)?
-        .with_mmproj_if_enabled(request.model.mmproj_path.as_deref(), attach_mmproj)
+    Ok(
+        LlamaLaunchSpec::new(&request.model.location, ctx_size, request.offload_plan)?
+            .with_mmproj_if_enabled(request.model.mmproj_path.as_deref(), attach_mmproj)?
+            .with_vram_saver(
+                request.params.flash_attention,
+                request.params.kv_cache_quant,
+            ),
+    )
 }
 
 async fn probe_llama_binary_version(resolved_bin: PathBuf) -> Result<(), CoreError> {

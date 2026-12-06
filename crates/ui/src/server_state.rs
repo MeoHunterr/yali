@@ -1,14 +1,15 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use iced::Task;
 use yali_core::{
     ApiRequestLog, ApiServerConfig, ApiServerStatus, AppCommand, BackendKind,
     DEFAULT_API_SERVER_PORT, EngineBackend, EngineInstallPhase, EngineInstallProgress,
     HardwareProfile,
 };
 
-use crate::message::{CoordinatorCommand, CoordinatorEvent, StudioSettings, UiMessage};
+use crate::message::{
+    CoordinatorCommand, CoordinatorEvent, ServerSnippetTab, StudioSettings, UiMessage,
+};
 use crate::state::AppState;
 
 const MAX_API_LOGS: usize = 250;
@@ -41,6 +42,11 @@ pub struct ServerUiState {
     pub running_api_key: Option<String>,
     pub enable_cors: bool,
     pub copied_endpoint: bool,
+    pub copied_api_key: bool,
+    pub copied_snippet: bool,
+    pub snippet_tab: ServerSnippetTab,
+    pub test_in_flight: bool,
+    pub last_test_summary: Option<(bool, String)>,
     pub logs: VecDeque<ApiRequestLog>,
 }
 
@@ -72,6 +78,11 @@ impl Default for ServerUiState {
             running_api_key: None,
             enable_cors: false,
             copied_endpoint: false,
+            copied_api_key: false,
+            copied_snippet: false,
+            snippet_tab: ServerSnippetTab::default(),
+            test_in_flight: false,
+            last_test_summary: None,
             logs: VecDeque::new(),
         }
     }
@@ -84,8 +95,8 @@ impl ServerUiState {
             .is_some_and(|p| p.phase.is_active())
     }
 
-    pub fn endpoint_url(&self) -> String {
-        let port = if self.status.running {
+    pub fn effective_port(&self) -> u16 {
+        if self.status.running {
             self.status.port
         } else {
             self.port_input
@@ -94,8 +105,20 @@ impl ServerUiState {
                 .ok()
                 .filter(|&p| p > 0)
                 .unwrap_or(DEFAULT_API_SERVER_PORT)
-        };
-        format!("http://127.0.0.1:{port}/v1")
+        }
+    }
+
+    pub fn effective_api_key(&self) -> Option<&str> {
+        if self.status.running {
+            self.running_api_key.as_deref()
+        } else {
+            let trimmed = self.api_key_input.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        }
+    }
+
+    pub fn endpoint_url(&self) -> String {
+        format!("http://127.0.0.1:{}/v1", self.effective_port())
     }
 
     pub fn has_unapplied_changes(&self) -> bool {
@@ -167,13 +190,6 @@ impl AppState {
         active_is_local || has_only_local
     }
 
-    pub(crate) fn copy_server_endpoint(&mut self) -> Task<UiMessage> {
-        let url = self.server.endpoint_url();
-        self.server.copied_endpoint = true;
-        self.show_notice(format!("Copied endpoint URL: {url}"));
-        iced::clipboard::write(url)
-    }
-
     pub(crate) fn handle_server_sync_message(&mut self, message: UiMessage) {
         match message {
             UiMessage::EngineBackendSelected(backend) => {
@@ -205,11 +221,27 @@ impl AppState {
             UiMessage::ServerPortInputChanged(val) => {
                 self.server.port_input = val;
                 self.server.copied_endpoint = false;
+                self.server.copied_snippet = false;
             }
-            UiMessage::ServerApiKeyInputChanged(val) => self.server.api_key_input = val,
+            UiMessage::ServerApiKeyInputChanged(val) => {
+                self.server.api_key_input = val;
+                self.server.copied_api_key = false;
+                self.server.copied_snippet = false;
+            }
             UiMessage::ServerCorsToggled(val) => self.server.enable_cors = val,
+            UiMessage::GenerateServerApiKey => {
+                self.dispatch(CoordinatorCommand::GenerateServerApiKey);
+            }
+            UiMessage::SelectServerSnippetTab(tab) => {
+                self.server.snippet_tab = tab;
+                self.server.copied_snippet = false;
+            }
+            UiMessage::SendServerTestRequest => self.trigger_server_test_request(),
             UiMessage::ToggleApiServer => self.toggle_api_server(),
-            UiMessage::ClearServerLogs => self.server.logs.clear(),
+            UiMessage::ClearServerLogs => {
+                self.server.logs.clear();
+                self.server.last_test_summary = None;
+            }
             _ => {}
         }
     }
@@ -275,10 +307,12 @@ impl AppState {
             CoordinatorEvent::ApiServerStatusChanged { status, notice } => {
                 if !status.running {
                     self.server.running_api_key = None;
+                    self.server.test_in_flight = false;
                 }
                 self.server.port_input = status.port.to_string();
                 self.server.status = status;
                 self.server.copied_endpoint = false;
+                self.server.copied_snippet = false;
                 if let Some(msg) = notice {
                     self.show_notice(msg);
                 } else {
@@ -289,6 +323,33 @@ impl AppState {
                 self.server.logs.push_front(entry);
                 while self.server.logs.len() > MAX_API_LOGS {
                     let _ = self.server.logs.pop_back();
+                }
+            }
+            CoordinatorEvent::ServerApiKeyGenerated(key) => {
+                self.server.api_key_input = key;
+                self.server.copied_api_key = false;
+                self.server.copied_snippet = false;
+                self.show_notice("Generated new Model Server API key");
+            }
+            CoordinatorEvent::ServerTestCompleted {
+                status,
+                latency_ms,
+                preview,
+                error,
+            } => {
+                self.server.test_in_flight = false;
+                if (200..=299).contains(&status) {
+                    let detail = preview
+                        .as_deref()
+                        .map_or_else(String::new, |p| format!(" · \"{p}\""));
+                    let summary = format!("HTTP {status} · {latency_ms} ms{detail}");
+                    self.server.last_test_summary = Some((true, summary.clone()));
+                    self.show_notice(format!("Test request succeeded ({summary})"));
+                } else {
+                    let msg = error.unwrap_or_else(|| format!("HTTP {status}"));
+                    let summary = format!("HTTP {status} · {latency_ms} ms · {msg}");
+                    self.server.last_test_summary = Some((false, summary));
+                    self.show_error(format!("Test request failed: {msg}"));
                 }
             }
             _ => {}

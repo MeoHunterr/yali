@@ -32,6 +32,7 @@ mod message_debug;
 mod message_types;
 mod model_picker_state;
 mod model_state;
+pub mod server_snippets;
 pub mod server_state;
 pub mod state;
 mod state_dispatch;
@@ -57,6 +58,8 @@ mod layout_state_tests;
 mod mmproj_modality_tests;
 #[cfg(test)]
 mod p25_ergonomics_tests;
+#[cfg(test)]
+mod p26_features_tests;
 #[cfg(test)]
 mod security_ui_tests;
 #[cfg(test)]

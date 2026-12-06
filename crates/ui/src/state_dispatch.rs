@@ -47,6 +47,8 @@ impl AppState {
             } => self.copy_code_block(message_id, code_index),
             UiMessage::CopyMessage(message_id) => self.copy_message_content(message_id),
             UiMessage::CopyServerEndpoint => self.copy_server_endpoint(),
+            UiMessage::CopyServerApiKey => self.copy_server_api_key(),
+            UiMessage::CopyServerSnippet => self.copy_server_snippet(),
             UiMessage::MarkdownLinkClicked(url) => self.handle_markdown_link_click(url),
             UiMessage::ComposerAction(action) => {
                 let is_edit = matches!(action, text_editor::Action::Edit(_));

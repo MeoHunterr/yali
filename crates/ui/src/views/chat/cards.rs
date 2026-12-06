@@ -59,6 +59,13 @@ fn render_user_message<'a>(state: &'a AppState, entry: &'a MessageEntry) -> Elem
         return render_inline_user_editor(state);
     }
     let mut body = column![].spacing(6);
+    if !entry.retrieval_badges.is_empty() {
+        let badges = entry
+            .retrieval_badges
+            .iter()
+            .map(|label| icon_tag(Icon::Search, label.as_str(), theme::p().accent_hover));
+        body = body.push(row(badges).spacing(6).wrap());
+    }
     if !entry.message.images.is_empty() {
         let tags = entry
             .message

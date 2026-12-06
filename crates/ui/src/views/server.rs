@@ -7,10 +7,11 @@ use crate::message::UiMessage;
 use crate::state::AppState;
 use crate::theme;
 use crate::views::resources::system_resources_card;
+use crate::views::server_kit::quick_start_snippets_card;
 use crate::views::widgets::{
     Tone, card, count_pill, dot, empty_state, hairline_h, icon_button, icon_label_button,
-    labeled_field, page_header, scroll_page, single_line, split_row, status_pill, tag, two_column,
-    wrapped,
+    labeled_field, page_header, scroll_page, single_line, split_row, status_pill, tag, text_button,
+    two_column, wrapped,
 };
 
 const LOG_COLUMNS: [(&str, Length); 7] = [
@@ -48,11 +49,35 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
             ),
         )
     };
-    let left = column![endpoint_card(state), request_log_card(state)].spacing(theme::GRID_GAP);
+    let can_test =
+        running && state.preferred_server_model_id().is_some() && !state.server.test_in_flight;
+    let test_label = if state.server.test_in_flight {
+        "Testing…"
+    } else {
+        "Send test request"
+    };
+    let header_actions = row![
+        icon_label_button(
+            Icon::Sparkles,
+            test_label,
+            Tone::Subtle,
+            can_test.then_some(UiMessage::SendServerTestRequest),
+        ),
+        toggle,
+    ]
+    .spacing(theme::SPACE_SM)
+    .align_y(Center);
+
+    let left = column![
+        endpoint_card(state),
+        quick_start_snippets_card(state),
+        request_log_card(state),
+    ]
+    .spacing(theme::GRID_GAP);
     let right =
         column![system_resources_card(state), server_info_card(state)].spacing(theme::GRID_GAP);
     scroll_page(
-        page_header("Model Server", Some(status), toggle),
+        page_header("Model Server", Some(status), header_actions),
         two_column(left, right, (7, 3)),
     )
 }
@@ -103,6 +128,33 @@ fn endpoint_card(state: &AppState) -> Element<'_, UiMessage> {
 }
 
 fn config_row(state: &AppState) -> Element<'_, UiMessage> {
+    let has_key = !state.server.api_key_input.trim().is_empty();
+    let key_copied = state.server.copied_api_key;
+    let key_controls = row![
+        text_input("sk-yali-…", &state.server.api_key_input)
+            .on_input(UiMessage::ServerApiKeyInputChanged)
+            .secure(true)
+            .size(12.5)
+            .padding([8, 10])
+            .style(theme::studio_text_input),
+        text_button(
+            "Generate",
+            Tone::Subtle,
+            Some(UiMessage::GenerateServerApiKey),
+        ),
+        icon_button(
+            if key_copied { Icon::Check } else { Icon::Copy },
+            if key_copied {
+                "Copied API key"
+            } else {
+                "Copy API key"
+            },
+            has_key.then_some(UiMessage::CopyServerApiKey),
+        ),
+    ]
+    .spacing(6)
+    .align_y(Center);
+
     row![
         container(labeled_field(
             "Port",
@@ -112,16 +164,8 @@ fn config_row(state: &AppState) -> Element<'_, UiMessage> {
                 .padding([8, 10])
                 .style(theme::studio_text_input),
         ))
-        .width(Length::Fixed(120.0)),
-        labeled_field(
-            "Bearer API key (optional)",
-            text_input("sk-local-…", &state.server.api_key_input)
-                .on_input(UiMessage::ServerApiKeyInputChanged)
-                .secure(true)
-                .size(12.5)
-                .padding([8, 10])
-                .style(theme::studio_text_input),
-        ),
+        .width(Length::Fixed(104.0)),
+        labeled_field("Bearer API key (optional)", key_controls),
         container(
             checkbox(state.server.enable_cors)
                 .label("Allow CORS (*)")
@@ -140,17 +184,19 @@ fn config_row(state: &AppState) -> Element<'_, UiMessage> {
 
 fn request_log_card(state: &AppState) -> Element<'_, UiMessage> {
     let count = state.server.logs.len();
-    let trailing = row![
-        count_pill(count.to_string()),
-        icon_label_button(
+    let mut trailing = row![].spacing(theme::SPACE_SM).align_y(Center);
+    if let Some((ok, summary)) = &state.server.last_test_summary {
+        let tint = if *ok { theme::SUCCESS } else { theme::DANGER };
+        trailing = trailing.push(status_pill(summary.as_str(), tint));
+    }
+    trailing = trailing
+        .push(count_pill(count.to_string()))
+        .push(icon_label_button(
             Icon::Trash,
             "Clear",
             Tone::Ghost,
             (count > 0).then_some(UiMessage::ClearServerLogs),
-        ),
-    ]
-    .spacing(theme::SPACE_SM)
-    .align_y(Center);
+        ));
 
     let body: Element<'_, UiMessage> = if state.server.logs.is_empty() {
         empty_state(

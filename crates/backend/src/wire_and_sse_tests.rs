@@ -54,6 +54,7 @@ fn sample_request(
             system_prompt: None,
             thinking_enabled: true,
             vision_enabled: false,
+            ..GenerationParams::default()
         },
         offload_plan: None,
     })

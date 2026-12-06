@@ -1,7 +1,7 @@
 use iced::keyboard::{Key, key::Named};
 use iced::widget::{button, column, container, row, text, text_editor, tooltip};
 use iced::{Center, Element, Fill, Font, Length};
-use yali_core::{ContextLevel, PendingAttachment};
+use yali_core::{ContextLevel, PendingAttachment, estimate_text_tokens, inline_doc_token_budget};
 
 use crate::drop_paste::format_attachment_bytes;
 use crate::icons::{Icon, icon};
@@ -76,39 +76,64 @@ fn vision_disabled_hint(state: &AppState) -> Element<'_, UiMessage> {
 }
 
 fn attachment_chips(state: &AppState) -> Element<'_, UiMessage> {
+    let inline_budget = inline_doc_token_budget(state.active_params().context_length);
+    let total_doc_tokens: u32 = state
+        .studio
+        .pending_attachments
+        .iter()
+        .filter_map(|a| match a {
+            PendingAttachment::Text(t) => Some(estimate_text_tokens(&t.content)),
+            PendingAttachment::Image(_) => None,
+        })
+        .fold(0_u32, u32::saturating_add);
+    let bm25_active = total_doc_tokens > inline_budget;
     let chips = state
         .studio
         .pending_attachments
         .iter()
         .enumerate()
         .map(|(idx, att)| {
-            let (kind, label, bytes) = match att {
-                PendingAttachment::Text(t) => (Icon::Code, t.filename.as_str(), t.content.len()),
-                PendingAttachment::Image(i) => {
-                    (Icon::Eye, i.filename.as_str(), i.estimated_decoded_bytes())
+            let (kind, label, bytes, is_doc) = match att {
+                PendingAttachment::Text(t) => {
+                    (Icon::Code, t.filename.as_str(), t.content.len(), true)
                 }
+                PendingAttachment::Image(i) => (
+                    Icon::Eye,
+                    i.filename.as_str(),
+                    i.estimated_decoded_bytes(),
+                    false,
+                ),
             };
-            container(
-                row![
-                    icon(kind, 12.0, theme::p().text_secondary),
-                    single_line(truncate(label, 24))
-                        .size(11.5)
-                        .color(theme::p().text),
-                    single_line(format_attachment_bytes(bytes))
-                        .size(10.5)
+            let mut chip_row = row![
+                icon(kind, 12.0, theme::p().text_secondary),
+                single_line(truncate(label, 24))
+                    .size(11.5)
+                    .color(theme::p().text),
+                single_line(format_attachment_bytes(bytes))
+                    .size(10.5)
+                    .font(Font::MONOSPACE)
+                    .color(theme::p().text_muted),
+            ]
+            .spacing(6)
+            .align_y(Center);
+            if is_doc && bm25_active {
+                chip_row = chip_row.push(
+                    single_line("BM25")
+                        .size(10)
                         .font(Font::MONOSPACE)
-                        .color(theme::p().text_muted),
-                    button(icon(Icon::XClose, 11.0, theme::p().text_muted))
-                        .padding(3)
-                        .style(theme::ghost_button)
-                        .on_press(UiMessage::RemoveAttachment(idx)),
-                ]
-                .spacing(6)
-                .align_y(Center),
-            )
-            .padding(theme::pad(2.0, 4.0, 2.0, 8.0))
-            .style(theme::neutral_pill)
-            .into()
+                        .color(theme::p().accent_hover),
+                );
+            }
+            chip_row = chip_row.push(
+                button(icon(Icon::XClose, 11.0, theme::p().text_muted))
+                    .padding(3)
+                    .style(theme::ghost_button)
+                    .on_press(UiMessage::RemoveAttachment(idx)),
+            );
+            container(chip_row)
+                .padding(theme::pad(2.0, 4.0, 2.0, 8.0))
+                .style(theme::neutral_pill)
+                .into()
         });
     row(chips).spacing(6).wrap().into()
 }
@@ -116,11 +141,11 @@ fn attachment_chips(state: &AppState) -> Element<'_, UiMessage> {
 fn toolbar(state: &AppState) -> Element<'_, UiMessage> {
     let allow_images = state.active_vision_enabled();
     let attach_tip = if allow_images {
-        "Attach file or image"
+        "Attach PDF, code, text, or image"
     } else if state.active_model_supports_vision() {
-        "Attach code/text file (Vision is OFF)"
+        "Attach PDF, code, or text (Vision is OFF)"
     } else {
-        "Attach code/text file"
+        "Attach PDF, code, or text file"
     };
     let preset_label = match state.selected_prompt_preset_choice() {
         PromptPresetChoice::Preset(p) => truncate(&p.name, 16),

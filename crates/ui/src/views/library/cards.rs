@@ -2,7 +2,7 @@ use std::path::Path;
 
 use iced::widget::{checkbox, column, container, progress_bar, row, slider};
 use iced::{Center, Color, Element, Fill, Font, Length};
-use yali_core::{BackendKind, GgufMetadata, ModelDescriptor, OffloadPlan};
+use yali_core::{BackendKind, GgufMetadata, KvCacheQuant, ModelDescriptor, OffloadPlan};
 
 use crate::icons::{Icon, icon};
 use crate::layout_state::model_badge;
@@ -65,16 +65,21 @@ fn model_row<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<'a,
     ]
     .spacing(6);
     if let Some(gguf) = &model.gguf {
-        let plan = state
-            .offload_plans
-            .get(&model.id)
-            .copied()
-            .unwrap_or(OffloadPlan {
-                n_gpu_layers: 0,
-                total_layers: gguf.block_count.saturating_add(1),
-                estimated_vram_bytes: 0,
-                fits_entirely_in_vram: false,
-            });
+        let is_active = state.active_model_id.as_deref() == Some(model.id.as_str());
+        let plan = if is_active && let Some((live_plan, _)) = state.active_model_vram_estimate() {
+            live_plan
+        } else {
+            state
+                .offload_plans
+                .get(&model.id)
+                .copied()
+                .unwrap_or(OffloadPlan {
+                    n_gpu_layers: 0,
+                    total_layers: gguf.block_count.saturating_add(1),
+                    estimated_vram_bytes: 0,
+                    fits_entirely_in_vram: false,
+                })
+        };
         body = body.push(offload_controls(&model.id, gguf, plan, state));
     }
     container(body).width(Fill).padding([12, 0]).into()
@@ -159,6 +164,10 @@ fn model_header<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<
     }
     if model.is_vision_capable() {
         tags = tags.push(icon_tag(Icon::Eye, "Vision", pal.text_secondary));
+    }
+    if is_active && state.active_params().kv_cache_quant != KvCacheQuant::F16 {
+        let kv_label = format!("{} KV", state.active_params().kv_cache_quant.label());
+        tags = tags.push(tag(kv_label, theme::SUCCESS));
     }
     let cpu_tint = if is_active {
         pal.accent

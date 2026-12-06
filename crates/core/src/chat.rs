@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::attachments::{ImageAttachment, MAX_ATTACHMENTS_PER_TURN};
 use crate::error::CoreError;
+use crate::kv_cache::KvCacheQuant;
 use crate::model::ModelDescriptor;
 
 pub const MAX_CONTEXT_LENGTH: u32 = 262_144;
@@ -153,6 +154,10 @@ const fn default_vision_enabled() -> bool {
     true
 }
 
+const fn default_flash_attention() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GenerationParams {
     pub temperature: f32,
@@ -170,6 +175,10 @@ pub struct GenerationParams {
     pub thinking_enabled: bool,
     #[serde(default = "default_vision_enabled")]
     pub vision_enabled: bool,
+    #[serde(default = "default_flash_attention")]
+    pub flash_attention: bool,
+    #[serde(default)]
+    pub kv_cache_quant: KvCacheQuant,
 }
 
 impl Default for GenerationParams {
@@ -185,6 +194,8 @@ impl Default for GenerationParams {
             system_prompt: None,
             thinking_enabled: false,
             vision_enabled: true,
+            flash_attention: default_flash_attention(),
+            kv_cache_quant: KvCacheQuant::F16,
         }
     }
 }
@@ -196,6 +207,10 @@ impl GenerationParams {
             vision_enabled: model.is_some_and(ModelDescriptor::is_vision_capable),
             ..Self::default()
         }
+    }
+
+    pub const fn effective_flash_attention(&self) -> bool {
+        self.flash_attention || self.kv_cache_quant.requires_flash_attention()
     }
 
     /// Validates sampling bounds and context limits before dispatching inference.

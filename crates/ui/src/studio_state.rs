@@ -1,7 +1,8 @@
 use iced::widget::text_editor;
 use yali_core::{
     AppCommand, ContextLevel, ContextMeter, GenerationParams, MessageId, PendingAttachment,
-    SamplingProfile, SystemPromptPreset, estimate_context_meter,
+    SamplingProfile, SystemPromptPreset, estimate_context_meter, estimate_text_tokens,
+    inline_doc_token_budget, retrieval_doc_token_budget,
 };
 
 use crate::message::{CoordinatorCommand, PromptPresetChoice, SamplingChoice, UiMessage};
@@ -174,23 +175,43 @@ impl AppState {
         let history = self
             .active_conversation()
             .map_or(&[][..], |c| c.messages.as_slice());
-        let mut meter =
-            estimate_context_meter(params, history, "", &self.studio.pending_attachments);
-        if self.composer_has_text {
-            let mut extra = self.composer_draft_tokens;
-            if self.studio.pending_attachments.is_empty() {
-                extra = extra.saturating_add(MESSAGE_FRAME_OVERHEAD_TOKENS);
+        let mut meter = estimate_context_meter(params, history, "", &[]);
+        let mut doc_tokens: u32 = 0;
+        let mut image_tokens: u32 = 0;
+        for att in &self.studio.pending_attachments {
+            match att {
+                PendingAttachment::Text(file) => {
+                    doc_tokens = doc_tokens
+                        .saturating_add(8)
+                        .saturating_add(estimate_text_tokens(&file.filename))
+                        .saturating_add(estimate_text_tokens(&file.content));
+                }
+                PendingAttachment::Image(_) => {
+                    image_tokens = image_tokens.saturating_add(768);
+                }
             }
-            meter.estimated_tokens = meter.estimated_tokens.saturating_add(extra);
-            meter.usage_ratio = (meter.estimated_tokens as f32) / (meter.ctx_size as f32);
-            meter.level = if meter.usage_ratio >= 0.90 {
-                ContextLevel::Critical
-            } else if meter.usage_ratio >= 0.70 {
-                ContextLevel::Warning
-            } else {
-                ContextLevel::Normal
-            };
         }
+        let effective_doc_tokens = if doc_tokens > inline_doc_token_budget(params.context_length) {
+            retrieval_doc_token_budget(params.context_length)
+        } else {
+            doc_tokens
+        };
+        let has_payload = self.composer_has_text || !self.studio.pending_attachments.is_empty();
+        if has_payload {
+            let extra = MESSAGE_FRAME_OVERHEAD_TOKENS
+                .saturating_add(self.composer_draft_tokens)
+                .saturating_add(effective_doc_tokens)
+                .saturating_add(image_tokens);
+            meter.estimated_tokens = meter.estimated_tokens.saturating_add(extra);
+        }
+        meter.usage_ratio = (meter.estimated_tokens as f32) / (meter.ctx_size as f32);
+        meter.level = if meter.usage_ratio >= 0.90 {
+            ContextLevel::Critical
+        } else if meter.usage_ratio >= 0.70 {
+            ContextLevel::Warning
+        } else {
+            ContextLevel::Normal
+        };
         meter
     }
 

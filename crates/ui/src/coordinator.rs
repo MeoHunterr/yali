@@ -269,6 +269,25 @@ impl CoordinatorWorker {
                 self.start_stream(*conversation, *request, sync_messages)
                     .await
             }
+            CoordinatorCommand::StartChatStreamWithDocs {
+                conversation,
+                request,
+                user_message_id,
+                raw_prompt,
+                documents,
+                sync_messages,
+            } => {
+                self.start_stream_with_docs(
+                    *conversation,
+                    *request,
+                    user_message_id,
+                    raw_prompt,
+                    documents,
+                    sync_messages,
+                    output,
+                )
+                .await
+            }
             CoordinatorCommand::StartHubDownload {
                 download_id,
                 summary,

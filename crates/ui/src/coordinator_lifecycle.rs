@@ -59,6 +59,12 @@ impl CoordinatorWorker {
                     .await
             }
             CoordinatorCommand::PasteClipboardImage => self.paste_clipboard_image(output).await,
+            CoordinatorCommand::GenerateServerApiKey => {
+                self.generate_new_server_api_key(output).await
+            }
+            CoordinatorCommand::SendServerTestRequest { model_id } => {
+                self.dispatch_server_test_request(model_id)
+            }
             other => self.execute_studio_command(other, output).await,
         }
     }

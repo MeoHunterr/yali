@@ -216,3 +216,63 @@ async fn unified_provider_spawns_and_streams_local_llama() -> TestResult {
     provider.shutdown().await?;
     Ok(())
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn vram_saver_passes_flash_attn_and_kv_cache_flags_and_auto_enables_fa() -> TestResult {
+    let launcher = ensure_mock_launcher()?;
+    let model = create_dummy_gguf("vram-saver.gguf")?;
+    let manager = LlamaServerManager::new(LlamaServerConfig {
+        binary_path: launcher,
+        startup_timeout: Duration::from_secs(5),
+        health_poll_interval: Duration::from_millis(25),
+        shutdown_timeout: Duration::from_secs(2),
+        extra_args: Vec::new(),
+    })?;
+
+    // Selecting Q8_0 with flash_attention=false must auto-enable --flash-attn on.
+    let spec_q8 = LlamaLaunchSpec::new(&model, 16_384, None)?
+        .with_vram_saver(false, yali_core::KvCacheQuant::Q8_0);
+    assert!(spec_q8.effective_flash_attention());
+    let _url = manager
+        .ensure_running(spec_q8, &CancellationToken::new())
+        .await?;
+    let (_, base_url, api_key) = manager
+        .active_endpoint_with_key()
+        .await
+        .ok_or("missing active endpoint")?;
+    let props: serde_json::Value = reqwest::Client::new()
+        .get(format!("{base_url}/props"))
+        .bearer_auth(&api_key)
+        .send()
+        .await?
+        .json()
+        .await?;
+    assert_eq!(props["fa"], "on");
+    assert_eq!(props["ctk"], "q8_0");
+    assert_eq!(props["ctv"], "q8_0");
+
+    // Switching to FP16 with flash_attention=false relaunches with --flash-attn off and default KV.
+    let spec_f16 = LlamaLaunchSpec::new(&model, 16_384, None)?
+        .with_vram_saver(false, yali_core::KvCacheQuant::F16);
+    let _url2 = manager
+        .ensure_running(spec_f16, &CancellationToken::new())
+        .await?;
+    let (_, base_url2, api_key2) = manager
+        .active_endpoint_with_key()
+        .await
+        .ok_or("missing active endpoint")?;
+    let props2: serde_json::Value = reqwest::Client::new()
+        .get(format!("{base_url2}/props"))
+        .bearer_auth(&api_key2)
+        .send()
+        .await?
+        .json()
+        .await?;
+    assert_eq!(props2["fa"], "off");
+    assert_eq!(props2["ctk"], "none");
+    assert_eq!(props2["ctv"], "none");
+
+    manager.shutdown().await?;
+    Ok(())
+}

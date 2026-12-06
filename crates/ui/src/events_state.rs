@@ -74,6 +74,30 @@ impl AppState {
                     self.studio.pending_attachments.push(att);
                 }
             }
+            CoordinatorEvent::MessageRetrievalApplied {
+                conversation_id,
+                message_id,
+                content,
+                badges,
+            } => {
+                if let Some(conv) = self
+                    .conversations
+                    .iter_mut()
+                    .find(|c| c.id == conversation_id)
+                    && let Some(msg) = conv.messages.iter_mut().find(|m| m.id == message_id)
+                {
+                    msg.content.clone_from(&content);
+                }
+                if self.active_conversation_id.as_ref() == Some(&conversation_id)
+                    && let Some(entry) = self
+                        .active_entries
+                        .iter_mut()
+                        .find(|e| e.message.id == message_id)
+                {
+                    entry.message.content = content;
+                    entry.retrieval_badges = badges;
+                }
+            }
             CoordinatorEvent::ClipboardImageLoaded(img) => {
                 self.handle_clipboard_image_loaded(img);
             }

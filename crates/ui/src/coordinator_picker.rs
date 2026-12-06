@@ -7,7 +7,7 @@ use crate::coordinator::CoordinatorWorker;
 use crate::message::{CoordinatorEvent, FilePickerTarget};
 
 const CODE_AND_TEXT_EXTS: &[&str] = &[
-    "rs", "py", "ts", "tsx", "js", "jsx", "c", "cc", "cpp", "h", "hpp", "go", "java", "kt",
+    "pdf", "rs", "py", "ts", "tsx", "js", "jsx", "c", "cc", "cpp", "h", "hpp", "go", "java", "kt",
     "swift", "rb", "php", "sh", "bash", "zsh", "sql", "toml", "yaml", "yml", "json", "xml", "html",
     "css", "scss", "md", "txt", "csv", "log", "wgsl", "glsl",
 ];
@@ -107,14 +107,16 @@ async fn pick_chat_attachment(
         combined.extend_from_slice(CODE_AND_TEXT_EXTS);
         combined.extend_from_slice(IMAGE_EXTS);
         dialog
-            .set_title("Attach Code, Text, or Image")
-            .add_filter("Code, Text & Images", &combined)
+            .set_title("Attach Document, Code, or Image")
+            .add_filter("Documents, Code & Images", &combined)
+            .add_filter("PDF Documents", &["pdf"])
             .add_filter("Images (PNG, JPG, WebP)", IMAGE_EXTS)
-            .add_filter("Code & Text", CODE_AND_TEXT_EXTS)
+            .add_filter("Documents, Code & Text", CODE_AND_TEXT_EXTS)
     } else {
         dialog
-            .set_title("Attach Code or Text File")
-            .add_filter("Code & Text", CODE_AND_TEXT_EXTS)
+            .set_title("Attach Document, Code, or Text File")
+            .add_filter("Documents, Code & Text", CODE_AND_TEXT_EXTS)
+            .add_filter("PDF Documents", &["pdf"])
     };
     dialog.pick_file().await.map(|h| h.path().to_path_buf())
 }

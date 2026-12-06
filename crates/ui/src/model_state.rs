@@ -1,5 +1,7 @@
-use yali_core::{AppCommand, BackendKind, GenerationParams, ModelDescriptor, OffloadPlan};
-use yali_hardware::estimate_manual_offload_with_mmproj;
+use yali_core::{
+    AppCommand, BackendKind, GenerationParams, KvCacheQuant, ModelDescriptor, OffloadPlan,
+};
+use yali_hardware::{estimate_kv_cache_total_bytes, estimate_manual_offload_with_options};
 
 use crate::message::{ActiveView, CoordinatorCommand, RemoteBackendOption, UiMessage};
 use crate::state::AppState;
@@ -72,26 +74,72 @@ impl AppState {
     pub(crate) fn update_offload_layers(&mut self, model_id: &str, n_gpu_layers: u32) {
         let model = self.models.iter().find(|m| m.id == model_id);
         let metadata = model.and_then(|m| m.gguf.as_ref());
-        let default_ctx = GenerationParams::default().context_length;
-        let context_length =
-            metadata.map_or(default_ctx, |m| default_ctx.min(m.context_length.max(1)));
+        let is_active = self.active_model_id.as_deref() == Some(model_id);
+        let base_ctx = if is_active {
+            self.active_params().context_length
+        } else {
+            GenerationParams::default().context_length
+        };
+        let kv_quant = if is_active {
+            self.active_params().kv_cache_quant
+        } else {
+            KvCacheQuant::F16
+        };
+        let context_length = metadata.map_or(base_ctx, |m| base_ctx.min(m.context_length.max(1)));
         let mmproj_bytes = model
-            .filter(|m| m.supports_vision)
+            .filter(|m| {
+                m.is_vision_capable() && (!is_active || self.active_params().vision_enabled)
+            })
             .and_then(|m| self.mmproj_sizes.get(&m.id).copied())
             .unwrap_or(0);
         let fallback_layers = self
             .offload_plans
             .get(model_id)
             .map_or(0, |p| p.total_layers);
-        let plan = estimate_manual_offload_with_mmproj(
+        let plan = estimate_manual_offload_with_options(
             metadata,
             self.hardware.as_ref(),
             context_length,
             fallback_layers,
             n_gpu_layers,
             mmproj_bytes,
+            kv_quant,
         );
         self.offload_plans.insert(model_id.to_owned(), plan);
+    }
+
+    pub fn active_model_vram_estimate(&self) -> Option<(OffloadPlan, u64)> {
+        let model = self.active_model()?;
+        let gguf = model.gguf.as_ref()?;
+        let params = self.active_params();
+        let ctx = params.context_length.min(gguf.context_length.max(1));
+        let total_layers = gguf.block_count.saturating_add(1);
+        let requested_layers = self
+            .offload_plans
+            .get(&model.id)
+            .map_or(total_layers, |p| p.n_gpu_layers);
+        let mmproj_bytes = if model.is_vision_capable() && params.vision_enabled {
+            self.mmproj_sizes.get(&model.id).copied().unwrap_or(0)
+        } else {
+            0
+        };
+        let plan = estimate_manual_offload_with_options(
+            Some(gguf),
+            self.hardware.as_ref(),
+            ctx,
+            total_layers,
+            requested_layers,
+            mmproj_bytes,
+            params.kv_cache_quant,
+        );
+        let f16_kv = estimate_kv_cache_total_bytes(gguf, ctx, KvCacheQuant::F16);
+        let active_kv = estimate_kv_cache_total_bytes(gguf, ctx, params.kv_cache_quant);
+        let savings = if requested_layers == 0 {
+            0
+        } else {
+            f16_kv.saturating_sub(active_kv)
+        };
+        Some((plan, savings))
     }
 
     pub(crate) fn select_remote_backend(&mut self, opt: RemoteBackendOption) {

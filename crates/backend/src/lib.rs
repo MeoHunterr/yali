@@ -5,12 +5,14 @@ mod api_proxy;
 mod api_proxy_payload;
 mod api_routes;
 pub mod api_server;
+mod api_test_ping;
 mod endpoint_guard;
 pub mod http_client;
 mod http_stream;
 mod llama_auth;
 mod llama_boot;
 mod llama_child;
+mod llama_cmd;
 mod llama_lease;
 mod llama_pid;
 pub mod llama_process;
@@ -53,9 +55,11 @@ mod process_tests;
 mod wire_and_sse_tests;
 
 pub use api_server::{ApiUpstream, LocalApiServer};
+pub use api_test_ping::{LoopbackPingResult, send_loopback_test_request};
 pub use http_client::{
     CancelSignal, EndpointConfig, HttpStreamClient, MpscEventSink, bounded_event_channel,
 };
+pub use llama_auth::generate_server_api_key;
 pub use llama_process::{LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager, UpstreamLease};
 pub use process_env::{resolve_llama_server_binary, resolve_llama_server_binary_async};
 pub use provider::{BackendConfig, UnifiedInferenceProvider};

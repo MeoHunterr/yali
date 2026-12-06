@@ -1,4 +1,4 @@
-use yali_core::{CoreError, GgufMetadata, HardwareProfile, OffloadPlan};
+use yali_core::{CoreError, GgufMetadata, HardwareProfile, KvCacheQuant, OffloadPlan};
 
 use crate::HardwareResult;
 
@@ -21,7 +21,7 @@ pub fn plan_offload(
     metadata: &GgufMetadata,
     context_length: u32,
 ) -> HardwareResult<OffloadPlan> {
-    plan_offload_with_mmproj(profile, metadata, context_length, 0)
+    plan_offload_with_options(profile, metadata, context_length, 0, KvCacheQuant::F16)
 }
 
 pub fn plan_offload_with_mmproj(
@@ -29,6 +29,22 @@ pub fn plan_offload_with_mmproj(
     metadata: &GgufMetadata,
     context_length: u32,
     mmproj_bytes: u64,
+) -> HardwareResult<OffloadPlan> {
+    plan_offload_with_options(
+        profile,
+        metadata,
+        context_length,
+        mmproj_bytes,
+        KvCacheQuant::F16,
+    )
+}
+
+pub fn plan_offload_with_options(
+    profile: &HardwareProfile,
+    metadata: &GgufMetadata,
+    context_length: u32,
+    mmproj_bytes: u64,
+    kv_cache_quant: KvCacheQuant,
 ) -> HardwareResult<OffloadPlan> {
     profile.validate()?;
     metadata.validate()?;
@@ -55,7 +71,7 @@ pub fn plan_offload_with_mmproj(
         });
     }
 
-    let kv_bytes_per_layer = estimate_kv_bytes_per_layer(metadata, context_length);
+    let kv_bytes_per_layer = estimate_kv_bytes_per_layer(metadata, context_length, kv_cache_quant);
     let total_kv_bytes = kv_bytes_per_layer.saturating_mul(u64::from(metadata.block_count));
     let full_vram_bytes = fixed_vram
         .saturating_add(metadata.file_size_bytes)
@@ -139,6 +155,26 @@ pub fn estimate_manual_offload_with_mmproj(
     requested_layers: u32,
     mmproj_bytes: u64,
 ) -> OffloadPlan {
+    estimate_manual_offload_with_options(
+        metadata,
+        hardware,
+        context_length,
+        fallback_total_layers,
+        requested_layers,
+        mmproj_bytes,
+        KvCacheQuant::F16,
+    )
+}
+
+pub fn estimate_manual_offload_with_options(
+    metadata: Option<&GgufMetadata>,
+    hardware: Option<&HardwareProfile>,
+    context_length: u32,
+    fallback_total_layers: u32,
+    requested_layers: u32,
+    mmproj_bytes: u64,
+    kv_cache_quant: KvCacheQuant,
+) -> OffloadPlan {
     let total_layers = metadata.map_or(fallback_total_layers, |m| m.block_count.saturating_add(1));
     let n_gpu_layers = requested_layers.min(total_layers);
     let Some(meta) = metadata else {
@@ -152,7 +188,7 @@ pub fn estimate_manual_offload_with_mmproj(
 
     let compute_buf = compute_buffer_bytes(meta.file_size_bytes);
     let fixed_vram = compute_buf.saturating_add(mmproj_vram_overhead(mmproj_bytes));
-    let kv_per_layer = estimate_kv_bytes_per_layer(meta, context_length.max(1));
+    let kv_per_layer = estimate_kv_bytes_per_layer(meta, context_length.max(1), kv_cache_quant);
     let weight_per_layer = meta
         .file_size_bytes
         .div_ceil(u64::from(total_layers.max(1)));
@@ -179,35 +215,51 @@ pub fn estimate_manual_offload_with_mmproj(
     }
 }
 
+pub fn estimate_kv_cache_total_bytes(
+    metadata: &GgufMetadata,
+    context_length: u32,
+    kv_cache_quant: KvCacheQuant,
+) -> u64 {
+    estimate_kv_bytes_per_layer(metadata, context_length.max(1), kv_cache_quant)
+        .saturating_mul(u64::from(metadata.block_count))
+}
+
 fn compute_buffer_bytes(file_size_bytes: u64) -> u64 {
     // Vulkan/CUDA graph scratch buffers scale gently with weight size (~8%) between 64 MiB and 256 MiB.
     (file_size_bytes / 12).clamp(MIN_COMPUTE_BUFFER_BYTES, MAX_COMPUTE_BUFFER_BYTES)
 }
 
-fn estimate_kv_bytes_per_layer(metadata: &GgufMetadata, context_length: u32) -> u64 {
-    if let (Some(kv_heads), Some(k_len)) = (metadata.kv_head_count, metadata.kv_key_length)
+fn estimate_kv_bytes_per_layer(
+    metadata: &GgufMetadata,
+    context_length: u32,
+    kv_cache_quant: KvCacheQuant,
+) -> u64 {
+    let f16_bytes = if let (Some(kv_heads), Some(k_len)) =
+        (metadata.kv_head_count, metadata.kv_key_length)
         && kv_heads > 0
         && k_len > 0
     {
         let v_len = metadata.kv_value_length.filter(|&v| v > 0).unwrap_or(k_len);
         // FP16 KV cache stores 2 bytes per element for K (`kv_heads * k_len`) and V (`kv_heads * v_len`).
-        let kv_bytes = 2_u128
+        2_u128
             .saturating_mul(u128::from(kv_heads))
             .saturating_mul(u128::from(k_len).saturating_add(u128::from(v_len)))
-            .saturating_mul(u128::from(context_length));
-        return u64::try_from(kv_bytes).unwrap_or(u64::MAX);
-    }
+            .saturating_mul(u128::from(context_length))
+    } else {
+        // Fallback when GGUF KV head metadata is absent (e.g., Hub pre-download estimates):
+        // ~12 * d_model^2 params/layer and 2x GQA compression yields ~2 * d_model bytes/token/layer.
+        let denom = 12_u128
+            .saturating_mul(u128::from(metadata.block_count))
+            .max(1);
+        let estimated_hidden_dim = (u128::from(metadata.parameter_count) / denom)
+            .isqrt()
+            .max(MIN_ESTIMATED_HIDDEN_DIM);
+        2_u128
+            .saturating_mul(estimated_hidden_dim)
+            .saturating_mul(u128::from(context_length))
+    };
 
-    // Fallback when GGUF KV head metadata is absent (e.g., Hub pre-download estimates):
-    // ~12 * d_model^2 params/layer and 2x GQA compression yields ~2 * d_model bytes/token/layer.
-    let denom = 12_u128
-        .saturating_mul(u128::from(metadata.block_count))
-        .max(1);
-    let estimated_hidden_dim = (u128::from(metadata.parameter_count) / denom)
-        .isqrt()
-        .max(MIN_ESTIMATED_HIDDEN_DIM);
-    let kv_bytes = 2_u128
-        .saturating_mul(estimated_hidden_dim)
-        .saturating_mul(u128::from(context_length));
-    u64::try_from(kv_bytes).unwrap_or(u64::MAX)
+    let (num, den) = kv_cache_quant.vram_scale_ratio();
+    let scaled = f16_bytes.saturating_mul(num).div_ceil(den);
+    u64::try_from(scaled).unwrap_or(u64::MAX)
 }

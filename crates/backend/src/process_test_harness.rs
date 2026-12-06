@@ -115,6 +115,15 @@ async fn run_mock_daemon_http(tokens: &[&str], raw_args: &str) -> TestResult {
         .and_then(|p| Path::new(p).file_stem().and_then(|s| s.to_str()))
         .map(|s| format!(" mmproj={s}"))
         .unwrap_or_default();
+    let fa_flag = parse_flag(tokens, "--flash-attn")
+        .unwrap_or("none")
+        .to_owned();
+    let ctk_flag = parse_flag(tokens, "--cache-type-k")
+        .unwrap_or("none")
+        .to_owned();
+    let ctv_flag = parse_flag(tokens, "--cache-type-v")
+        .unwrap_or("none")
+        .to_owned();
     let delay_ms: u64 = parse_flag(tokens, "--mock-delay-ms")
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
@@ -157,7 +166,7 @@ async fn run_mock_daemon_http(tokens: &[&str], raw_args: &str) -> TestResult {
         }
         if req.path == "/props" {
             let body = format!(
-                "{{\"default_generation_settings\":{{}},\"leaked_env\":{leaked_env},\"cli_key\":{has_cli_api_key}}}"
+                "{{\"default_generation_settings\":{{}},\"leaked_env\":{leaked_env},\"cli_key\":{has_cli_api_key},\"fa\":\"{fa_flag}\",\"ctk\":\"{ctk_flag}\",\"ctv\":\"{ctv_flag}\"}}"
             );
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",

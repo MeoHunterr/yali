@@ -10,9 +10,9 @@ use crate::message::{ActiveView, CoordinatorCommand, LibraryTab};
 use crate::state::AppState;
 
 const DROPPABLE_CHAT_EXTS: &[&str] = &[
-    "png", "jpg", "jpeg", "webp", "txt", "md", "json", "toml", "yaml", "yml", "rs", "py", "c", "h",
-    "cpp", "cc", "cxx", "hpp", "js", "jsx", "ts", "tsx", "go", "sh", "bash", "zsh", "log", "csv",
-    "sql", "xml", "html", "css", "wgsl", "glsl",
+    "pdf", "png", "jpg", "jpeg", "webp", "txt", "md", "json", "toml", "yaml", "yml", "rs", "py",
+    "c", "h", "cpp", "cc", "cxx", "hpp", "js", "jsx", "ts", "tsx", "go", "sh", "bash", "zsh",
+    "log", "csv", "sql", "xml", "html", "css", "wgsl", "glsl",
 ];
 
 pub(crate) fn is_supported_chat_drop_extension(path: &Path) -> bool {

@@ -34,6 +34,8 @@ fn make_conversation(id: &str, title: &str, created: i64) -> Result<Conversation
             system_prompt: Some("Answer directly.".to_owned()),
             thinking_enabled: true,
             vision_enabled: false,
+            flash_attention: true,
+            kv_cache_quant: yali_core::KvCacheQuant::Q8_0,
         },
         messages: Vec::new(),
         created_at_unix_ms: created,

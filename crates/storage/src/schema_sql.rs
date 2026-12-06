@@ -266,3 +266,8 @@ CREATE TRIGGER trg_messages_ad AFTER DELETE ON messages BEGIN
     DELETE FROM messages_fts WHERE message_id = old.id;
 END;
 ";
+
+pub(crate) const MIGRATION_V6_SQL: &str = "
+ALTER TABLE conversations ADD COLUMN flash_attention INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE conversations ADD COLUMN kv_cache_quant TEXT NOT NULL DEFAULT 'f16';
+";

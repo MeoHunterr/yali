@@ -214,6 +214,16 @@ async fn startup_timeout_error(
     }
 }
 
+/// Generates a CSPRNG user-facing Model Server bearer key (`sk-yali-<48 hex chars>`).
+pub fn generate_server_api_key() -> Result<String, CoreError> {
+    let mut bytes = [0_u8; 24];
+    fill_os_random(&mut bytes).map_err(|err| CoreError::Backend {
+        kind: BackendKind::LlamaServerLocal,
+        message: format!("failed to generate Model Server API key: {err}"),
+    })?;
+    Ok(format!("sk-yali-{}", encode_lower_hex(&bytes)))
+}
+
 pub(crate) fn generate_internal_api_key() -> Result<String, CoreError> {
     let mut bytes = [0_u8; 32];
     fill_os_random(&mut bytes).map_err(|err| CoreError::Backend {

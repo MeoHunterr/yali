@@ -73,6 +73,8 @@ fn sample_conversation() -> Result<Conversation, CoreError> {
             system_prompt: Some("Be concise.".to_owned()),
             thinking_enabled: true,
             vision_enabled: false,
+            flash_attention: true,
+            kv_cache_quant: yali_core::KvCacheQuant::Q8_0,
         },
         messages: vec![user_msg, assistant_msg],
         created_at_unix_ms: 1_700_000_000_000,

@@ -6,8 +6,9 @@ use yali_core::{
     ApiRequestLog, ApiServerStatus, AppCommand, BackendKind, ChatMessage, Conversation,
     ConversationId, DownloadId, DownloadJob, EngineBackend, EngineInstallProgress, ExportFormat,
     HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery, ImageAttachment,
-    InferenceRequest, MessageId, ModelCapability, ModelDescriptor, OffloadPlan, PendingAttachment,
-    QuantOption, SamplingProfile, StreamEvent, SystemPromptPreset, ThemeMode,
+    InferenceRequest, KvCacheQuant, MessageId, ModelCapability, ModelDescriptor, OffloadPlan,
+    PendingAttachment, QuantOption, SamplingProfile, StreamEvent, SystemPromptPreset,
+    TextAttachment, ThemeMode,
 };
 
 pub use crate::chat_types::PendingConfirm;
@@ -16,6 +17,7 @@ pub use crate::message_types::{
     RemoteBackendOption, SamplingChoice, StudioSettings, Toast, ToastKind, default_models_dir,
     format_bytes_gib,
 };
+pub use crate::server_snippets::ServerSnippetTab;
 
 #[derive(Clone)]
 pub struct BootstrapSnapshot {
@@ -85,6 +87,14 @@ pub enum CoordinatorCommand {
         request: Box<InferenceRequest>,
         sync_messages: bool,
     },
+    StartChatStreamWithDocs {
+        conversation: Box<Conversation>,
+        request: Box<InferenceRequest>,
+        user_message_id: MessageId,
+        raw_prompt: String,
+        documents: Vec<TextAttachment>,
+        sync_messages: bool,
+    },
     StartHubDownload {
         download_id: DownloadId,
         summary: Box<HubModelSummary>,
@@ -120,9 +130,13 @@ pub enum CoordinatorCommand {
         context_length: u32,
     },
     PasteClipboardImage,
+    GenerateServerApiKey,
+    SendServerTestRequest {
+        model_id: String,
+    },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum CoordinatorEvent {
     Ready(mpsc::UnboundedSender<CoordinatorCommand>),
     Bootstrapped(Box<BootstrapSnapshot>),
@@ -154,6 +168,13 @@ pub enum CoordinatorEvent {
         notice: Option<String>,
     },
     ApiRequestLogged(ApiRequestLog),
+    ServerApiKeyGenerated(String),
+    ServerTestCompleted {
+        status: u16,
+        latency_ms: u64,
+        preview: Option<String>,
+        error: Option<String>,
+    },
     HubSearchResults {
         query: HubSearchQuery,
         results: Vec<HubModelSummary>,
@@ -171,6 +192,12 @@ pub enum CoordinatorEvent {
         notice: String,
     },
     AttachmentLoaded(PendingAttachment),
+    MessageRetrievalApplied {
+        conversation_id: ConversationId,
+        message_id: MessageId,
+        content: String,
+        badges: Vec<String>,
+    },
     ClipboardImageLoaded(ImageAttachment),
     ConversationExported {
         path: String,
@@ -236,6 +263,8 @@ pub enum UiMessage {
     SetEjectModelOnExit(bool),
     SetThinkingEnabled(bool),
     SetVisionEnabled(bool),
+    SetFlashAttention(bool),
+    SetKvCacheQuant(KvCacheQuant),
     ToggleModelReasoning {
         model_id: String,
         enabled: bool,
@@ -326,6 +355,11 @@ pub enum UiMessage {
     ServerCorsToggled(bool),
     ToggleApiServer,
     CopyServerEndpoint,
+    GenerateServerApiKey,
+    CopyServerApiKey,
+    SelectServerSnippetTab(ServerSnippetTab),
+    CopyServerSnippet,
+    SendServerTestRequest,
     ClearServerLogs,
     OpenFilePicker(FilePickerTarget),
     Coordinator(CoordinatorEvent),

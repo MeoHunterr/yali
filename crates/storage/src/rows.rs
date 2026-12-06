@@ -1,7 +1,7 @@
 use rusqlite::{Connection, Row, params};
 use yali_core::{
     ChatMessage, Conversation, ConversationId, CoreError, GenerationParams, ImageAttachment,
-    MessageId, Role, TokenMetrics,
+    KvCacheQuant, MessageId, Role, TokenMetrics,
 };
 
 use crate::error::StorageError;
@@ -100,6 +100,10 @@ pub(crate) fn map_conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversati
     let context_length = u32::try_from(context_raw).map_err(|_| invalid_col("context_length"))?;
     let thinking_raw: i64 = row.get(11)?;
     let vision_raw: i64 = row.get(12)?;
+    let flash_attn_raw: i64 = row.get(13)?;
+    let kv_quant_raw: String = row.get(14)?;
+    let kv_cache_quant =
+        KvCacheQuant::from_db_str(&kv_quant_raw).ok_or_else(|| invalid_col("kv_cache_quant"))?;
 
     let conv = Conversation {
         id,
@@ -116,10 +120,12 @@ pub(crate) fn map_conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversati
             seed: row.get(10)?,
             thinking_enabled: thinking_raw != 0,
             vision_enabled: vision_raw != 0,
+            flash_attention: flash_attn_raw != 0,
+            kv_cache_quant,
         },
         messages: Vec::new(),
-        created_at_unix_ms: row.get(13)?,
-        updated_at_unix_ms: row.get(14)?,
+        created_at_unix_ms: row.get(15)?,
+        updated_at_unix_ms: row.get(16)?,
     };
     conv.validate().map_err(to_from_sql_err)?;
     Ok(conv)

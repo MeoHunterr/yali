@@ -1,4 +1,4 @@
-use yali_core::{SamplingProfile, SystemPromptPreset};
+use yali_core::{KvCacheQuant, SamplingProfile, SystemPromptPreset};
 
 use crate::message::{CoordinatorCommand, SamplingChoice, UiMessage};
 use crate::state::{AppState, now_unix_ms};
@@ -54,6 +54,22 @@ impl AppState {
                 } else {
                     self.mutate_active_params(|p| p.vision_enabled = enabled);
                 }
+            }
+            UiMessage::SetFlashAttention(enabled) => {
+                self.mutate_active_params(|p| {
+                    p.flash_attention = enabled;
+                    if !enabled && p.kv_cache_quant.requires_flash_attention() {
+                        p.kv_cache_quant = KvCacheQuant::F16;
+                    }
+                });
+            }
+            UiMessage::SetKvCacheQuant(quant) => {
+                self.mutate_active_params(|p| {
+                    p.kv_cache_quant = quant;
+                    if quant.requires_flash_attention() {
+                        p.flash_attention = true;
+                    }
+                });
             }
             _ => return false,
         }

@@ -29,7 +29,7 @@ Read before any edit. Mirror verbatim to `.agent/rules/anti-regression.md`. Budg
 - **Engine Auth:** NEVER run `llama-server` unauthenticated, pass `LLAMA_API_KEY` on CLI, or probe `/health` first -> ALWAYS env CSPRNG key, probe `/props` wrong (`401`) then real (`200`)+`/health` (`200`).
 - **Env Scrub & Logs:** NEVER inherit parent secrets, log stderr in `/tmp`, or trust `LD_LIBRARY_PATH` -> ALWAYS scrub `HF_TOKEN`/`OPENAI_API_KEY`/`ANTHROPIC_API_KEY`/`AWS_SECRET_ACCESS_KEY`/`GITHUB_TOKEN`/`SSH_AUTH_SOCK` (`LLAMA_API_KEY` on `--version`), `0600`+`create_new`+`O_NOFOLLOW` logs (`End(-8192)`), user-owned non-g/w-writable libs.
 - **Scoped Creds & Debug:** NEVER leak keys across origins/non-loopback `http://`, derive `Debug` on secrets, or trust Hub `raw.author` -> ALWAYS exact origin+TLS scope, redacted `Debug`, `repo_id`-derived `author`/`is_verified`.
-- **Input & Attachment Bounds:** NEVER allow control chars in `.desktop`/links or unbounded reads -> ALWAYS reject `is_control`+escape, cap `MAX_CONTEXT_LENGTH` (`262_144`), `MAX_ATTACHMENTS_PER_TURN` (`8`), `.take(limit+1)`+magic/base64.
+- **Input & Attachment Bounds:** NEVER allow control chars in `.desktop`/links or unbounded reads/PDF inflates -> ALWAYS reject `is_control`+escape, cap `MAX_CONTEXT_LENGTH` (`262_144`), `MAX_ATTACHMENTS_PER_TURN` (`8`), `O_NOFOLLOW`+`.take(limit+1)`+magic/PDF caps.
 
 ## [PROC-LIFECYCLE] Subprocesses, VRAM, & Leases
 - **Zero Orphan VRAM:** NEVER rely only on `Drop`/GUI close, un-enabled `notified()`, or `PDEATHSIG` on `spawn_blocking` -> ALWAYS pin+`.enable()` `notified()` pre-`ShutdownForExit`, reap unpromoted in `Drop`, `PR_SET_PDEATHSIG(SIGTERM)`+`getppid()` on Tokio worker (`eject_model_on_exit`).
@@ -47,7 +47,7 @@ Read before any edit. Mirror verbatim to `.agent/rules/anti-regression.md`. Budg
 
 ## [VRAM-PLANNER] GGUF Integrity & Offload
 - **Full Offload & GPU:** NEVER cap full-fit at `block_count` or sum dGPU+iGPU VRAM -> ALWAYS offload `block_count + 1` (`--n-gpu-layers 999` full fit) and budget against `primary_free_vram_bytes()`.
-- **GQA KV & `mmproj`:** NEVER ignore KV dims or omit `mmproj`+`192 MiB` buffer -> ALWAYS read `head_count_kv`/`key_length`/`value_length` (`embedding/heads` fallback) and add `mmproj_vram_overhead` when Vision+`mmproj` enabled.
+- **GQA KV & `mmproj`:** NEVER ignore KV dims, quantize V-cache without Flash Attention, or omit `mmproj`+`192 MiB` -> ALWAYS read GQA dims, scale `Q8_0`/`Q4_0` KV with auto `--flash-attn on`, add `mmproj_vram_overhead`.
 - **GGUF Integrity & Shards:** NEVER accept truncated tensor tables or size multi-shard GGUFs from shard 1 -> ALWAYS validate aligned tensor offsets/sizes against file size and sum `*-NNNNN-of-MMMMM.gguf` shards.
 
 ## [WIRE-PARAMS] Sampling & Thinking Fidelity

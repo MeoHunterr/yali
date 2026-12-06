@@ -34,20 +34,39 @@ fn v2_database_migrates_to_v3_preserving_rows_and_seeding_builtins() -> Result<(
     )?;
 
     assert_eq!(run_migrations(&mut conn)?, LATEST_SCHEMA_VERSION);
-    assert_eq!(LATEST_SCHEMA_VERSION, 5);
+    assert_eq!(LATEST_SCHEMA_VERSION, 6);
 
-    let (min_p, repeat_penalty, seed, thinking, vision_enabled): (f32, f32, Option<i64>, i64, i64) =
-        conn.query_row(
-            "SELECT min_p, repeat_penalty, seed, thinking_enabled, vision_enabled
-             FROM conversations WHERE id = 'legacy-c1'",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        )?;
+    let (min_p, repeat_penalty, seed, thinking, vision_enabled, flash_attn, kv_quant): (
+        f32,
+        f32,
+        Option<i64>,
+        i64,
+        i64,
+        i64,
+        String,
+    ) = conn.query_row(
+        "SELECT min_p, repeat_penalty, seed, thinking_enabled, vision_enabled, flash_attention, kv_cache_quant
+         FROM conversations WHERE id = 'legacy-c1'",
+        [],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        },
+    )?;
     assert!((min_p - 0.05).abs() < 1e-6);
     assert!((repeat_penalty - 1.0).abs() < 1e-6);
     assert_eq!(seed, None);
     assert_eq!(thinking, 0);
     assert_eq!(vision_enabled, 1);
+    assert_eq!(flash_attn, 1);
+    assert_eq!(kv_quant, "f16");
 
     let (mmproj, vision): (Option<String>, i64) = conn.query_row(
         "SELECT mmproj_path, supports_vision FROM models WHERE id = 'legacy-m1'",
@@ -89,6 +108,7 @@ async fn fork_truncate_and_multimodal_messages_persist_and_clean_fts() -> Result
             system_prompt: Some("Inspect diagrams carefully.".to_owned()),
             thinking_enabled: true,
             vision_enabled: true,
+            ..GenerationParams::default()
         },
         messages: vec![
             ChatMessage {

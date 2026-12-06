@@ -4,7 +4,7 @@ use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
 use yali_core::{
     AppCommand, CancellationToken, ChatMessage, Conversation, ConversationId, EventSink,
-    HardwareProbe, InferenceRequest, MessageId, Role,
+    HardwareProbe, InferenceRequest, MessageId, RetrievalSummary, Role, TextAttachment,
 };
 use yali_hardware::SystemHardwareProbe;
 
@@ -277,6 +277,64 @@ impl CoordinatorWorker {
             .save_setting(crate::coordinator::SETTINGS_KEY, &self.settings)
             .await
             .map_err(|e| e.to_string())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn start_stream_with_docs(
+        &mut self,
+        mut conversation: Conversation,
+        mut request: InferenceRequest,
+        user_message_id: MessageId,
+        raw_prompt: String,
+        documents: Vec<TextAttachment>,
+        sync_messages: bool,
+        output: &mut futures_mpsc::Sender<UiMessage>,
+    ) -> Result<(), String> {
+        let effective_ctx = request
+            .model
+            .gguf
+            .as_ref()
+            .map_or(request.params.context_length, |g| {
+                request.params.context_length.min(g.context_length.max(1))
+            });
+        let retrieved = tokio::task::spawn_blocking(move || {
+            yali_storage::retrieve_relevant_document_context(&raw_prompt, &documents, effective_ctx)
+        })
+        .await
+        .map_err(|e| format!("document retrieval task failed: {e}"))?
+        .map_err(|e| format!("document retrieval failed: {e}"))?;
+
+        if let Some(msg) = conversation
+            .messages
+            .iter_mut()
+            .find(|m| m.id == user_message_id)
+        {
+            msg.content.clone_from(&retrieved.formatted_prompt);
+        }
+        if let Some(msg) = request
+            .messages
+            .iter_mut()
+            .find(|m| m.id == user_message_id)
+        {
+            msg.content.clone_from(&retrieved.formatted_prompt);
+        }
+        let badges: Vec<String> = retrieved
+            .summaries
+            .iter()
+            .map(RetrievalSummary::badge_label)
+            .collect();
+        let _ = output
+            .send(UiMessage::Coordinator(
+                CoordinatorEvent::MessageRetrievalApplied {
+                    conversation_id: conversation.id.clone(),
+                    message_id: user_message_id,
+                    content: retrieved.formatted_prompt,
+                    badges,
+                },
+            ))
+            .await;
+        self.start_stream(conversation, request, sync_messages)
+            .await
     }
 
     pub(crate) async fn start_stream(

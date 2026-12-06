@@ -1,7 +1,11 @@
 use std::error::Error;
 
-use yali_core::{CoreError, GgufMetadata, GpuDevice, GpuVendor, HardwareProbe, HardwareProfile};
-use yali_hardware::{SystemHardwareProbe, plan_offload};
+use yali_core::{
+    CoreError, GgufMetadata, GpuDevice, GpuVendor, HardwareProbe, HardwareProfile, KvCacheQuant,
+};
+use yali_hardware::{
+    SystemHardwareProbe, estimate_kv_cache_total_bytes, plan_offload, plan_offload_with_options,
+};
 
 const GIB: u64 = 1024 * 1024 * 1024;
 const MIB: u64 = 1024 * 1024;
@@ -141,5 +145,42 @@ fn trait_dispatch_and_validation_reject_invalid_inputs() -> Result<(), Box<dyn E
         probe.plan_offload(&profile, &model, 0),
         Err(CoreError::Validation(_))
     ));
+    Ok(())
+}
+
+#[test]
+fn kv_cache_quantization_scales_vram_for_long_context_on_8gb_gpu() -> Result<(), Box<dyn Error>> {
+    let model = GgufMetadata {
+        architecture: "qwen2".to_owned(),
+        parameter_count: 7_600_000_000,
+        quantization: "Q4_K_M".to_owned(),
+        block_count: 28,
+        context_length: 32_768,
+        file_size_bytes: 4_500 * MIB,
+        kv_head_count: Some(4),
+        kv_key_length: Some(128),
+        kv_value_length: Some(128),
+    };
+    let profile_8gb = single_gpu_profile(8 * GIB);
+    let f16_kv = estimate_kv_cache_total_bytes(&model, 32_768, KvCacheQuant::F16);
+    let q8_kv = estimate_kv_cache_total_bytes(&model, 32_768, KvCacheQuant::Q8_0);
+    let q4_kv = estimate_kv_cache_total_bytes(&model, 32_768, KvCacheQuant::Q4_0);
+    assert!(q8_kv < f16_kv);
+    assert!(q4_kv < q8_kv);
+    let q8_ratio = q8_kv as f64 / f16_kv as f64;
+    let q4_ratio = q4_kv as f64 / f16_kv as f64;
+    assert!((q8_ratio - 0.53).abs() < 0.02);
+    assert!((q4_ratio - 0.30).abs() < 0.02);
+
+    let plan_f16 = plan_offload_with_options(&profile_8gb, &model, 32_768, 0, KvCacheQuant::F16)?;
+    let plan_q8 = plan_offload_with_options(&profile_8gb, &model, 32_768, 0, KvCacheQuant::Q8_0)?;
+    let plan_q4 = plan_offload_with_options(&profile_8gb, &model, 32_768, 0, KvCacheQuant::Q4_0)?;
+    assert!(plan_q8.fits_entirely_in_vram);
+    assert!(plan_q4.fits_entirely_in_vram);
+    assert!(
+        plan_q8.estimated_vram_bytes < plan_f16.estimated_vram_bytes
+            || !plan_f16.fits_entirely_in_vram
+    );
+    assert!(plan_q4.estimated_vram_bytes < plan_q8.estimated_vram_bytes);
     Ok(())
 }

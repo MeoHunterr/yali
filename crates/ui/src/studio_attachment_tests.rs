@@ -42,7 +42,7 @@ fn code_snippet_and_vision_image_attachments_flow() -> anyhow::Result<()> {
         assert!(
             request.messages[0]
                 .content
-                .contains("### File: `engine.rs`")
+                .contains("<document name=\"engine.rs\">")
         );
         assert!(
             request.messages[0]

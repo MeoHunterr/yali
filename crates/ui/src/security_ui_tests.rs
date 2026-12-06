@@ -151,8 +151,14 @@ async fn attachment_loader_validates_image_magic_bytes_and_bounded_reads() -> Te
     let loaded = load_attachment_from_disk(&real_png).await?;
     assert!(loaded.is_image());
 
+    let large_ok_txt = dir.join("book.txt");
+    tokio::fs::write(&large_ok_txt, vec![b'x'; 1024 * 1024]).await?;
+    assert!(load_attachment_from_disk(&large_ok_txt).await.is_ok());
+
     let too_big_txt = dir.join("huge.txt");
-    tokio::fs::write(&too_big_txt, vec![b'x'; 520 * 1024]).await?;
+    let big_file = std::fs::File::create(&too_big_txt)?;
+    big_file.set_len(32 * 1024 * 1024 + 1)?;
+    drop(big_file);
     assert!(load_attachment_from_disk(&too_big_txt).await.is_err());
 
     let _ = tokio::fs::remove_dir_all(&dir).await;

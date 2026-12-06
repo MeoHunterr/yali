@@ -4,6 +4,7 @@ mod composer;
 mod conversations;
 mod header;
 mod inspector;
+mod inspector_vram;
 pub(crate) mod markdown_view;
 pub mod switcher;
 

@@ -3,6 +3,7 @@ use rusqlite::Connection;
 use crate::error::StorageError;
 use crate::schema_sql::{
     MIGRATION_V1_SQL, MIGRATION_V2_SQL, MIGRATION_V3_SQL, MIGRATION_V4_SQL, MIGRATION_V5_SQL,
+    MIGRATION_V6_SQL,
 };
 use crate::search::backfill_normalized_search;
 
@@ -13,7 +14,7 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-pub const LATEST_SCHEMA_VERSION: u32 = 5;
+pub const LATEST_SCHEMA_VERSION: u32 = 6;
 
 const VIETNAMESE_SEARCH_MIGRATION_NAME: &str = "vietnamese_search_normalization";
 
@@ -42,6 +43,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 5,
         name: VIETNAMESE_SEARCH_MIGRATION_NAME,
         sql: MIGRATION_V5_SQL,
+    },
+    Migration {
+        version: 6,
+        name: "vram_saver_kv_cache_and_flash_attention",
+        sql: MIGRATION_V6_SQL,
     },
 ];
 

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::message::{BootstrapSnapshot, CoordinatorCommand, UiMessage};
+use crate::message::{BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, UiMessage};
 
 impl fmt::Debug for BootstrapSnapshot {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -110,6 +110,13 @@ fn fmt_studio_command(cmd: &CoordinatorCommand, f: &mut fmt::Formatter<'_>) -> f
             .debug_struct("StartChatStream")
             .field("request_id", &request.request_id)
             .finish(),
+        CoordinatorCommand::StartChatStreamWithDocs {
+            request, documents, ..
+        } => f
+            .debug_struct("StartChatStreamWithDocs")
+            .field("request_id", &request.request_id)
+            .field("documents", &documents.len())
+            .finish(),
         CoordinatorCommand::StartHubDownload { download_id, .. } => f
             .debug_struct("StartHubDownload")
             .field("download_id", download_id)
@@ -126,6 +133,12 @@ fn fmt_studio_command(cmd: &CoordinatorCommand, f: &mut fmt::Formatter<'_>) -> f
         CoordinatorCommand::DeleteSamplingProfile(id) => {
             f.debug_tuple("DeleteSamplingProfile").field(id).finish()
         }
+        other => fmt_aux_command(other, f),
+    }
+}
+
+fn fmt_aux_command(cmd: &CoordinatorCommand, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match cmd {
         CoordinatorCommand::LoadAttachment { path } => f
             .debug_struct("LoadAttachment")
             .field("path", path)
@@ -148,7 +161,38 @@ fn fmt_studio_command(cmd: &CoordinatorCommand, f: &mut fmt::Formatter<'_>) -> f
             .field("path", path)
             .finish(),
         CoordinatorCommand::PasteClipboardImage => f.write_str("PasteClipboardImage"),
+        CoordinatorCommand::GenerateServerApiKey => f.write_str("GenerateServerApiKey"),
+        CoordinatorCommand::SendServerTestRequest { model_id } => f
+            .debug_struct("SendServerTestRequest")
+            .field("model_id", model_id)
+            .finish(),
         _ => Ok(()),
+    }
+}
+
+impl fmt::Debug for CoordinatorEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ServerApiKeyGenerated(_) => f
+                .debug_tuple("ServerApiKeyGenerated")
+                .field(&"<redacted>")
+                .finish(),
+            Self::Bootstrapped(snap) => f.debug_tuple("Bootstrapped").field(snap).finish(),
+            Self::ApiServerStatusChanged { status, notice } => f
+                .debug_struct("ApiServerStatusChanged")
+                .field("status", status)
+                .field("notice", notice)
+                .finish(),
+            Self::ServerTestCompleted {
+                status, latency_ms, ..
+            } => f
+                .debug_struct("ServerTestCompleted")
+                .field("status", status)
+                .field("latency_ms", latency_ms)
+                .finish(),
+            Self::Error(err) => f.debug_tuple("Error").field(err).finish(),
+            _ => f.write_str("CoordinatorEvent(..)"),
+        }
     }
 }
 

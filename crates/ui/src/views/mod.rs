@@ -4,6 +4,7 @@ pub mod hub;
 pub mod library;
 pub mod resources;
 pub mod server;
+mod server_kit;
 pub mod settings;
 pub mod top_bar;
 pub mod widgets;

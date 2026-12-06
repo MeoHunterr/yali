@@ -75,6 +75,7 @@ fn multimodal_wire_payload_serializes_openai_image_url_parts_and_sampling() -> T
             system_prompt: Some("Analyze images accurately.".to_owned()),
             thinking_enabled: false,
             vision_enabled: true,
+            ..GenerationParams::default()
         },
         offload_plan: None,
     };

@@ -9,6 +9,7 @@ use crate::message::{PromptPresetChoice, SamplingChoice, UiMessage};
 use crate::state::AppState;
 use crate::theme;
 use crate::views::chat::composer::{think_toggle_chip, vision_toggle_chip};
+use crate::views::chat::inspector_vram::vram_saver_section;
 use crate::views::resources::system_resources_card;
 use crate::views::widgets::{Tone, card, hairline_h, icon_button, section_label, text_button};
 
@@ -23,6 +24,8 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         prompt_section(state),
         hairline_h(),
         sampling_section(state),
+        hairline_h(),
+        vram_saver_section(state),
         hairline_h(),
         runtime_section(state),
     ]
