@@ -1,18 +1,19 @@
 use iced::keyboard::{Key, key::Named};
-use iced::widget::{button, column, container, row, space, text, text_editor, text_input, tooltip};
-use iced::{Center, Element, Fill, Font};
+use iced::widget::{button, column, container, row, text, text_editor, tooltip};
+use iced::{Center, Element, Fill, Font, Length};
 use yali_core::{ContextLevel, PendingAttachment};
 
 use crate::icons::{Icon, icon};
 use crate::layout_state::shortcut_message;
-use crate::message::{FilePickerTarget, PromptPresetChoice, UiMessage};
+use crate::message::{ActiveView, FilePickerTarget, PromptPresetChoice, UiMessage};
 use crate::state::AppState;
 use crate::theme;
 use crate::views::chat::FEED_MAX_WIDTH;
-use crate::views::widgets::{Tone, icon_button, text_button, with_tooltip};
+use crate::views::widgets::{icon_button, single_line, truncate, with_tooltip};
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     let is_streaming = state.is_streaming();
+    let overlay_open = state.has_blocking_overlay();
     let mut dock = column![].spacing(6);
     if !state.studio.pending_attachments.is_empty() {
         dock = dock.push(attachment_chips(state));
@@ -20,15 +21,14 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     if has_blocked_vision_attachments(state) {
         dock = dock.push(vision_disabled_hint(state));
     }
-    if state.studio.attach_bar_open {
-        dock = dock.push(attach_bar(state));
-    }
     dock = dock
         .push(
             text_editor(&state.composer_content)
                 .placeholder("Send a message…")
                 .on_action(UiMessage::ComposerAction)
-                .key_binding(move |key_press| composer_key_binding(key_press, is_streaming))
+                .key_binding(move |key_press| {
+                    composer_key_binding(key_press, is_streaming, overlay_open)
+                })
                 .min_height(44.0)
                 .max_height(200.0)
                 .padding([6, 4])
@@ -46,9 +46,9 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     .center_x(Fill)
     .padding(theme::pad(
         4.0,
-        theme::SPACE_XL,
         theme::SPACE_LG,
-        theme::SPACE_XL,
+        theme::SPACE_LG,
+        theme::SPACE_LG,
     ))
     .into()
 }
@@ -88,7 +88,9 @@ fn attachment_chips(state: &AppState) -> Element<'_, UiMessage> {
             container(
                 row![
                     icon(kind, 12.0, theme::p().text_secondary),
-                    text(label).size(11.5).color(theme::p().text),
+                    single_line(truncate(label, 24))
+                        .size(11.5)
+                        .color(theme::p().text),
                     button(icon(Icon::XClose, 11.0, theme::p().text_muted))
                         .padding(3)
                         .style(theme::ghost_button)
@@ -101,38 +103,7 @@ fn attachment_chips(state: &AppState) -> Element<'_, UiMessage> {
             .style(theme::neutral_pill)
             .into()
         });
-    row(chips).spacing(6).into()
-}
-
-fn attach_bar(state: &AppState) -> Element<'_, UiMessage> {
-    let allow_images = state.active_vision_enabled();
-    let placeholder = if allow_images {
-        "Path to a text file or image…"
-    } else if state.active_model_supports_vision() {
-        "Path to a code/text file (enable Vision chip for images)…"
-    } else {
-        "Path to a code/text file…"
-    };
-    row![
-        text_input(placeholder, &state.studio.attach_path_input)
-            .on_input(UiMessage::AttachPathChanged)
-            .on_submit(UiMessage::RequestAttachFile)
-            .size(12.5)
-            .padding([6, 10])
-            .style(theme::studio_text_input),
-        icon_button(
-            Icon::Folder,
-            "Browse…",
-            Some(UiMessage::OpenFilePicker(
-                FilePickerTarget::ChatAttachment { allow_images }
-            )),
-        ),
-        text_button("Add", Tone::Primary, Some(UiMessage::RequestAttachFile)),
-        icon_button(Icon::XClose, "Close", Some(UiMessage::ToggleAttachBar)),
-    ]
-    .spacing(theme::SPACE_XS)
-    .align_y(Center)
-    .into()
+    row(chips).spacing(6).wrap().into()
 }
 
 fn toolbar(state: &AppState) -> Element<'_, UiMessage> {
@@ -145,20 +116,20 @@ fn toolbar(state: &AppState) -> Element<'_, UiMessage> {
         "Attach code/text file"
     };
     let preset_label = match state.selected_prompt_preset_choice() {
-        PromptPresetChoice::Preset(p) => p.name,
-        PromptPresetChoice::None => state.selected_sampling_choice().to_string(),
+        PromptPresetChoice::Preset(p) => truncate(&p.name, 16),
+        PromptPresetChoice::None => truncate(&state.selected_sampling_choice().to_string(), 16),
     };
     let preset_badge = button(
         row![
             icon(Icon::Sliders, 12.0, theme::p().text_muted),
-            text(preset_label)
+            single_line(preset_label)
                 .size(11.5)
                 .color(theme::p().text_secondary),
         ]
-        .spacing(6)
+        .spacing(5)
         .align_y(Center),
     )
-    .padding([4, 8])
+    .padding([4, 7])
     .style(theme::ghost_button)
     .on_press(UiMessage::ToggleInspector);
 
@@ -173,17 +144,19 @@ fn toolbar(state: &AppState) -> Element<'_, UiMessage> {
         with_tooltip(preset_badge, "Preset & sampling", tooltip::Position::Top),
         think_toggle_chip(state),
     ]
-    .spacing(6)
+    .spacing(4)
     .align_y(Center);
     if state.active_model_supports_vision() {
         left = left.push(vision_toggle_chip(state));
     }
 
+    let right = row![context_meter(state), send_or_stop(state)]
+        .spacing(6)
+        .align_y(Center);
+
     row![
-        left,
-        space::horizontal(),
-        context_meter(state),
-        send_or_stop(state)
+        container(left.wrap()).width(Fill),
+        container(right).width(Length::Shrink),
     ]
     .spacing(theme::SPACE_SM)
     .align_y(Center)
@@ -200,12 +173,12 @@ pub(crate) fn think_toggle_chip(state: &AppState) -> Element<'_, UiMessage> {
     let btn = button(
         row![
             icon(Icon::Sparkles, 12.0, tint),
-            text("Think").size(11.5).font(theme::SEMIBOLD),
+            single_line("Think").size(11.5).font(theme::SEMIBOLD),
         ]
         .spacing(5)
         .align_y(Center),
     )
-    .padding([4, 10])
+    .padding([4, 9])
     .style(theme::amber_chip_button(on))
     .on_press(UiMessage::SetThinkingEnabled(!on));
     let tip = if on {
@@ -226,12 +199,12 @@ pub(crate) fn vision_toggle_chip(state: &AppState) -> Element<'_, UiMessage> {
     let btn = button(
         row![
             icon(Icon::Eye, 12.0, tint),
-            text("Vision").size(11.5).font(theme::SEMIBOLD),
+            single_line("Vision").size(11.5).font(theme::SEMIBOLD),
         ]
         .spacing(5)
         .align_y(Center),
     )
-    .padding([4, 10])
+    .padding([4, 9])
     .style(theme::chip_button(on))
     .on_press(UiMessage::SetVisionEnabled(!on));
     let tip = if on {
@@ -250,8 +223,7 @@ fn send_or_stop(state: &AppState) -> Element<'_, UiMessage> {
             .on_press(UiMessage::CancelStream);
         return with_tooltip(btn, "Stop  Esc", tooltip::Position::Top);
     }
-    let has_payload = !state.composer_content.text().trim().is_empty()
-        || !state.studio.pending_attachments.is_empty();
+    let has_payload = state.composer_has_text || !state.studio.pending_attachments.is_empty();
     let can_send =
         has_payload && state.active_model_id.is_some() && !has_blocked_vision_attachments(state);
     let tint = if can_send {
@@ -274,23 +246,31 @@ fn context_meter(state: &AppState) -> Element<'_, UiMessage> {
         ContextLevel::Critical => theme::DANGER,
     };
     let label = format!("{} / {}", meter.estimated_tokens, meter.ctx_size);
-    let pill = container(text(label).size(11).font(Font::MONOSPACE).color(tint))
-        .padding([3, 8])
-        .style(theme::neutral_pill);
+    let pill = container(
+        single_line(label)
+            .size(11)
+            .font(Font::MONOSPACE)
+            .color(tint),
+    )
+    .padding([3, 7])
+    .style(theme::neutral_pill);
     with_tooltip(pill, "Estimated context usage", tooltip::Position::Top)
 }
 
 fn composer_key_binding(
     key_press: text_editor::KeyPress,
     is_streaming: bool,
+    overlay_open: bool,
 ) -> Option<text_editor::Binding<UiMessage>> {
     if !matches!(key_press.status, text_editor::Status::Focused { .. }) {
         return None;
     }
     if (key_press.modifiers.command() || key_press.modifiers.control())
+        && !key_press.modifiers.alt()
         && let Some(message) = shortcut_message(
             key_press.key.to_latin(key_press.physical_key),
             key_press.modifiers.shift(),
+            ActiveView::Chat,
         )
     {
         return Some(text_editor::Binding::Custom(message));
@@ -303,6 +283,9 @@ fn composer_key_binding(
             text_editor::Binding::Unfocus,
             text_editor::Binding::Custom(UiMessage::EscapePressed),
         ])),
+        Key::Named(Named::Enter) if overlay_open => {
+            Some(text_editor::Binding::Custom(UiMessage::Ignore))
+        }
         Key::Named(Named::Enter) if key_press.modifiers.shift() => {
             Some(text_editor::Binding::Enter)
         }

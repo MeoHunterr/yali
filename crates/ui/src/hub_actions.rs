@@ -15,6 +15,8 @@ const HUB_SEARCH_DEBOUNCE_MS: u64 = 320;
 impl AppState {
     pub(crate) fn switch_view(&mut self, view: ActiveView) {
         self.layout.model_switcher_open = false;
+        self.hub.download_drawer_open = false;
+        self.pending_confirm = None;
         if self.active_view != view {
             self.active_view = view;
             self.clear_toast();
@@ -55,6 +57,7 @@ impl AppState {
         match message {
             UiMessage::SelectLibraryTab(tab) => {
                 self.hub.library_tab = tab;
+                self.hub.download_drawer_open = false;
                 self.switch_view(ActiveView::Library);
             }
             UiMessage::HubSearchDebounceFired(rev) => {
@@ -65,6 +68,7 @@ impl AppState {
             UiMessage::HubSearchSubmit => self.trigger_hub_search(),
             UiMessage::HubFitsDeviceToggled(v) => {
                 self.hub.fits_device_only = v;
+                self.hub.rebuild_result_cache(self.hardware.as_ref());
                 self.trigger_hub_search();
             }
             UiMessage::HubCapabilityToggled(cap) => {
@@ -73,6 +77,7 @@ impl AppState {
                 } else {
                     Some(cap)
                 };
+                self.hub.rebuild_result_cache(self.hardware.as_ref());
                 self.trigger_hub_search();
             }
             UiMessage::HubSortChanged(opt) => {
@@ -84,10 +89,12 @@ impl AppState {
                 self.hub.capability_filter = None;
                 self.hub.recommendations_expanded = false;
                 self.hub.sort_order = HubSortOrder::Trending;
+                self.hub.rebuild_result_cache(self.hardware.as_ref());
                 self.trigger_hub_search();
             }
             UiMessage::HubToggleRecommendationsExpanded => {
                 self.hub.recommendations_expanded = !self.hub.recommendations_expanded;
+                self.hub.rebuild_result_cache(self.hardware.as_ref());
             }
             UiMessage::HubSelectModel(repo_id) => self.select_hub_model(repo_id),
             UiMessage::HubSelectQuant(label) => self.hub.selected_quant_label = Some(label),
@@ -101,12 +108,12 @@ impl AppState {
                 repo_id,
                 quant_label,
             } => self.start_hub_download(&repo_id, &quant_label),
-            UiMessage::ToggleDownloadDrawer => {
-                self.hub.download_drawer_open = !self.hub.download_drawer_open;
-            }
             UiMessage::PauseDownload(id) => self.transition_download(id, DownloadState::Paused),
             UiMessage::ResumeDownload(id) => self.transition_download(id, DownloadState::Queued),
-            UiMessage::CancelDownload(id) => self.transition_download(id, DownloadState::Cancelled),
+            UiMessage::CancelDownload(id) => {
+                self.pending_confirm = None;
+                self.transition_download(id, DownloadState::Cancelled);
+            }
             UiMessage::OpenDownloadedInChat(model_id) => {
                 self.apply_active_model(model_id);
                 self.switch_view(ActiveView::Chat);
@@ -227,6 +234,7 @@ impl AppState {
                     && query.capability == self.hub.capability_filter
                 {
                     self.hub.results = results;
+                    self.hub.rebuild_result_cache(self.hardware.as_ref());
                     self.hub.search_loading = false;
                 }
             }

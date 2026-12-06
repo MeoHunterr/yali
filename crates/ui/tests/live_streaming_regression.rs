@@ -144,7 +144,7 @@ async fn next_stream_message(handle: &mut CoordinatorHandle) -> anyhow::Result<U
         let msg = tokio::time::timeout(Duration::from_secs(2), handle.events_rx.next())
             .await?
             .ok_or_else(|| anyhow::anyhow!("coordinator closed before stream event"))?;
-        if matches!(msg, UiMessage::Stream(_)) {
+        if matches!(msg, UiMessage::Stream(_) | UiMessage::StreamBatch { .. }) {
             return Ok(msg);
         }
     }

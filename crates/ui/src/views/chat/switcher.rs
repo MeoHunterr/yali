@@ -11,7 +11,7 @@ use crate::state::AppState;
 use crate::theme;
 use crate::views::chat::header::TOOLBAR_HEIGHT;
 use crate::views::widgets::{
-    Tone, hairline_h, icon_label_button, section_label, split_row, wrapped,
+    TOP_BAR_HEIGHT, Tone, hairline_h, icon_label_button, section_label, split_row, wrapped,
 };
 
 const PANEL_WIDTH: f32 = 460.0;
@@ -19,7 +19,9 @@ const LIST_MAX_HEIGHT: f32 = 360.0;
 
 pub fn backdrop<'a>() -> Element<'a, UiMessage> {
     opaque(
-        mouse_area(Space::new().width(Fill).height(Fill)).on_press(UiMessage::CloseModelSwitcher),
+        mouse_area(Space::new().width(Fill).height(Fill))
+            .on_press(UiMessage::CloseModelSwitcher)
+            .on_scroll(|_| UiMessage::Ignore),
     )
 }
 
@@ -35,20 +37,22 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     .align_y(Center)
     .padding([theme::SPACE_XS, theme::SPACE_SM]);
 
-    let panel = container(
-        column![header, model_list(state), hairline_h(), footer(state)]
-            .spacing(theme::SPACE_SM)
-            .width(Fill),
-    )
-    .width(PANEL_WIDTH)
-    .padding(theme::SPACE_SM)
-    .style(theme::popover);
+    let panel = opaque(
+        container(
+            column![header, model_list(state), hairline_h(), footer(state)]
+                .spacing(theme::SPACE_SM)
+                .width(Fill),
+        )
+        .width(PANEL_WIDTH)
+        .padding(theme::SPACE_SM)
+        .style(theme::popover),
+    );
 
     container(panel)
         .width(Fill)
         .align_x(Alignment::Center)
         .padding(Padding {
-            top: theme::SPACE_MD + TOOLBAR_HEIGHT + 4.0,
+            top: TOP_BAR_HEIGHT + 1.0 + theme::SPACE_MD + TOOLBAR_HEIGHT + 4.0,
             ..Padding::ZERO
         })
         .into()

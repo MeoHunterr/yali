@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use iced::Task;
 use iced::widget::{markdown, operation};
@@ -7,6 +7,9 @@ use yali_core::{ConversationId, MessageId, RequestId, StreamEvent, TokenMetrics}
 use crate::message::{ActiveView, CoordinatorCommand, UiMessage};
 use crate::state::{ActiveStream, AppState, now_unix_ms};
 use crate::views::chat::CHAT_FEED_SCROLL_ID;
+
+const CODE_FENCE_PARSE_INTERVAL: Duration = Duration::from_millis(240);
+const CODE_FENCE_DEFER_BYTES: usize = 2048;
 
 impl AppState {
     pub(crate) fn snap_chat_to_bottom(&self) -> Task<UiMessage> {
@@ -17,14 +20,18 @@ impl AppState {
         }
     }
 
-    pub(crate) fn handle_stream_event_task(&mut self, event: StreamEvent) -> Task<UiMessage> {
+    pub(crate) fn handle_stream_event_task(
+        &mut self,
+        event: StreamEvent,
+        delta_count: u32,
+    ) -> Task<UiMessage> {
         let should_scroll = matches!(
             event,
             StreamEvent::TokenDelta { .. }
                 | StreamEvent::ReasoningDelta { .. }
                 | StreamEvent::Completed { .. }
         );
-        self.handle_stream_event(event);
+        self.handle_stream_event(event, delta_count);
         if should_scroll {
             self.snap_chat_to_bottom()
         } else {
@@ -32,13 +39,13 @@ impl AppState {
         }
     }
 
-    pub(crate) fn handle_stream_event(&mut self, event: StreamEvent) {
+    pub(crate) fn handle_stream_event(&mut self, event: StreamEvent, delta_count: u32) {
         match event {
             StreamEvent::TokenDelta { request_id, delta } => {
-                self.apply_token_delta(request_id, &delta);
+                self.apply_token_delta(request_id, &delta, delta_count);
             }
             StreamEvent::ReasoningDelta { request_id, delta } => {
-                self.apply_reasoning_delta(request_id, &delta);
+                self.apply_reasoning_delta(request_id, &delta, delta_count);
             }
             StreamEvent::UsageStats { request_id, stats } => {
                 if let Some(stream) = self
@@ -54,17 +61,20 @@ impl AppState {
             }
             StreamEvent::Completed { request_id, .. } => {
                 if let Some(stream) = self.take_matching_stream(request_id) {
+                    self.flush_final_markdown(&stream);
                     self.complete_assistant_message(&stream);
                 }
             }
             StreamEvent::Cancelled { request_id } => {
                 if let Some(stream) = self.take_matching_stream(request_id) {
+                    self.flush_final_markdown(&stream);
                     self.finalize_aborted_assistant_message(&stream);
                 }
             }
             StreamEvent::Failed { request_id, error } => {
                 self.show_error(error.to_string());
                 if let Some(stream) = self.take_matching_stream(request_id) {
+                    self.flush_final_markdown(&stream);
                     self.finalize_aborted_assistant_message(&stream);
                 }
             }
@@ -83,11 +93,13 @@ impl AppState {
         }
     }
 
-    pub(crate) fn apply_token_delta(&mut self, request_id: RequestId, delta: &str) {
+    pub(crate) fn apply_token_delta(&mut self, request_id: RequestId, delta: &str, count: u32) {
         if delta.is_empty() {
             return;
         }
-        let Some((conv_id, msg_id)) = self.record_stream_activity(request_id, delta, false) else {
+        let Some((conv_id, msg_id, auto_collapsed, flush_chunk)) =
+            self.record_token_activity(request_id, delta, count)
+        else {
             return;
         };
         if let Some(conv) = self.conversations.iter_mut().find(|c| c.id == conv_id) {
@@ -103,19 +115,91 @@ impl AppState {
                 .rev()
                 .find(|e| e.message.id == msg_id)
         {
+            if auto_collapsed {
+                entry.reasoning_expanded = false;
+            }
             entry.message.content.push_str(delta);
-            entry.markdown.push_str(delta);
-            if entry.markdown.items().is_empty() && entry.message.content.len() <= 8192 {
+            if let Some(chunk) = flush_chunk {
+                entry.markdown.push_str(&chunk);
+                if entry.markdown.items().is_empty() && entry.message.content.len() <= 8192 {
+                    entry.markdown = markdown::Content::parse(&entry.message.content);
+                }
+            }
+        }
+    }
+
+    fn record_token_activity(
+        &mut self,
+        request_id: RequestId,
+        delta: &str,
+        count: u32,
+    ) -> Option<(ConversationId, MessageId, bool, Option<String>)> {
+        let stream = self
+            .active_stream
+            .as_mut()
+            .filter(|s| s.request_id == request_id)?;
+        stream.live_content.push_str(delta);
+        let auto_collapsed = if !stream.reasoning_user_toggled
+            && stream.reasoning_expanded
+            && !stream.live_reasoning.is_empty()
+        {
+            stream.reasoning_expanded = false;
+            true
+        } else {
+            false
+        };
+        update_stream_tps(stream, count);
+
+        let closed_fence = stream.track_code_fence(delta);
+        stream.pending_markdown.push_str(delta);
+        let now = Instant::now();
+        // Inside an open fenced code block, iced::markdown::Content::push_str re-highlights the
+        // entire block from line 0; defer large in-flight code tails until fence close or stream end.
+        let should_flush = if !stream.in_code_fence || closed_fence {
+            true
+        } else {
+            stream.pending_markdown.len() <= CODE_FENCE_DEFER_BYTES
+                && now.saturating_duration_since(stream.last_md_parse_at)
+                    >= CODE_FENCE_PARSE_INTERVAL
+        };
+        let flush_chunk = if should_flush {
+            stream.last_md_parse_at = now;
+            Some(std::mem::take(&mut stream.pending_markdown))
+        } else {
+            None
+        };
+        Some((
+            stream.conversation_id.clone(),
+            stream.assistant_message_id.clone(),
+            auto_collapsed,
+            flush_chunk,
+        ))
+    }
+
+    fn flush_final_markdown(&mut self, stream: &ActiveStream) {
+        if stream.pending_markdown.is_empty() {
+            return;
+        }
+        if self.active_conversation_id.as_ref() == Some(&stream.conversation_id)
+            && let Some(entry) = self
+                .active_entries
+                .iter_mut()
+                .rev()
+                .find(|e| e.message.id == stream.assistant_message_id)
+        {
+            entry.markdown.push_str(&stream.pending_markdown);
+            if entry.markdown.items().is_empty() && !entry.message.content.is_empty() {
                 entry.markdown = markdown::Content::parse(&entry.message.content);
             }
         }
     }
 
-    pub(crate) fn apply_reasoning_delta(&mut self, request_id: RequestId, delta: &str) {
+    pub(crate) fn apply_reasoning_delta(&mut self, request_id: RequestId, delta: &str, count: u32) {
         if delta.is_empty() {
             return;
         }
-        let Some((conv_id, msg_id)) = self.record_stream_activity(request_id, delta, true) else {
+        let Some((conv_id, msg_id)) = self.record_reasoning_activity(request_id, delta, count)
+        else {
             return;
         };
         if let Some(conv) = self.conversations.iter_mut().find(|c| c.id == conv_id)
@@ -143,36 +227,18 @@ impl AppState {
         }
     }
 
-    fn record_stream_activity(
+    fn record_reasoning_activity(
         &mut self,
         request_id: RequestId,
         delta: &str,
-        is_reasoning: bool,
+        count: u32,
     ) -> Option<(ConversationId, MessageId)> {
         let stream = self
             .active_stream
             .as_mut()
             .filter(|s| s.request_id == request_id)?;
-        if is_reasoning {
-            stream.live_reasoning.push_str(delta);
-        } else {
-            stream.live_content.push_str(delta);
-        }
-        let now = Instant::now();
-        let first = *stream.first_token_at.get_or_insert(now);
-        stream.delta_chunks = stream.delta_chunks.saturating_add(1);
-        let decode_secs = now.saturating_duration_since(first).as_secs_f64();
-        let window = if decode_secs >= 1e-3 {
-            decode_secs
-        } else {
-            now.saturating_duration_since(stream.started_at)
-                .as_secs_f64()
-                .max(1e-3)
-        };
-        let tps = f64::from(stream.delta_chunks) / window;
-        if tps.is_finite() {
-            stream.live_tps = tps;
-        }
+        stream.live_reasoning.push_str(delta);
+        update_stream_tps(stream, count);
         Some((
             stream.conversation_id.clone(),
             stream.assistant_message_id.clone(),
@@ -284,5 +350,23 @@ impl AppState {
         if let Some(message) = non_empty_message {
             self.dispatch(CoordinatorCommand::PersistMessage(message));
         }
+    }
+}
+
+fn update_stream_tps(stream: &mut ActiveStream, count: u32) {
+    let now = Instant::now();
+    let first = *stream.first_token_at.get_or_insert(now);
+    stream.delta_chunks = stream.delta_chunks.saturating_add(count.max(1));
+    let decode_secs = now.saturating_duration_since(first).as_secs_f64();
+    let window = if decode_secs >= 1e-3 {
+        decode_secs
+    } else {
+        now.saturating_duration_since(stream.started_at)
+            .as_secs_f64()
+            .max(1e-3)
+    };
+    let tps = f64::from(stream.delta_chunks) / window;
+    if tps.is_finite() {
+        stream.live_tps = tps;
     }
 }

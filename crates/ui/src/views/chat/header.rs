@@ -39,7 +39,7 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
 
     container(
         row![left, switcher_pill(state), right]
-            .spacing(theme::SPACE_MD)
+            .spacing(theme::SPACE_SM)
             .align_y(Center),
     )
     .width(Fill)
@@ -63,12 +63,15 @@ fn toggle_button<'a>(
     let btn = button(
         row![
             icon(kind, theme::ICON_SM, tint),
-            text(label).size(12.5).font(theme::SEMIBOLD)
+            text(label)
+                .size(12)
+                .font(theme::SEMIBOLD)
+                .wrapping(text::Wrapping::None)
         ]
-        .spacing(6)
+        .spacing(5)
         .align_y(Center),
     )
-    .padding([7, 12])
+    .padding([6, 10])
     .style(theme::chip_button(is_open))
     .on_press(on_press);
     with_tooltip(btn, tip, tooltip::Position::Bottom)
@@ -133,8 +136,8 @@ fn active_switcher_pill<'a>(
     let active_pill = button(
         row![
             icon(Icon::Cpu, theme::ICON_SM, theme::p().accent),
-            text(truncate(&model.display_name, 30))
-                .size(12.5)
+            text(truncate(&model.display_name, 22))
+                .size(12)
                 .color(theme::p().text)
                 .wrapping(text::Wrapping::None),
             container(text(model_badge(model)).size(10.5).font(Font::MONOSPACE))
@@ -142,10 +145,10 @@ fn active_switcher_pill<'a>(
                 .style(theme::neutral_pill),
             icon(Icon::ChevronDown, 12.0, theme::p().text_muted),
         ]
-        .spacing(theme::SPACE_SM)
+        .spacing(6)
         .align_y(Center),
     )
-    .padding([5, 12])
+    .padding([5, 10])
     .width(Length::Shrink)
     .style(theme::switcher_pill(state.layout.model_switcher_open))
     .on_press(UiMessage::ToggleModelSwitcher);
@@ -193,7 +196,7 @@ fn idle_switcher_pill(state: &AppState) -> Element<'_, UiMessage> {
     .align_y(Center);
 
     if let Some(last) = state.reloadable_model() {
-        let reload_label = format!("Reload {} (Ctrl+R)", truncate(&last.display_name, 20));
+        let reload_label = format!("Reload {}", truncate(&last.display_name, 14));
         let reload_pill = button(
             row![
                 icon(Icon::Refresh, theme::ICON_SM, theme::p().accent),

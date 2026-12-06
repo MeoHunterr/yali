@@ -11,22 +11,20 @@ impl AppState {
         match msg {
             UiMessage::BeginEditMessage(msg_id) => {
                 if !self.is_streaming()
-                    && let Some(entry) = self
+                    && let Some(content) = self
                         .active_entries
                         .iter()
                         .find(|e| e.message.id == msg_id && e.message.role == Role::User)
+                        .map(|e| e.message.content.clone())
                 {
-                    self.studio
-                        .edit_draft_input
-                        .clone_from(&entry.message.content);
+                    self.studio.set_edit_draft(&content);
                     self.studio.editing_message_id = Some(msg_id);
                 }
             }
-            UiMessage::EditDraftChanged(text) => self.studio.edit_draft_input = text,
-            UiMessage::CancelEditMessage => {
-                self.studio.editing_message_id = None;
-                self.studio.edit_draft_input.clear();
+            UiMessage::EditDraftAction(action) => {
+                self.studio.edit_draft_content.perform(action);
             }
+            UiMessage::CancelEditMessage => self.studio.clear_edit_draft(),
             UiMessage::ConfirmEditAndRegenerate => self.edit_and_regenerate(false),
             UiMessage::ForkEditAndRegenerate => self.edit_and_regenerate(true),
             UiMessage::RegenerateResponse(asst_id) => self.regenerate_assistant_turn(asst_id),
@@ -82,8 +80,7 @@ impl AppState {
             return;
         };
 
-        self.studio.editing_message_id = None;
-        self.studio.edit_draft_input.clear();
+        self.studio.clear_edit_draft();
         self.launch_turn_stream(
             target_conv_id,
             new_asst_id,
@@ -108,7 +105,8 @@ impl AppState {
             return None;
         }
         let target_msg_id = self.studio.editing_message_id.clone()?;
-        let edited_text = self.studio.edit_draft_input.trim().to_owned();
+        let raw_edit = self.studio.edit_draft_text();
+        let edited_text = raw_edit.trim().to_owned();
         let model = self.require_selected_model()?;
         let active_id = self.active_conversation_id.clone()?;
         let existing_images: Vec<ImageAttachment> = self

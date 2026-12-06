@@ -38,6 +38,7 @@ pub struct ServerUiState {
     pub status: ApiServerStatus,
     pub port_input: String,
     pub api_key_input: String,
+    pub running_api_key: Option<String>,
     pub enable_cors: bool,
     pub copied_endpoint: bool,
     pub logs: VecDeque<ApiRequestLog>,
@@ -68,6 +69,7 @@ impl Default for ServerUiState {
             status: ApiServerStatus::default(),
             port_input: DEFAULT_API_SERVER_PORT.to_string(),
             api_key_input: String::new(),
+            running_api_key: None,
             enable_cors: false,
             copied_endpoint: false,
             logs: VecDeque::new(),
@@ -94,6 +96,27 @@ impl ServerUiState {
                 .unwrap_or(DEFAULT_API_SERVER_PORT)
         };
         format!("http://127.0.0.1:{port}/v1")
+    }
+
+    pub fn has_unapplied_changes(&self) -> bool {
+        if !self.status.running {
+            return false;
+        }
+        let port_changed = self
+            .port_input
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .is_none_or(|p| p != self.status.port);
+        let cors_changed = self.enable_cors != self.status.enable_cors;
+        let draft_key = {
+            let trimmed = self.api_key_input.trim();
+            (!trimmed.is_empty()).then_some(trimmed)
+        };
+        let auth_changed = draft_key.is_some() != self.status.require_api_key
+            || (self.running_api_key.as_deref() != draft_key
+                && (self.running_api_key.is_some() || self.status.require_api_key));
+        port_changed || cors_changed || auth_changed
     }
 
     pub fn sync_hardware_recommendation(&mut self, hardware: Option<&HardwareProfile>) {
@@ -219,6 +242,7 @@ impl AppState {
         }
         self.clear_toast();
         self.server.copied_endpoint = false;
+        self.server.running_api_key = config.api_key.clone();
         self.dispatch(CoordinatorCommand::Core(AppCommand::StartApiServer {
             config,
         }));
@@ -249,6 +273,9 @@ impl AppState {
                 self.server.engine_install = Some(progress);
             }
             CoordinatorEvent::ApiServerStatusChanged { status, notice } => {
+                if !status.running {
+                    self.server.running_api_key = None;
+                }
                 self.server.port_input = status.port.to_string();
                 self.server.status = status;
                 self.server.copied_endpoint = false;

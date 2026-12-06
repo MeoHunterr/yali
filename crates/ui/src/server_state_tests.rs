@@ -10,8 +10,8 @@ use crate::message::{
 };
 use crate::state::AppState;
 
-fn unconfigured_boot_state() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
-    let (tx, rx) = mpsc::channel(64);
+fn unconfigured_boot_state() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>) {
+    let (tx, rx) = mpsc::unbounded_channel();
     let mut state = AppState::with_command_channel(tx);
     let hw = HardwareProfile {
         total_system_ram_bytes: 32 * 1024 * 1024 * 1024,
@@ -119,6 +119,12 @@ fn model_server_tab_validates_port_toggles_server_and_records_logs() -> anyhow::
         },
     ));
     assert!(state.server.status.running);
+    assert!(!state.server.has_unapplied_changes());
+
+    let _ = state.update(UiMessage::ServerCorsToggled(true));
+    assert!(state.server.has_unapplied_changes());
+    let _ = state.update(UiMessage::ServerCorsToggled(false));
+    assert!(!state.server.has_unapplied_changes());
 
     let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::ApiRequestLogged(
         ApiRequestLog {

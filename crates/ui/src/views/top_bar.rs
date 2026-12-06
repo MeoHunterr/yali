@@ -37,13 +37,13 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
             .width(Fill)
             .align_x(Alignment::End),
     ]
-    .spacing(theme::SPACE_LG)
+    .spacing(theme::SPACE_MD)
     .align_y(Center);
 
     container(bar)
         .width(Fill)
         .height(TOP_BAR_HEIGHT)
-        .padding([0.0, theme::SPACE_XL])
+        .padding([0.0, theme::SPACE_LG])
         .center_y(TOP_BAR_HEIGHT)
         .style(theme::top_bar)
         .into()
@@ -77,7 +77,7 @@ fn nav_pill<'a>(target: ActiveView, is_active: bool) -> Element<'a, UiMessage> {
         .push(icon(kind, theme::ICON_SM, tint))
         .push(single_line(label).size(13).font(font).color(tint));
     button(content)
-        .padding([6, 14])
+        .padding([6, 11])
         .style(theme::nav_pill(is_active))
         .on_press(UiMessage::SwitchView(target))
         .into()

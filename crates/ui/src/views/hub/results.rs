@@ -14,24 +14,23 @@ use crate::views::widgets::{
 };
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
-    let visible = state.hub.visible_results(state.hardware.as_ref());
+    let visible_len = state.hub.result_cache.visible_indices.len();
     let is_browse = state.hub.search_query.trim().is_empty();
-    let total = visible.len();
     let heading = if is_browse {
-        format!("Live · {total} models")
-    } else if total == 1 {
+        format!("Live · {visible_len} models")
+    } else if visible_len == 1 {
         "1 result".to_owned()
     } else {
-        format!("{total} results")
+        format!("{visible_len} results")
     };
 
-    let list_body: Element<'_, UiMessage> = if state.hub.search_loading && visible.is_empty() {
+    let list_body: Element<'_, UiMessage> = if state.hub.search_loading && visible_len == 0 {
         empty_state(
             Icon::Search,
             "Searching Hugging Face",
             "Fetching live GGUF repositories…",
         )
-    } else if visible.is_empty() {
+    } else if visible_len == 0 {
         empty_state(
             Icon::Search,
             "No matching models",
@@ -40,15 +39,14 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     } else if is_browse {
         render_browse_sections(state)
     } else {
-        render_query_sections(state, visible)
+        render_query_sections(state)
     };
     card_sized("Models", Some(count_pill(heading)), list_body, Fill)
 }
 
 fn render_browse_sections(state: &AppState) -> Element<'_, UiMessage> {
     let selected_id = state.hub.selected_repo_id.as_deref();
-    let (recommended, total_rec, community_and_all) =
-        state.hub.grouped_browse_results(state.hardware.as_ref());
+    let (recommended, total_rec, community_and_all) = state.hub.cached_grouped_browse_results();
 
     let mut content = column![].spacing(theme::SPACE_MD).width(Fill);
     if !recommended.is_empty() {
@@ -136,13 +134,9 @@ fn build_recommended_header(
     }
 }
 
-fn render_query_sections<'a>(
-    state: &'a AppState,
-    visible: Vec<&'a HubModelSummary>,
-) -> Element<'a, UiMessage> {
+fn render_query_sections(state: &AppState) -> Element<'_, UiMessage> {
     let selected_id = state.hub.selected_repo_id.as_deref();
-    let (verified, community): (Vec<&HubModelSummary>, Vec<&HubModelSummary>) =
-        visible.into_iter().partition(|s| s.is_verified);
+    let (verified, community) = state.hub.cached_query_sections();
 
     let mut content = column![].spacing(theme::SPACE_MD).width(Fill);
     if !verified.is_empty() {

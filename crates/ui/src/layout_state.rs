@@ -35,7 +35,17 @@ pub const NAV_TABS: [ActiveView; 4] = [
     ActiveView::Server,
 ];
 
-pub(crate) fn shortcut_message(key: Option<char>, shift: bool) -> Option<UiMessage> {
+pub(crate) fn unfocus_all() -> Task<UiMessage> {
+    // iced 0.14 gates `focusable::unfocus()` behind the `advanced` feature, while `operation::focus`
+    // calls `state.unfocus()` on every widget whose Id does not match the target.
+    iced::widget::operation::focus(iced::widget::Id::unique())
+}
+
+pub(crate) fn shortcut_message(
+    key: Option<char>,
+    shift: bool,
+    active_view: ActiveView,
+) -> Option<UiMessage> {
     let ch = key?.to_ascii_lowercase();
     if shift {
         return match ch {
@@ -45,10 +55,10 @@ pub(crate) fn shortcut_message(key: Option<char>, shift: bool) -> Option<UiMessa
     }
     match ch {
         'n' => Some(UiMessage::NewChat),
-        'b' => Some(UiMessage::ToggleConversations),
-        'l' => Some(UiMessage::ToggleModelSwitcher),
-        'r' => Some(UiMessage::ReloadLastModel),
-        'i' => Some(UiMessage::ToggleInspector),
+        'b' if active_view == ActiveView::Chat => Some(UiMessage::ToggleConversations),
+        'l' if active_view == ActiveView::Chat => Some(UiMessage::ToggleModelSwitcher),
+        'r' if active_view == ActiveView::Chat => Some(UiMessage::ReloadLastModel),
+        'i' if active_view == ActiveView::Chat => Some(UiMessage::ToggleInspector),
         _ => None,
     }
 }
@@ -85,7 +95,7 @@ impl AppState {
         let Some(tx) = &self.coordinator_tx else {
             return iced::exit();
         };
-        if tx.try_send(CoordinatorCommand::ShutdownForExit).is_err() {
+        if tx.send(CoordinatorCommand::ShutdownForExit).is_err() {
             return iced::exit();
         }
         Task::perform(
@@ -116,8 +126,8 @@ impl AppState {
             }
             UiMessage::ToggleTheme => self.change_theme_mode(self.theme_mode.toggle()),
             UiMessage::SetThemeMode(mode) => self.change_theme_mode(mode),
-            UiMessage::ToggleModelSwitcher => self.toggle_model_switcher(),
             UiMessage::CloseModelSwitcher => self.layout.model_switcher_open = false,
+            UiMessage::CloseDownloadDrawer => self.hub.download_drawer_open = false,
             UiMessage::ChatFeedScrolled { pinned_to_bottom } => {
                 self.layout.chat_pinned_to_bottom = pinned_to_bottom;
             }
@@ -127,19 +137,30 @@ impl AppState {
                     self.apply_active_model(id);
                 }
             }
-            UiMessage::EscapePressed => {
-                if self.layout.model_switcher_open {
-                    self.layout.model_switcher_open = false;
-                } else {
-                    self.cancel_active_stream();
-                }
-            }
+            UiMessage::EscapePressed => self.handle_escape_pressed(),
             _ => return false,
         }
         true
     }
 
-    fn toggle_model_switcher(&mut self) {
+    fn handle_escape_pressed(&mut self) {
+        if self.layout.model_switcher_open {
+            self.layout.model_switcher_open = false;
+        } else if self.hub.download_drawer_open {
+            self.hub.download_drawer_open = false;
+        } else if self.pending_confirm.is_some() {
+            self.pending_confirm = None;
+        } else if self.studio.editing_message_id.is_some() {
+            self.studio.clear_edit_draft();
+        } else if self.toast_for_active_view().is_some() {
+            self.clear_toast();
+        } else {
+            self.cancel_active_stream();
+        }
+    }
+
+    pub(crate) fn toggle_model_switcher(&mut self) {
+        self.hub.download_drawer_open = false;
         if self.active_view != ActiveView::Chat {
             self.switch_view(ActiveView::Chat);
             self.layout.model_switcher_open = true;

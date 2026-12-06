@@ -13,14 +13,14 @@ use crate::views::widgets::{
     wrapped,
 };
 
-const LOG_COLUMNS: [(&str, f32); 7] = [
-    ("TIME", 96.0),
-    ("METHOD", 56.0),
-    ("PATH", 0.0),
-    ("MODEL", 150.0),
-    ("STATUS", 52.0),
-    ("LATENCY", 68.0),
-    ("TOK/S", 52.0),
+const LOG_COLUMNS: [(&str, Length); 7] = [
+    ("TIME", Length::Fixed(82.0)),
+    ("METHOD", Length::Fixed(48.0)),
+    ("PATH", Length::FillPortion(3)),
+    ("MODEL", Length::FillPortion(2)),
+    ("STATUS", Length::Fixed(46.0)),
+    ("LATENCY", Length::Fixed(62.0)),
+    ("TOK/S", Length::Fixed(46.0)),
 ];
 const ROUTES: [&str; 3] = ["GET /health", "GET /v1/models", "POST /v1/chat/completions"];
 const LOG_MAX_HEIGHT: f32 = 360.0;
@@ -177,53 +177,62 @@ fn request_log_card(state: &AppState) -> Element<'_, UiMessage> {
 
 fn server_info_card(state: &AppState) -> Element<'_, UiMessage> {
     let pal = theme::p();
+    let status = &state.server.status;
     let model_line = state.active_model().map_or_else(
         || "GGUF models start on demand.".to_owned(),
         |m| format!("Active model: {}", m.display_name),
     );
-    let auth = if state.server.api_key_input.trim().is_empty() {
-        "No bearer auth"
+    let runtime_line = if status.running {
+        let auth = if status.require_api_key {
+            "Bearer auth enabled"
+        } else {
+            "No bearer auth"
+        };
+        let cors = if status.enable_cors {
+            "CORS: *"
+        } else {
+            "CORS disabled"
+        };
+        format!("Listening on 127.0.0.1:{} · {auth} · {cors}", status.port)
     } else {
-        "Bearer auth enabled"
+        "Server stopped".to_owned()
     };
-    let cors = if state.server.enable_cors {
-        "CORS: *"
-    } else {
-        "CORS disabled"
-    };
-    card(
-        "Server Info",
-        None,
-        column![
-            text!("{} requests logged", state.server.logs.len())
-                .size(12.5)
-                .color(pal.text),
-            wrapped(model_line).size(12).color(pal.text_secondary),
-            single_line(format!("{auth} · {cors}"))
-                .size(11.5)
-                .color(pal.text_muted),
-        ]
-        .spacing(theme::SPACE_SM),
-    )
+
+    let mut body = column![
+        text!("{} requests logged", state.server.logs.len())
+            .size(12.5)
+            .color(pal.text),
+        wrapped(model_line).size(12).color(pal.text_secondary),
+        wrapped(runtime_line).size(11.5).color(pal.text_muted),
+    ]
+    .spacing(theme::SPACE_SM);
+
+    if state.server.has_unapplied_changes() {
+        body = body.push(
+            container(
+                wrapped("Restart server to apply changes")
+                    .size(11.5)
+                    .color(theme::WARNING),
+            )
+            .padding([4, 8])
+            .style(theme::pill(theme::WARNING)),
+        );
+    }
+    card("Server Info", None, body)
 }
 
 fn log_cell<'a>(
     content: impl text::IntoFragment<'a>,
-    width: f32,
+    width: Length,
     color: Color,
 ) -> Element<'a, UiMessage> {
-    let length = if width > 0.0 {
-        Length::Fixed(width)
-    } else {
-        Length::Fill
-    };
     container(
         single_line(content)
             .size(11.5)
             .font(Font::MONOSPACE)
             .color(color),
     )
-    .width(length)
+    .width(width)
     .clip(true)
     .into()
 }

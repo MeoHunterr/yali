@@ -1,27 +1,28 @@
+use iced::widget::text_editor;
 use yali_core::{
-    AppCommand, ContextMeter, GenerationParams, MessageId, PendingAttachment, SamplingProfile,
-    SystemPromptPreset, estimate_context_meter,
+    AppCommand, ContextLevel, ContextMeter, GenerationParams, MessageId, PendingAttachment,
+    SamplingProfile, SystemPromptPreset, estimate_context_meter,
 };
 
 use crate::message::{CoordinatorCommand, PromptPresetChoice, SamplingChoice, UiMessage};
-use crate::state::{AppState, now_unix_ms};
+use crate::state::AppState;
 
-#[derive(Debug, Clone)]
+const MESSAGE_FRAME_OVERHEAD_TOKENS: u32 = 4;
+
+#[derive(Debug)]
 pub struct StudioUxState {
-    pub attach_bar_open: bool,
     pub prompt_presets: Vec<SystemPromptPreset>,
     pub sampling_profiles: Vec<SamplingProfile>,
     pub default_params: GenerationParams,
-    pub system_prompt_input: String,
+    pub system_prompt_content: text_editor::Content,
     pub preset_name_input: String,
     pub profile_name_input: String,
     pub max_tokens_input: String,
     pub ctx_size_input: String,
     pub seed_input: String,
-    pub attach_path_input: String,
     pub pending_attachments: Vec<PendingAttachment>,
     pub editing_message_id: Option<MessageId>,
-    pub edit_draft_input: String,
+    pub edit_draft_content: text_editor::Content,
     pub last_copied_message_id: Option<MessageId>,
     pub gguf_mmproj_input: String,
     pub remote_supports_vision: bool,
@@ -31,19 +32,17 @@ impl Default for StudioUxState {
     fn default() -> Self {
         let default_params = GenerationParams::default();
         let mut s = Self {
-            attach_bar_open: false,
             prompt_presets: SystemPromptPreset::builtin_presets(),
             sampling_profiles: SamplingProfile::builtin_profiles(),
-            system_prompt_input: String::new(),
+            system_prompt_content: text_editor::Content::new(),
             preset_name_input: String::new(),
             profile_name_input: String::new(),
             max_tokens_input: String::new(),
             ctx_size_input: default_params.context_length.to_string(),
             seed_input: String::new(),
-            attach_path_input: String::new(),
             pending_attachments: Vec::new(),
             editing_message_id: None,
-            edit_draft_input: String::new(),
+            edit_draft_content: text_editor::Content::new(),
             last_copied_message_id: None,
             gguf_mmproj_input: String::new(),
             remote_supports_vision: false,
@@ -57,12 +56,33 @@ impl Default for StudioUxState {
 
 impl StudioUxState {
     pub fn sync_inputs_from_params(&mut self, params: &GenerationParams) {
-        self.system_prompt_input = params.system_prompt.clone().unwrap_or_default();
+        self.set_system_prompt(params.system_prompt.as_deref().unwrap_or(""));
         self.max_tokens_input = params
             .max_tokens
             .map_or_else(String::new, |v| v.to_string());
         self.ctx_size_input = params.context_length.to_string();
         self.seed_input = params.seed.map_or_else(String::new, |v| v.to_string());
+    }
+
+    pub fn set_system_prompt(&mut self, text: &str) {
+        self.system_prompt_content = text_editor::Content::with_text(text);
+    }
+
+    pub fn system_prompt_text(&self) -> String {
+        self.system_prompt_content.text()
+    }
+
+    pub fn set_edit_draft(&mut self, text: &str) {
+        self.edit_draft_content = text_editor::Content::with_text(text);
+    }
+
+    pub fn edit_draft_text(&self) -> String {
+        self.edit_draft_content.text()
+    }
+
+    pub fn clear_edit_draft(&mut self) {
+        self.editing_message_id = None;
+        self.edit_draft_content = text_editor::Content::new();
     }
 }
 
@@ -154,37 +174,59 @@ impl AppState {
         let history = self
             .active_conversation()
             .map_or(&[][..], |c| c.messages.as_slice());
-        let draft = self.composer_content.text();
-        estimate_context_meter(params, history, &draft, &self.studio.pending_attachments)
+        let mut meter =
+            estimate_context_meter(params, history, "", &self.studio.pending_attachments);
+        if self.composer_has_text {
+            let mut extra = self.composer_draft_tokens;
+            if self.studio.pending_attachments.is_empty() {
+                extra = extra.saturating_add(MESSAGE_FRAME_OVERHEAD_TOKENS);
+            }
+            meter.estimated_tokens = meter.estimated_tokens.saturating_add(extra);
+            meter.usage_ratio = (meter.estimated_tokens as f32) / (meter.ctx_size as f32);
+            meter.level = if meter.usage_ratio >= 0.90 {
+                ContextLevel::Critical
+            } else if meter.usage_ratio >= 0.70 {
+                ContextLevel::Warning
+            } else {
+                ContextLevel::Normal
+            };
+        }
+        meter
     }
 
-    pub(crate) fn mutate_active_params(&mut self, f: impl FnOnce(&mut GenerationParams)) {
+    pub(crate) fn update_active_params_live(&mut self, f: impl FnOnce(&mut GenerationParams)) {
         let mut next = self.active_params().clone();
         f(&mut next);
         if next.validate().is_err() {
             return;
         }
         self.studio.default_params = next.clone();
+        if let Some(conv_id) = self.active_conversation_id.as_ref()
+            && let Some(conv) = self.conversations.iter_mut().find(|c| &c.id == conv_id)
+        {
+            conv.params = next;
+        }
+    }
+
+    pub(crate) fn commit_active_params(&self) {
         if let Some(conv_id) = self.active_conversation_id.clone() {
-            if let Some(conv) = self.conversations.iter_mut().find(|c| c.id == conv_id) {
-                conv.params = next.clone();
-            }
+            let params = self.active_params().clone();
             self.dispatch(CoordinatorCommand::Core(
                 AppCommand::UpdateGenerationParams {
                     conversation_id: conv_id,
-                    params: next,
+                    params,
                 },
             ));
         }
     }
 
+    pub(crate) fn mutate_active_params(&mut self, f: impl FnOnce(&mut GenerationParams)) {
+        self.update_active_params_live(f);
+        self.commit_active_params();
+    }
+
     pub(crate) fn handle_studio_ux_message(&mut self, msg: UiMessage) -> bool {
         match msg {
-            UiMessage::ToggleAttachBar => {
-                self.studio.attach_bar_open = !self.studio.attach_bar_open;
-            }
-            UiMessage::AttachPathChanged(v) => self.studio.attach_path_input = v,
-            UiMessage::RequestAttachFile => self.request_attach_file(),
             UiMessage::RemoveAttachment(idx) => {
                 if idx < self.studio.pending_attachments.len() {
                     self.studio.pending_attachments.remove(idx);
@@ -195,13 +237,18 @@ impl AppState {
                     PromptPresetChoice::None => None,
                     PromptPresetChoice::Preset(p) => Some(p.content),
                 };
-                self.studio.system_prompt_input = next_prompt.clone().unwrap_or_default();
+                self.studio
+                    .set_system_prompt(next_prompt.as_deref().unwrap_or(""));
                 self.mutate_active_params(|params| params.system_prompt = next_prompt);
             }
-            UiMessage::SystemPromptChanged(text) => {
-                self.studio.system_prompt_input.clone_from(&text);
-                let normalized = (!text.trim().is_empty()).then_some(text);
-                self.mutate_active_params(|params| params.system_prompt = normalized);
+            UiMessage::SystemPromptAction(action) => {
+                let is_edit = matches!(action, text_editor::Action::Edit(_));
+                self.studio.system_prompt_content.perform(action);
+                if is_edit {
+                    let text = self.studio.system_prompt_text();
+                    let normalized = (!text.trim().is_empty()).then_some(text);
+                    self.mutate_active_params(|params| params.system_prompt = normalized);
+                }
             }
             UiMessage::PresetNameChanged(v) => self.studio.preset_name_input = v,
             UiMessage::SavePromptPreset => self.save_prompt_preset(),
@@ -214,164 +261,5 @@ impl AppState {
             other => return self.handle_sampling_message(other),
         }
         true
-    }
-
-    fn handle_sampling_message(&mut self, msg: UiMessage) -> bool {
-        match msg {
-            UiMessage::SelectSamplingChoice(choice) => {
-                if let SamplingChoice::Profile(profile) = choice {
-                    self.mutate_active_params(|params| profile.apply_to(params));
-                    let synced = self.active_params().clone();
-                    self.studio.sync_inputs_from_params(&synced);
-                }
-            }
-            UiMessage::TemperatureChanged(v) => {
-                self.mutate_active_params(|p| p.temperature = (v * 100.0).round() / 100.0);
-            }
-            UiMessage::TopPChanged(v) => {
-                self.mutate_active_params(|p| p.top_p = (v * 100.0).round() / 100.0);
-            }
-            UiMessage::MinPChanged(v) => {
-                self.mutate_active_params(|p| p.min_p = (v * 100.0).round() / 100.0);
-            }
-            UiMessage::RepeatPenaltyChanged(v) => {
-                self.mutate_active_params(|p| p.repeat_penalty = (v * 100.0).round() / 100.0);
-            }
-            UiMessage::MaxTokensInputChanged(raw) => self.apply_max_tokens_input(raw),
-            UiMessage::CtxSizeInputChanged(raw) => self.apply_ctx_size_input(raw),
-            UiMessage::SeedInputChanged(raw) => self.apply_seed_input(raw),
-            UiMessage::ProfileNameChanged(v) => self.studio.profile_name_input = v,
-            UiMessage::SaveSamplingProfile => self.save_sampling_profile(),
-            UiMessage::DeleteSamplingProfile(id) => {
-                self.studio
-                    .sampling_profiles
-                    .retain(|p| p.id != id || p.is_builtin);
-                self.dispatch(CoordinatorCommand::DeleteSamplingProfile(id));
-            }
-            UiMessage::SetThinkingEnabled(enabled) => {
-                self.mutate_active_params(|p| p.thinking_enabled = enabled);
-            }
-            UiMessage::SetVisionEnabled(enabled) => {
-                if enabled && !self.active_model_supports_vision() {
-                    self.show_error(
-                        "Active model has no Vision support — enable Vision or attach an mmproj in Library.",
-                    );
-                } else {
-                    self.mutate_active_params(|p| p.vision_enabled = enabled);
-                }
-            }
-            _ => return false,
-        }
-        true
-    }
-
-    fn apply_max_tokens_input(&mut self, raw: String) {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            self.studio.max_tokens_input.clear();
-            self.mutate_active_params(|p| p.max_tokens = None);
-        } else if let Ok(val) = trimmed.parse::<u32>()
-            && val > 0
-        {
-            self.studio.max_tokens_input = raw;
-            self.mutate_active_params(|p| p.max_tokens = Some(val));
-        } else if trimmed.chars().all(|c| c.is_ascii_digit()) {
-            self.studio.max_tokens_input = raw;
-        }
-    }
-
-    fn apply_ctx_size_input(&mut self, raw: String) {
-        let trimmed = raw.trim();
-        if trimmed.chars().all(|c| c.is_ascii_digit()) {
-            self.studio.ctx_size_input.clone_from(&raw);
-            if let Ok(val) = trimmed.parse::<u32>()
-                && (256..=yali_core::MAX_CONTEXT_LENGTH).contains(&val)
-            {
-                self.mutate_active_params(|p| p.context_length = val);
-            }
-        }
-    }
-
-    fn apply_seed_input(&mut self, raw: String) {
-        let trimmed = raw.trim();
-        if trimmed.is_empty() {
-            self.studio.seed_input.clear();
-            self.mutate_active_params(|p| p.seed = None);
-        } else if let Ok(val) = trimmed.parse::<i64>()
-            && val >= 0
-        {
-            self.studio.seed_input = raw;
-            self.mutate_active_params(|p| p.seed = Some(val));
-        }
-    }
-
-    fn request_attach_file(&mut self) {
-        if self.studio.pending_attachments.len() >= yali_core::MAX_ATTACHMENTS_PER_TURN {
-            self.show_error(format!(
-                "Maximum {} attachments per turn reached.",
-                yali_core::MAX_ATTACHMENTS_PER_TURN
-            ));
-            return;
-        }
-        let path = self.studio.attach_path_input.trim().to_owned();
-        if path.is_empty() {
-            self.show_error("Enter a file or image path to attach to the prompt.");
-            return;
-        }
-        if yali_core::infer_image_mime_type(&path).is_some()
-            && !self.check_vision_attachment_allowed()
-        {
-            return;
-        }
-        self.clear_toast();
-        self.dispatch(CoordinatorCommand::LoadAttachment { path });
-    }
-
-    fn save_prompt_preset(&mut self) {
-        let name = self.studio.preset_name_input.trim().to_owned();
-        let content = self.studio.system_prompt_input.trim().to_owned();
-        if name.is_empty() || content.is_empty() {
-            self.show_error("Enter both a preset name and non-empty system prompt.");
-            return;
-        }
-        let preset = SystemPromptPreset {
-            id: self.next_unique_token("preset"),
-            name,
-            content,
-            is_builtin: false,
-            updated_at_unix_ms: now_unix_ms(),
-        };
-        if preset.validate().is_ok() {
-            self.studio.preset_name_input.clear();
-            self.studio.prompt_presets.push(preset.clone());
-            self.dispatch(CoordinatorCommand::UpsertPromptPreset(preset));
-        }
-    }
-
-    fn save_sampling_profile(&mut self) {
-        let name = self.studio.profile_name_input.trim().to_owned();
-        if name.is_empty() {
-            self.show_error("Enter a name to save this sampling profile.");
-            return;
-        }
-        let p = self.active_params().clone();
-        let profile = SamplingProfile {
-            id: self.next_unique_token("profile"),
-            name,
-            temperature: p.temperature,
-            top_p: p.top_p,
-            min_p: p.min_p,
-            repeat_penalty: p.repeat_penalty,
-            max_tokens: p.max_tokens,
-            ctx_size: p.context_length,
-            seed: p.seed,
-            is_builtin: false,
-            updated_at_unix_ms: now_unix_ms(),
-        };
-        if profile.validate().is_ok() {
-            self.studio.profile_name_input.clear();
-            self.studio.sampling_profiles.push(profile.clone());
-            self.dispatch(CoordinatorCommand::UpsertSamplingProfile(profile));
-        }
     }
 }

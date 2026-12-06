@@ -130,8 +130,7 @@ async fn coordinator_loads_attachments_syncs_truncated_turns_presets_and_exports
         .cmd_tx
         .send(CoordinatorCommand::LoadAttachment {
             path: code_path.display().to_string(),
-        })
-        .await?;
+        })?;
     match next_coordinator_event(&mut coordinator).await? {
         CoordinatorEvent::AttachmentLoaded(PendingAttachment::Text(txt)) => {
             assert_eq!(txt.language, "rust");
@@ -144,8 +143,7 @@ async fn coordinator_loads_attachments_syncs_truncated_turns_presets_and_exports
         .cmd_tx
         .send(CoordinatorCommand::LoadAttachment {
             path: png_path.display().to_string(),
-        })
-        .await?;
+        })?;
     let loaded_img = match next_coordinator_event(&mut coordinator).await? {
         CoordinatorEvent::AttachmentLoaded(PendingAttachment::Image(img)) => img,
         other => anyhow::bail!("expected image attachment, got {other:?}"),
@@ -160,8 +158,7 @@ async fn coordinator_loads_attachments_syncs_truncated_turns_presets_and_exports
             content: "Optimize memory coalescing.".to_owned(),
             is_builtin: false,
             updated_at_unix_ms: 300,
-        }))
-        .await?;
+        }))?;
     assert!(matches!(
         next_coordinator_event(&mut coordinator).await?,
         CoordinatorEvent::PresetsUpdated { .. }
@@ -181,8 +178,7 @@ async fn coordinator_loads_attachments_syncs_truncated_turns_presets_and_exports
             seed: Some(7),
             is_builtin: false,
             updated_at_unix_ms: 301,
-        }))
-        .await?;
+        }))?;
     assert!(matches!(
         next_coordinator_event(&mut coordinator).await?,
         CoordinatorEvent::PresetsUpdated { .. }
@@ -214,8 +210,7 @@ async fn coordinator_loads_attachments_syncs_truncated_turns_presets_and_exports
             conversation: Box::new(truncated.clone()),
             request: Box::new(req),
             sync_messages: true,
-        })
-        .await?;
+        })?;
 
     loop {
         let msg = tokio::time::timeout(Duration::from_secs(2), coordinator.events_rx.next())
@@ -239,8 +234,7 @@ async fn coordinator_loads_attachments_syncs_truncated_turns_presets_and_exports
         .send(CoordinatorCommand::ExportConversation {
             conversation: Box::new(stored),
             format: ExportFormat::Markdown,
-        })
-        .await?;
+        })?;
     match next_coordinator_event(&mut coordinator).await? {
         CoordinatorEvent::ConversationExported { path, format } => {
             assert_eq!(format, ExportFormat::Markdown);
@@ -278,19 +272,16 @@ async fn coordinator_persists_lifecycle_unload_and_exit_handshake() -> anyhow::R
         .cmd_tx
         .send(CoordinatorCommand::SaveActiveModel {
             model_id: Some(model.id.clone()),
-        })
-        .await?;
+        })?;
     coordinator
         .cmd_tx
-        .send(CoordinatorCommand::Core(yali_core::AppCommand::UnloadModel))
-        .await?;
+        .send(CoordinatorCommand::Core(yali_core::AppCommand::UnloadModel))?;
     coordinator
         .cmd_tx
         .send(CoordinatorCommand::SaveLifecycleSettings {
             auto_load_last_model: true,
             eject_model_on_exit: false,
-        })
-        .await?;
+        })?;
     match next_coordinator_event(&mut coordinator).await? {
         CoordinatorEvent::SettingsSaved { settings, .. } => {
             assert!(settings.auto_load_last_model);
@@ -320,8 +311,7 @@ async fn verify_capability_update_and_exit(
             supports_reasoning: true,
             supports_vision: true,
             mmproj_path: Some("/models/mmproj-qwen3.gguf".to_owned()),
-        })
-        .await?;
+        })?;
     match next_coordinator_event(coordinator).await? {
         CoordinatorEvent::ModelsUpdated { models, .. } => {
             let updated = models
@@ -340,8 +330,7 @@ async fn verify_capability_update_and_exit(
 
     coordinator
         .cmd_tx
-        .send(CoordinatorCommand::ShutdownForExit)
-        .await?;
+        .send(CoordinatorCommand::ShutdownForExit)?;
     assert!(matches!(
         next_coordinator_event(coordinator).await?,
         CoordinatorEvent::ExitReady

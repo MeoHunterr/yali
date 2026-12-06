@@ -1,6 +1,8 @@
+mod buttons;
 mod controls;
 mod palette;
 
+pub use buttons::*;
 pub use controls::*;
 pub use palette::{DARK, LIGHT, Palette, mode, p, palette_for, set_mode};
 

@@ -29,7 +29,7 @@ impl AppState {
         self.active_conversation_id = Some(id);
         self.active_entries.clear();
         self.layout.chat_pinned_to_bottom = true;
-        self.studio.editing_message_id = None;
+        self.studio.clear_edit_draft();
         self.studio.sync_inputs_from_params(&params);
         self.switch_view(ActiveView::Chat);
         self.clear_toast();
@@ -40,7 +40,7 @@ impl AppState {
         self.active_conversation_id = Some(id.clone());
         self.layout.chat_pinned_to_bottom = true;
         self.switch_view(ActiveView::Chat);
-        self.studio.editing_message_id = None;
+        self.studio.clear_edit_draft();
         if let Some(conv) = self.conversations.iter().find(|c| c.id == id) {
             if self.active_model_id.is_some()
                 && let Some(model_id) = conv.model_id.clone()
@@ -136,8 +136,9 @@ impl AppState {
             return;
         };
         self.composer_content = text_editor::Content::new();
+        self.composer_has_text = false;
+        self.composer_draft_tokens = 0;
         self.studio.pending_attachments.clear();
-        self.studio.attach_bar_open = false;
         self.launch_turn_stream(
             conv_id,
             asst_id,

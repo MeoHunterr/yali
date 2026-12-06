@@ -175,26 +175,19 @@ impl DownloadManager {
                 res = req.send() => res.map_err(HubError::from)?,
             };
             let status = resp.status();
-            if status == StatusCode::RANGE_NOT_SATISFIABLE && offset > 0 {
-                if self
+            if status == StatusCode::RANGE_NOT_SATISFIABLE
+                && offset > 0
+                && self
                     .is_416_already_complete(part_path, expected_size, offset, resp.headers())
                     .await
-                {
-                    return Ok(RangeFetchOutcome::AlreadyComplete);
-                }
-                if !retried_from_zero {
-                    remove_part_and_etag(part_path).await;
-                    tracker.reset_baseline(prior_bytes);
-                    offset = 0;
-                    retried_from_zero = true;
-                    continue;
-                }
-            }
-            if status == StatusCode::PARTIAL_CONTENT
-                && offset > 0
-                && !content_range_matches_offset(resp.headers(), offset)
-                && !retried_from_zero
             {
+                return Ok(RangeFetchOutcome::AlreadyComplete);
+            }
+            let range_mismatch = (status == StatusCode::RANGE_NOT_SATISFIABLE
+                || (status == StatusCode::PARTIAL_CONTENT
+                    && !content_range_matches_offset(resp.headers(), offset)))
+                && offset > 0;
+            if range_mismatch && !retried_from_zero {
                 remove_part_and_etag(part_path).await;
                 tracker.reset_baseline(prior_bytes);
                 offset = 0;

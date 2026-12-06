@@ -24,19 +24,21 @@ pub enum ToastKind {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Toast {
+    pub id: u64,
     pub kind: ToastKind,
     pub message: String,
     pub scope: ActiveView,
 }
 
 impl Toast {
-    pub fn new(kind: ToastKind, raw_message: &str, scope: ActiveView) -> Self {
+    pub fn new(id: u64, kind: ToastKind, raw_message: &str, scope: ActiveView) -> Self {
         let compact = raw_message.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut message: String = compact.chars().take(180).collect();
         if compact.chars().count() > 180 {
             message.push('…');
         }
         Self {
+            id,
             kind,
             message,
             scope,

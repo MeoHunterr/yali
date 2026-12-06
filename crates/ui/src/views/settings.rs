@@ -192,7 +192,8 @@ fn remote_card(state: &AppState) -> Element<'_, UiMessage> {
     )
     .text_size(12.5)
     .padding([8, 10])
-    .style(theme::studio_pick_list);
+    .style(theme::studio_pick_list)
+    .menu_style(theme::studio_menu);
 
     let mut creds = row![studio_input(
         "Explicit model ID (optional, e.g. qwen2.5:7b)",

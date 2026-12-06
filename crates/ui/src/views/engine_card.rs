@@ -32,6 +32,7 @@ fn backend_picker(state: &AppState) -> Element<'_, UiMessage> {
     .text_size(12.5)
     .padding([7, 10])
     .style(theme::studio_pick_list)
+    .menu_style(theme::studio_menu)
     .into()
 }
 

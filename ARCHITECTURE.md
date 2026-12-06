@@ -1,7 +1,7 @@
 # ARCHITECTURE.md
 
 ## 1. Non-Negotiable System Invariants
-- **Pure Rust Native:** GPU-accelerated native GUI, <30MB idle RAM, instant cold start, zero WebView/JS runtime.
+- **Pure Rust Native:** GPU-accelerated native GUI, ~31 MiB idle private heap (`RssAnon`, ~200 MiB total `VmRSS` including GPU Vulkan/Wayland driver mappings), instant cold start, zero WebView/JS runtime.
 - **Strict Unidirectional Dependencies:** Prevents circular coupling, isolates UI rendering at 120Hz from blocking I/O, and keeps incremental `cargo check` fast past 100k LOC.
 
 ## 2. Cargo Workspace Layout

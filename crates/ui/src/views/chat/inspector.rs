@@ -1,5 +1,5 @@
 use iced::widget::{
-    column, container, pick_list, row, scrollable, slider, space, text, text_input,
+    column, container, pick_list, row, scrollable, slider, space, text, text_editor, text_input,
 };
 use iced::{Center, Element, Fill, Font, Length};
 use yali_core::{GenerationParams, OffloadPlan};
@@ -12,7 +12,7 @@ use crate::views::chat::composer::{think_toggle_chip, vision_toggle_chip};
 use crate::views::resources::system_resources_card;
 use crate::views::widgets::{Tone, card, hairline_h, icon_button, section_label, text_button};
 
-pub const PARAMETERS_WIDTH: f32 = 300.0;
+pub const PARAMETERS_WIDTH: f32 = 280.0;
 const MIN_CTX: u32 = 512;
 const DEFAULT_CTX_CEILING: u32 = 32_768;
 
@@ -64,7 +64,8 @@ where
             .width(Fill)
             .text_size(12.5)
             .padding([5, 8])
-            .style(theme::studio_pick_list),
+            .style(theme::studio_pick_list)
+            .menu_style(theme::studio_menu),
         icon_button(Icon::Trash, "Delete custom entry", delete),
     ]
     .spacing(4)
@@ -77,7 +78,7 @@ fn capabilities_section(state: &AppState) -> Element<'_, UiMessage> {
     if state.active_model_supports_vision() {
         chips = chips.push(vision_toggle_chip(state));
     }
-    column![section_label("REASONING & VISION"), chips]
+    column![section_label("REASONING & VISION"), chips.wrap()]
         .spacing(theme::SPACE_SM)
         .into()
 }
@@ -98,14 +99,14 @@ fn prompt_section(state: &AppState) -> Element<'_, UiMessage> {
             UiMessage::SelectPromptPreset,
             deletable,
         ),
-        text_input(
-            "You are a helpful assistant…",
-            &state.studio.system_prompt_input
-        )
-        .on_input(UiMessage::SystemPromptChanged)
-        .size(12.5)
-        .padding([7, 10])
-        .style(theme::studio_text_input),
+        text_editor(&state.studio.system_prompt_content)
+            .placeholder("You are a helpful assistant…")
+            .on_action(UiMessage::SystemPromptAction)
+            .min_height(78.0)
+            .max_height(180.0)
+            .size(12.5)
+            .padding([7, 10])
+            .style(theme::studio_text_editor),
         row![
             text_input("Preset name", &state.studio.preset_name_input)
                 .on_input(UiMessage::PresetNameChanged)
@@ -154,6 +155,7 @@ fn float_slider<'a>(
         format!("{value:.2}"),
         slider(range, value, on_change)
             .step(0.01_f32)
+            .on_release(UiMessage::CommitGenerationParams)
             .style(theme::studio_slider)
             .into(),
     )
@@ -218,12 +220,11 @@ fn ctx_slider(state: &AppState, params: &GenerationParams) -> Element<'static, U
     value_row(
         "ctx_size",
         params.context_length.to_string(),
-        slider(MIN_CTX..=ceiling, value, |v: u32| {
-            UiMessage::CtxSizeInputChanged(v.to_string())
-        })
-        .step(256u32)
-        .style(theme::studio_slider)
-        .into(),
+        slider(MIN_CTX..=ceiling, value, UiMessage::CtxSizeSliderChanged)
+            .step(256u32)
+            .on_release(UiMessage::CommitGenerationParams)
+            .style(theme::studio_slider)
+            .into(),
     )
 }
 

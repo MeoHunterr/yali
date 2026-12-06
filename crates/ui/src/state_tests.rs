@@ -1,17 +1,16 @@
 use iced::widget::markdown;
 use tokio::sync::mpsc;
 use yali_core::{
-    AppCommand, BackendKind, CoreError, GgufMetadata, GpuDevice, GpuVendor, HardwareProfile,
-    ModelDescriptor, OffloadPlan, Role, StreamEvent, UsageStats,
+    AppCommand, BackendKind, GgufMetadata, GpuDevice, GpuVendor, HardwareProfile, ModelDescriptor,
+    OffloadPlan, Role, StreamEvent, UsageStats,
 };
 
 use crate::message::{
-    ActiveView, BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, FilePickerTarget,
-    RemoteBackendOption, StudioSettings, ToastKind, UiMessage,
+    BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, StudioSettings, UiMessage,
 };
 use crate::state::AppState;
 
-fn sample_gguf_model() -> ModelDescriptor {
+pub(crate) fn sample_gguf_model() -> ModelDescriptor {
     ModelDescriptor {
         id: "llama3-8b-q4".to_owned(),
         display_name: "Llama 3 8B Q4_K_M".to_owned(),
@@ -34,7 +33,7 @@ fn sample_gguf_model() -> ModelDescriptor {
     }
 }
 
-fn sample_hardware(free_vram_gib: u64) -> HardwareProfile {
+pub(crate) fn sample_hardware(free_vram_gib: u64) -> HardwareProfile {
     let total_vram = free_vram_gib.max(1) * 1024 * 1024 * 1024;
     HardwareProfile {
         total_system_ram_bytes: 32 * 1024 * 1024 * 1024,
@@ -50,8 +49,8 @@ fn sample_hardware(free_vram_gib: u64) -> HardwareProfile {
     }
 }
 
-fn booted_state() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
-    let (tx, rx) = mpsc::channel(64);
+pub(crate) fn booted_state() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>) {
+    let (tx, rx) = mpsc::unbounded_channel();
     let mut state = AppState::with_command_channel(tx);
     let model = sample_gguf_model();
     let plan = OffloadPlan {
@@ -79,6 +78,18 @@ fn booted_state() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
         }),
     )));
     (state, rx)
+}
+
+pub(crate) fn extract_stream_request_id(
+    rx: &mut mpsc::UnboundedReceiver<CoordinatorCommand>,
+) -> anyhow::Result<yali_core::RequestId> {
+    while let Ok(cmd) = rx.try_recv() {
+        if let CoordinatorCommand::StartChatStream { request, .. } = cmd {
+            assert!(request.validate().is_ok());
+            return Ok(request.request_id);
+        }
+    }
+    anyhow::bail!("missing StartChatStream command")
 }
 
 #[test]
@@ -124,18 +135,6 @@ fn creates_searches_and_deletes_conversations() -> anyhow::Result<()> {
     assert_eq!(state.conversations.len(), 1);
     assert_eq!(state.active_conversation_id, Some(first_id));
     Ok(())
-}
-
-fn extract_stream_request_id(
-    rx: &mut mpsc::Receiver<CoordinatorCommand>,
-) -> anyhow::Result<yali_core::RequestId> {
-    while let Ok(cmd) = rx.try_recv() {
-        if let CoordinatorCommand::StartChatStream { request, .. } = cmd {
-            assert!(request.validate().is_ok());
-            return Ok(request.request_id);
-        }
-    }
-    anyhow::bail!("missing StartChatStream command")
 }
 
 #[test]
@@ -192,7 +191,7 @@ fn streams_tokens_and_markdown_incrementally() -> anyhow::Result<()> {
 }
 
 #[test]
-fn streams_and_toggles_reasoning_blocks() -> anyhow::Result<()> {
+fn streams_and_toggles_reasoning_blocks_with_auto_collapse() -> anyhow::Result<()> {
     let (mut state, mut rx) = booted_state();
     state.set_prompt_text("Solve step by step");
     let _ = state.update(UiMessage::SubmitPrompt);
@@ -206,18 +205,44 @@ fn streams_and_toggles_reasoning_blocks() -> anyhow::Result<()> {
         request_id,
         delta: "Emit minimal fn.".to_owned(),
     }));
+    assert!(state.active_entries[1].reasoning_expanded);
+    assert!(
+        state
+            .active_stream
+            .as_ref()
+            .is_some_and(|s| s.reasoning_expanded)
+    );
+
+    let _ = state.update(UiMessage::Stream(StreamEvent::TokenDelta {
+        request_id,
+        delta: "Final answer.".to_owned(),
+    }));
+    assert!(
+        !state.active_entries[1].reasoning_expanded,
+        "reasoning must auto-collapse once final answer tokens arrive"
+    );
+
+    let asst_id = state.active_entries[1].message.id.clone();
+    let _ = state.update(UiMessage::ToggleReasoning(asst_id.clone()));
+    assert!(state.active_entries[1].reasoning_expanded);
+    let _ = state.update(UiMessage::Stream(StreamEvent::TokenDelta {
+        request_id,
+        delta: " More text.".to_owned(),
+    }));
+    assert!(
+        state.active_entries[1].reasoning_expanded,
+        "manual user toggle must stay open during subsequent deltas"
+    );
+
     let _ = state.update(UiMessage::Stream(StreamEvent::Completed {
         request_id,
         finish_reason: Some("stop".to_owned()),
     }));
-
     let asst = &state.active_entries[1];
     assert_eq!(
         asst.message.reasoning_content.as_deref(),
         Some("Plan signature first. Emit minimal fn.")
     );
-    assert!(asst.reasoning_expanded);
-    let asst_id = asst.message.id.clone();
     let _ = state.update(UiMessage::ToggleReasoning(asst_id));
     assert!(!state.active_entries[1].reasoning_expanded);
     Ok(())
@@ -241,13 +266,7 @@ fn cancels_active_streams_cleanly() -> anyhow::Result<()> {
 
     state.set_prompt_text("Second prompt with partial output");
     let _ = state.update(UiMessage::SubmitPrompt);
-    let mut active_req = None;
-    while let Ok(cmd) = rx.try_recv() {
-        if let CoordinatorCommand::StartChatStream { request, .. } = cmd {
-            active_req = Some(request.request_id);
-        }
-    }
-    let request_id = active_req.ok_or_else(|| anyhow::anyhow!("missing request id"))?;
+    let request_id = extract_stream_request_id(&mut rx)?;
 
     let _ = state.update(UiMessage::Stream(StreamEvent::TokenDelta {
         request_id,
@@ -265,136 +284,5 @@ fn cancels_active_streams_cleanly() -> anyhow::Result<()> {
         rx.try_recv()?,
         CoordinatorCommand::PersistMessage(_)
     ));
-    Ok(())
-}
-
-#[test]
-fn updates_offload_sliders_and_validates_vram_fit() -> anyhow::Result<()> {
-    let (mut state, mut rx) = booted_state();
-    let model_id = "llama3-8b-q4".to_owned();
-
-    let _ = state.update(UiMessage::ModelGpuLayersChanged {
-        model_id: model_id.clone(),
-        n_gpu_layers: 0,
-    });
-    let zero_plan = state
-        .offload_plans
-        .get(&model_id)
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("missing zero offload plan"))?;
-    assert_eq!(zero_plan.n_gpu_layers, 0);
-    assert_eq!(zero_plan.estimated_vram_bytes, 0);
-    assert!(!zero_plan.fits_entirely_in_vram);
-    assert!(zero_plan.validate().is_ok());
-
-    let _ = state.update(UiMessage::ModelGpuLayersChanged {
-        model_id: model_id.clone(),
-        n_gpu_layers: 16,
-    });
-    let half_plan = state
-        .offload_plans
-        .get(&model_id)
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("missing partial offload plan"))?;
-    assert_eq!(half_plan.n_gpu_layers, 16);
-    assert!(half_plan.estimated_vram_bytes > 0);
-    assert!(!half_plan.fits_entirely_in_vram);
-    assert!(half_plan.validate().is_ok());
-
-    let _ = state.update(UiMessage::ModelGpuLayersChanged {
-        model_id: model_id.clone(),
-        n_gpu_layers: 99,
-    });
-    let full_plan = state
-        .offload_plans
-        .get(&model_id)
-        .copied()
-        .ok_or_else(|| anyhow::anyhow!("missing full offload plan"))?;
-    assert_eq!(full_plan.n_gpu_layers, 33);
-    assert!(full_plan.fits_entirely_in_vram);
-    assert!(full_plan.validate().is_ok());
-
-    let _ = state.update(UiMessage::CommitModelGpuLayers(model_id));
-    assert!(matches!(
-        rx.try_recv()?,
-        CoordinatorCommand::SaveOffloadPlan { .. }
-    ));
-    Ok(())
-}
-
-#[test]
-fn handles_backend_failure_events_and_settings_dispatch() -> anyhow::Result<()> {
-    let (mut state, mut rx) = booted_state();
-    state.set_prompt_text("Trigger backend error");
-    let _ = state.update(UiMessage::SubmitPrompt);
-
-    let mut req_id = None;
-    while let Ok(cmd) = rx.try_recv() {
-        if let CoordinatorCommand::StartChatStream { request, .. } = cmd {
-            req_id = Some(request.request_id);
-        }
-    }
-    let request_id = req_id.ok_or_else(|| anyhow::anyhow!("missing request id"))?;
-
-    let _ = state.update(UiMessage::Stream(StreamEvent::Failed {
-        request_id,
-        error: CoreError::Backend {
-            kind: BackendKind::Ollama,
-            message: "connection refused".to_owned(),
-        },
-    }));
-    assert!(!state.is_streaming());
-    assert_eq!(state.active_entries.len(), 1);
-    assert!(
-        state
-            .toast_for_active_view()
-            .is_some_and(|t| t.kind == ToastKind::Error && t.message.contains("connection refused"))
-    );
-
-    let _ = state.update(UiMessage::SwitchView(ActiveView::Settings));
-    assert!(state.toast_for_active_view().is_none());
-
-    let _ = state.update(UiMessage::RemoteBackendSelected(RemoteBackendOption(
-        BackendKind::OpenAiCompatible,
-    )));
-    let _ = state.update(UiMessage::RemoteUrlInputChanged(
-        "http://127.0.0.1:8080/v1".to_owned(),
-    ));
-    let _ = state.update(UiMessage::RemoteModelIdInputChanged(
-        "qwen2.5-coder".to_owned(),
-    ));
-    let _ = state.update(UiMessage::SaveRemoteEndpoint);
-    assert!(matches!(
-        rx.try_recv()?,
-        CoordinatorCommand::SaveRemoteEndpoint {
-            backend: BackendKind::OpenAiCompatible,
-            ..
-        }
-    ));
-    Ok(())
-}
-
-#[test]
-fn toast_dismiss_and_gguf_picker_autofill_stem() -> anyhow::Result<()> {
-    let (mut state, mut rx) = booted_state();
-    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Error(
-        "temporary error".to_owned(),
-    )));
-    assert!(state.toast_for_active_view().is_some());
-    let _ = state.update(UiMessage::DismissBanner);
-    assert!(state.toast_for_active_view().is_none());
-
-    let _ = state.update(UiMessage::OpenFilePicker(FilePickerTarget::GgufModel));
-    let picked_cmd = rx.try_recv()?;
-    assert!(matches!(
-        picked_cmd,
-        CoordinatorCommand::OpenFilePicker { .. }
-    ));
-    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::PathPicked {
-        target: FilePickerTarget::GgufModel,
-        path: "/models/Qwen2.5-7B-Q4_K_M.gguf".to_owned(),
-    }));
-    assert_eq!(state.gguf_path_input, "/models/Qwen2.5-7B-Q4_K_M.gguf");
-    assert_eq!(state.gguf_name_input, "Qwen2.5-7B-Q4_K_M");
     Ok(())
 }

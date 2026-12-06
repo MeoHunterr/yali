@@ -8,7 +8,7 @@ pub mod settings;
 pub mod top_bar;
 pub mod widgets;
 
-use iced::widget::{column, container, row};
+use iced::widget::{column, container, opaque, row, stack};
 use iced::{Alignment, Element, Fill, Length};
 
 use crate::icons::Icon;
@@ -29,53 +29,67 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         ActiveView::Settings => settings::view(state),
     };
 
-    let mut layered = column![container(main_pane).height(Fill)]
+    let base = container(
+        column![
+            top_bar::view(state),
+            hairline_h(),
+            container(main_pane).width(Fill).height(Fill),
+        ]
         .width(Fill)
-        .height(Fill);
-    if let Some(toast) = state.toast_for_active_view() {
-        layered = layered.push(toast_lane(toast));
-    }
-    if state.hub.download_drawer_open {
-        layered = layered.push(
-            container(hub::downloads::drawer_view(state)).padding(theme::pad(
-                0.0,
-                theme::SPACE_XL,
-                theme::SPACE_LG,
-                theme::SPACE_XL,
-            )),
-        );
+        .height(Fill),
+    )
+    .width(Fill)
+    .height(Fill)
+    .style(theme::canvas);
+
+    let mut layers = stack![base].width(Fill).height(Fill);
+
+    if state.layout.model_switcher_open && state.active_view == ActiveView::Chat {
+        layers = layers
+            .push(chat::switcher::backdrop())
+            .push(chat::switcher::view(state));
     }
 
-    container(column![top_bar::view(state), hairline_h(), layered].height(Fill))
-        .width(Fill)
-        .height(Fill)
-        .style(theme::canvas)
-        .into()
+    if state.hub.download_drawer_open {
+        layers = layers
+            .push(hub::downloads::backdrop())
+            .push(hub::downloads::popover_view(state));
+    }
+
+    if let Some(toast) = state.toast_for_active_view() {
+        layers = layers.push(toast_overlay(toast));
+    }
+
+    layers.into()
 }
 
-fn toast_lane(toast: &Toast) -> Element<'_, UiMessage> {
+fn toast_overlay(toast: &Toast) -> Element<'_, UiMessage> {
     let is_err = toast.kind == ToastKind::Error;
     let tint = if is_err {
         theme::DANGER
     } else {
         theme::SUCCESS
     };
-    let card = container(
-        row![
-            container(dot(tint)).padding(theme::pad(6.0, 0.0, 0.0, 0.0)),
-            container(wrapped(&toast.message).size(12.5).color(theme::p().text)).width(Fill),
-            icon_button(Icon::XClose, "Dismiss", Some(UiMessage::DismissBanner)),
-        ]
-        .spacing(theme::SPACE_MD)
-        .align_y(Alignment::Start),
-    )
-    .width(Length::Fixed(TOAST_MAX_WIDTH))
-    .padding(theme::pad(10.0, 8.0, 10.0, 14.0))
-    .style(theme::toast_box(is_err));
+    let card = opaque(
+        container(
+            row![
+                container(dot(tint)).padding(theme::pad(6.0, 0.0, 0.0, 0.0)),
+                container(wrapped(&toast.message).size(12.5).color(theme::p().text)).width(Fill),
+                icon_button(Icon::XClose, "Dismiss", Some(UiMessage::DismissBanner)),
+            ]
+            .spacing(theme::SPACE_MD)
+            .align_y(Alignment::Start),
+        )
+        .width(Length::Fixed(TOAST_MAX_WIDTH))
+        .padding(theme::pad(10.0, 8.0, 10.0, 14.0))
+        .style(theme::toast_box(is_err)),
+    );
 
     container(card)
         .width(Fill)
+        .height(Fill)
         .align_x(Alignment::End)
+        .align_y(Alignment::End)
         .padding(theme::pad(
             0.0,
             theme::SPACE_XL,

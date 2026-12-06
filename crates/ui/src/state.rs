@@ -1,19 +1,20 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use iced::keyboard::{self, Key, key::Named};
-use iced::widget::{markdown, text_editor};
+use iced::widget::text_editor;
 use iced::{Subscription, Task, Theme};
 use tokio::sync::mpsc;
 use yali_core::{
-    BackendKind, ChatMessage, Conversation, ConversationId, HardwareProfile, MessageId,
-    ModelDescriptor, OffloadPlan, RequestId, ThemeMode,
+    BackendKind, Conversation, ConversationId, HardwareProfile, MessageId, ModelDescriptor,
+    OffloadPlan, ThemeMode,
 };
 
+pub use crate::chat_types::{ActiveStream, MessageEntry, PendingConfirm};
 use crate::coordinator;
 use crate::hub_state::HubState;
-use crate::layout_state::{LayoutState, shortcut_message};
+use crate::layout_state::LayoutState;
 use crate::message::{
     ActiveView, CoordinatorCommand, ModelChoice, RemoteBackendOption, StudioSettings, Toast,
     ToastKind, UiMessage,
@@ -21,59 +22,6 @@ use crate::message::{
 use crate::server_state::ServerUiState;
 use crate::studio_state::StudioUxState;
 use crate::theme;
-
-#[derive(Debug)]
-pub struct MessageEntry {
-    pub message: ChatMessage,
-    pub markdown: markdown::Content,
-    pub reasoning_expanded: bool,
-}
-
-impl MessageEntry {
-    pub fn from_message(message: ChatMessage) -> Self {
-        let markdown = markdown::Content::parse(&message.content);
-        Self {
-            message,
-            markdown,
-            reasoning_expanded: false,
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct ActiveStream {
-    pub request_id: RequestId,
-    pub conversation_id: ConversationId,
-    pub assistant_message_id: MessageId,
-    pub started_at: Instant,
-    pub first_token_at: Option<Instant>,
-    pub delta_chunks: u32,
-    pub live_tps: f64,
-    pub live_content: String,
-    pub live_reasoning: String,
-    pub reasoning_expanded: bool,
-}
-
-impl ActiveStream {
-    pub(crate) fn new(
-        request_id: RequestId,
-        conversation_id: ConversationId,
-        assistant_message_id: MessageId,
-    ) -> Self {
-        Self {
-            request_id,
-            conversation_id,
-            assistant_message_id,
-            started_at: Instant::now(),
-            first_token_at: None,
-            delta_chunks: 0,
-            live_tps: 0.0,
-            live_content: String::new(),
-            live_reasoning: String::new(),
-            reasoning_expanded: true,
-        }
-    }
-}
 
 pub struct AppState {
     pub active_view: ActiveView,
@@ -88,9 +36,12 @@ pub struct AppState {
     pub hardware: Option<HardwareProfile>,
     pub settings: StudioSettings,
     pub composer_content: text_editor::Content,
+    pub composer_has_text: bool,
+    pub composer_draft_tokens: u32,
     pub active_stream: Option<ActiveStream>,
     pub toast: Option<Toast>,
-    pub last_copied_code: Option<String>,
+    pub pending_confirm: Option<PendingConfirm>,
+    pub last_copied_code: Option<(MessageId, usize)>,
     pub gguf_path_input: String,
     pub gguf_name_input: String,
     pub gguf_supports_reasoning: bool,
@@ -106,8 +57,9 @@ pub struct AppState {
     pub studio: StudioUxState,
     pub layout: LayoutState,
     pub theme_mode: ThemeMode,
-    pub(crate) coordinator_tx: Option<mpsc::Sender<CoordinatorCommand>>,
+    pub(crate) coordinator_tx: Option<mpsc::UnboundedSender<CoordinatorCommand>>,
     next_id_seq: u64,
+    toast_seq: u64,
 }
 
 impl fmt::Debug for AppState {
@@ -154,14 +106,18 @@ impl Default for AppState {
             theme_mode: ThemeMode::default(),
             settings,
             composer_content: text_editor::Content::new(),
+            composer_has_text: false,
+            composer_draft_tokens: 0,
             active_stream: None,
             toast: None,
+            pending_confirm: None,
             last_copied_code: None,
             gguf_path_input: String::new(),
             gguf_name_input: String::new(),
             gguf_supports_reasoning: false,
             coordinator_tx: None,
             next_id_seq: 1,
+            toast_seq: 0,
         }
     }
 }
@@ -174,7 +130,7 @@ impl AppState {
     }
 
     #[cfg(test)]
-    pub fn with_command_channel(tx: mpsc::Sender<CoordinatorCommand>) -> Self {
+    pub fn with_command_channel(tx: mpsc::UnboundedSender<CoordinatorCommand>) -> Self {
         Self {
             coordinator_tx: Some(tx),
             ..Self::default()
@@ -202,8 +158,12 @@ impl AppState {
             } => {
                 if matches!(key.as_ref(), Key::Named(Named::Escape)) {
                     Some(UiMessage::EscapePressed)
-                } else if modifiers.command() || modifiers.control() {
-                    shortcut_message(key.to_latin(physical_key), modifiers.shift())
+                } else if (modifiers.command() || modifiers.control()) && !modifiers.alt() {
+                    key.to_latin(physical_key)
+                        .map(|ch| UiMessage::GlobalShortcut {
+                            key: ch,
+                            shift: modifiers.shift(),
+                        })
                 } else {
                     None
                 }
@@ -216,6 +176,10 @@ impl AppState {
 
     pub fn is_streaming(&self) -> bool {
         self.active_stream.is_some()
+    }
+
+    pub fn has_blocking_overlay(&self) -> bool {
+        self.layout.model_switcher_open || self.hub.download_drawer_open
     }
 
     pub fn active_conversation(&self) -> Option<&Conversation> {
@@ -265,9 +229,47 @@ impl AppState {
             .map(ModelChoice::from_descriptor)
     }
 
+    pub(crate) fn refresh_composer_metrics(&mut self) {
+        let mut trimmed_bytes: usize = 0;
+        let mut started = false;
+        let mut trailing_ws_bytes: usize = 0;
+        for line in self.composer_content.lines() {
+            let s = line.text.as_ref();
+            if !started {
+                let start = s.trim_start();
+                if start.is_empty() {
+                    continue;
+                }
+                started = true;
+                let both = start.trim_end();
+                trimmed_bytes = trimmed_bytes.saturating_add(both.len());
+                trailing_ws_bytes = start.len().saturating_sub(both.len());
+            } else {
+                let nl = line.ending.as_str().len().max(1);
+                let end = s.trim_end();
+                if end.is_empty() {
+                    trailing_ws_bytes = trailing_ws_bytes.saturating_add(nl + s.len());
+                } else {
+                    trimmed_bytes = trimmed_bytes
+                        .saturating_add(trailing_ws_bytes)
+                        .saturating_add(nl)
+                        .saturating_add(end.len());
+                    trailing_ws_bytes = s.len().saturating_sub(end.len());
+                }
+            }
+        }
+        self.composer_has_text = trimmed_bytes > 0;
+        self.composer_draft_tokens = if trimmed_bytes == 0 {
+            0
+        } else {
+            u32::try_from(trimmed_bytes.div_ceil(4).max(1)).unwrap_or(u32::MAX)
+        };
+    }
+
     #[cfg(test)]
     pub fn set_prompt_text(&mut self, prompt: &str) {
         self.composer_content = text_editor::Content::with_text(prompt);
+        self.refresh_composer_metrics();
     }
 
     pub fn toast_for_active_view(&self) -> Option<&Toast> {
@@ -275,11 +277,23 @@ impl AppState {
     }
 
     pub(crate) fn show_error(&mut self, msg: impl AsRef<str>) {
-        self.toast = Some(Toast::new(ToastKind::Error, msg.as_ref(), self.active_view));
+        self.toast_seq = self.toast_seq.saturating_add(1);
+        self.toast = Some(Toast::new(
+            self.toast_seq,
+            ToastKind::Error,
+            msg.as_ref(),
+            self.active_view,
+        ));
     }
 
     pub(crate) fn show_notice(&mut self, msg: impl AsRef<str>) {
-        self.toast = Some(Toast::new(ToastKind::Info, msg.as_ref(), self.active_view));
+        self.toast_seq = self.toast_seq.saturating_add(1);
+        self.toast = Some(Toast::new(
+            self.toast_seq,
+            ToastKind::Info,
+            msg.as_ref(),
+            self.active_view,
+        ));
     }
 
     pub(crate) fn clear_toast(&mut self) {
@@ -288,7 +302,7 @@ impl AppState {
 
     pub(crate) fn dispatch(&self, cmd: CoordinatorCommand) {
         if let Some(tx) = &self.coordinator_tx {
-            let _ = tx.try_send(cmd);
+            let _ = tx.send(cmd);
         }
     }
 

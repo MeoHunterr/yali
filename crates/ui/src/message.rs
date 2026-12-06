@@ -8,6 +8,7 @@ use yali_core::{
     StreamEvent, SystemPromptPreset, ThemeMode,
 };
 
+pub use crate::chat_types::PendingConfirm;
 pub use crate::message_types::{
     ActiveView, FilePickerTarget, HubSortOption, LibraryTab, ModelChoice, PromptPresetChoice,
     RemoteBackendOption, SamplingChoice, StudioSettings, Toast, ToastKind, default_models_dir,
@@ -108,7 +109,7 @@ pub enum CoordinatorCommand {
 
 #[derive(Debug, Clone)]
 pub enum CoordinatorEvent {
-    Ready(mpsc::Sender<CoordinatorCommand>),
+    Ready(mpsc::UnboundedSender<CoordinatorCommand>),
     Bootstrapped(Box<BootstrapSnapshot>),
     HardwareUpdated(HardwareProfile),
     ModelsUpdated {
@@ -176,20 +177,24 @@ pub enum UiMessage {
     SearchChanged(String),
     ProbeHardware,
     DismissBanner,
+    ToastExpired(u64),
     ToggleReasoning(MessageId),
-    CopyCode(String),
-    CopyMessage {
+    CopyCode {
         message_id: MessageId,
-        content: String,
+        code_index: usize,
     },
+    CopyMessage(MessageId),
     BeginEditMessage(MessageId),
-    EditDraftChanged(String),
+    EditDraftAction(text_editor::Action),
     CancelEditMessage,
     ConfirmEditAndRegenerate,
     ForkEditAndRegenerate,
     RegenerateResponse(MessageId),
     ForkConversationHere(MessageId),
     ExportConversation(ExportFormat),
+    RequestConfirm(PendingConfirm),
+    CancelConfirm,
+    Ignore,
     ToggleConversations,
     ToggleTheme,
     SetThemeMode(ThemeMode),
@@ -202,6 +207,10 @@ pub enum UiMessage {
     EjectModel,
     ReloadLastModel,
     EscapePressed,
+    GlobalShortcut {
+        key: char,
+        shift: bool,
+    },
     WindowCloseRequested,
     ForceExit,
     SetAutoLoadLastModel(bool),
@@ -218,7 +227,7 @@ pub enum UiMessage {
     },
     ClearModelMmproj(String),
     SelectPromptPreset(PromptPresetChoice),
-    SystemPromptChanged(String),
+    SystemPromptAction(text_editor::Action),
     PresetNameChanged(String),
     SavePromptPreset,
     DeletePromptPreset(String),
@@ -227,15 +236,14 @@ pub enum UiMessage {
     TopPChanged(f32),
     MinPChanged(f32),
     RepeatPenaltyChanged(f32),
+    CtxSizeSliderChanged(u32),
+    CommitGenerationParams,
     MaxTokensInputChanged(String),
     CtxSizeInputChanged(String),
     SeedInputChanged(String),
     ProfileNameChanged(String),
     SaveSamplingProfile,
     DeleteSamplingProfile(String),
-    ToggleAttachBar,
-    AttachPathChanged(String),
-    RequestAttachFile,
     RemoveAttachment(usize),
     MarkdownLinkClicked(markdown::Uri),
     ComposerAction(text_editor::Action),
@@ -279,6 +287,7 @@ pub enum UiMessage {
         quant_label: String,
     },
     ToggleDownloadDrawer,
+    CloseDownloadDrawer,
     PauseDownload(DownloadId),
     ResumeDownload(DownloadId),
     CancelDownload(DownloadId),
@@ -298,4 +307,8 @@ pub enum UiMessage {
     OpenFilePicker(FilePickerTarget),
     Coordinator(CoordinatorEvent),
     Stream(StreamEvent),
+    StreamBatch {
+        event: StreamEvent,
+        delta_count: u32,
+    },
 }

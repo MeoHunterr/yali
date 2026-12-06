@@ -31,7 +31,8 @@ pub fn filter_card(state: &AppState) -> Element<'_, UiMessage> {
     .width(Length::Fixed(170.0))
     .text_size(12.5)
     .padding([8, 10])
-    .style(theme::studio_pick_list);
+    .style(theme::studio_pick_list)
+    .menu_style(theme::studio_menu);
 
     let mut chips = row![fit_chip(state.hub.fits_device_only)]
         .spacing(6)

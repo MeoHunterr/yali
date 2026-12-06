@@ -231,7 +231,7 @@ async fn os_signal_graceful_shutdown_wakes_immediately_without_notify_lost_wakeu
 
     use tokio::sync::{Notify, mpsc};
 
-    let (cmd_tx, mut cmd_rx) = mpsc::channel(4);
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
     let shutdown_done = Arc::new(Notify::new());
     let done_bg = Arc::clone(&shutdown_done);
     let worker = tokio::spawn(async move {
@@ -254,7 +254,7 @@ async fn os_signal_graceful_shutdown_wakes_immediately_without_notify_lost_wakeu
     );
     worker.await?;
 
-    let (closed_tx, closed_rx) = mpsc::channel(1);
+    let (closed_tx, closed_rx) = mpsc::unbounded_channel();
     drop(closed_rx);
     let closed_started = Instant::now();
     crate::coordinator_bootstrap::trigger_graceful_shutdown(

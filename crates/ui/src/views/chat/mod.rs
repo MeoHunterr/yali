@@ -3,16 +3,17 @@ mod composer;
 mod conversations;
 mod header;
 mod inspector;
-mod switcher;
+pub(crate) mod markdown_view;
+pub mod switcher;
 
-use iced::widget::{column, container, row, scrollable, stack, text};
+use iced::widget::{column, container, row, scrollable, text};
 use iced::{Center, Element, Fill};
 
 use crate::icons::{Icon, icon};
 use crate::message::{ActiveView, UiMessage};
 use crate::state::AppState;
 use crate::theme;
-use crate::views::chat::cards::{StudioMarkdownViewer, render_entry};
+use crate::views::chat::cards::render_entry;
 use crate::views::engine_card;
 use crate::views::widgets::{Tone, icon_label_button, wrapped};
 
@@ -28,7 +29,7 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     .width(Fill)
     .height(Fill)
     .style(theme::card);
-    let mut workspace = row![].spacing(theme::GRID_GAP).height(Fill);
+    let mut workspace = row![].spacing(theme::SPACE_LG).height(Fill);
     if state.layout.conversations_open {
         workspace = workspace.push(conversations::view(state));
     }
@@ -36,39 +37,28 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     if state.layout.inspector_open {
         workspace = workspace.push(inspector::view(state));
     }
-    let base = column![header::view(state), workspace]
+    column![header::view(state), workspace]
         .spacing(theme::SPACE_MD)
         .padding(theme::pad(
             theme::SPACE_MD,
-            theme::SPACE_XL,
             theme::SPACE_LG,
-            theme::SPACE_XL,
+            theme::SPACE_LG,
+            theme::SPACE_LG,
         ))
         .width(Fill)
-        .height(Fill);
-
-    if state.layout.model_switcher_open {
-        stack![base, switcher::backdrop(), switcher::view(state)]
-            .width(Fill)
-            .height(Fill)
-            .into()
-    } else {
-        base.into()
-    }
+        .height(Fill)
+        .into()
 }
 
 fn feed(state: &AppState) -> Element<'_, UiMessage> {
     if state.active_entries.is_empty() {
         return welcome(state);
     }
-    let viewer = StudioMarkdownViewer {
-        copied_code: state.last_copied_code.as_deref(),
-    };
     let md_settings = theme::markdown_settings();
     let cards = state
         .active_entries
         .iter()
-        .map(|entry| render_entry(state, entry, md_settings, &viewer));
+        .map(|entry| render_entry(state, entry, md_settings));
 
     scrollable(
         container(
@@ -78,7 +68,7 @@ fn feed(state: &AppState) -> Element<'_, UiMessage> {
                 .width(Fill),
         )
         .center_x(Fill)
-        .padding([theme::SPACE_XL, theme::SPACE_XL]),
+        .padding([theme::SPACE_XL, theme::SPACE_LG]),
     )
     .id(CHAT_FEED_SCROLL_ID)
     .on_scroll(|viewport| {

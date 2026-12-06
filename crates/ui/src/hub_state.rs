@@ -13,6 +13,16 @@ const HUB_SEARCH_LIMIT: u32 = 36;
 pub const COLLAPSED_RECOMMENDATION_COUNT: usize = 3;
 
 #[derive(Debug, Default)]
+pub struct HubResultCache {
+    pub visible_indices: Vec<usize>,
+    pub recommended_indices: Vec<usize>,
+    pub browse_rest_indices: Vec<usize>,
+    pub total_recommended: usize,
+    pub verified_indices: Vec<usize>,
+    pub community_indices: Vec<usize>,
+}
+
+#[derive(Debug, Default)]
 pub struct HubState {
     pub search_query: String,
     pub search_revision: u64,
@@ -20,6 +30,7 @@ pub struct HubState {
     pub fits_device_only: bool,
     pub capability_filter: Option<ModelCapability>,
     pub results: Vec<HubModelSummary>,
+    pub result_cache: HubResultCache,
     pub recommendations_expanded: bool,
     pub search_loading: bool,
     pub initial_search_requested: bool,
@@ -46,44 +57,112 @@ impl HubState {
         }
     }
 
-    pub fn visible_results(&self, hardware: Option<&HardwareProfile>) -> Vec<&HubModelSummary> {
-        self.results
+    pub fn rebuild_result_cache(&mut self, hardware: Option<&HardwareProfile>) {
+        let visible_indices: Vec<usize> = self
+            .results
             .iter()
-            .filter(|summary| self.matches_local_filters(summary, hardware))
-            .collect()
-    }
+            .enumerate()
+            .filter(|(_, summary)| self.matches_local_filters(summary, hardware))
+            .map(|(idx, _)| idx)
+            .collect();
 
-    pub fn grouped_browse_results(
-        &self,
-        hardware: Option<&HardwareProfile>,
-    ) -> (Vec<&HubModelSummary>, usize, Vec<&HubModelSummary>) {
-        let filtered: Vec<HubModelSummary> = self
-            .visible_results(hardware)
-            .into_iter()
-            .cloned()
+        let filtered: Vec<HubModelSummary> = visible_indices
+            .iter()
+            .map(|&idx| self.results[idx].clone())
             .collect();
         let ranked_ids: Vec<String> = recommend_models_for_hardware(&filtered, hardware)
             .into_iter()
             .map(|s| s.repo_id.clone())
             .collect();
-        let total_rec = ranked_ids.len();
+        let total_recommended = ranked_ids.len();
         let limit = if self.recommendations_expanded {
-            total_rec
+            total_recommended
         } else {
-            total_rec.min(COLLAPSED_RECOMMENDATION_COUNT)
+            total_recommended.min(COLLAPSED_RECOMMENDATION_COUNT)
         };
         let shown_ids: HashSet<&str> = ranked_ids.iter().take(limit).map(String::as_str).collect();
-        let recommended = ranked_ids
+        let recommended_indices: Vec<usize> = ranked_ids
             .iter()
             .take(limit)
-            .filter_map(|id| self.results.iter().find(|s| &s.repo_id == id))
+            .filter_map(|id| self.results.iter().position(|s| &s.repo_id == id))
+            .collect();
+        let browse_rest_indices: Vec<usize> = visible_indices
+            .iter()
+            .copied()
+            .filter(|&idx| !shown_ids.contains(self.results[idx].repo_id.as_str()))
+            .collect();
+
+        let mut verified_indices = Vec::new();
+        let mut community_indices = Vec::new();
+        for &idx in &visible_indices {
+            if self.results[idx].is_verified {
+                verified_indices.push(idx);
+            } else {
+                community_indices.push(idx);
+            }
+        }
+
+        self.result_cache = HubResultCache {
+            visible_indices,
+            recommended_indices,
+            browse_rest_indices,
+            total_recommended,
+            verified_indices,
+            community_indices,
+        };
+    }
+
+    pub fn cached_visible_results(&self) -> Vec<&HubModelSummary> {
+        self.result_cache
+            .visible_indices
+            .iter()
+            .filter_map(|&idx| self.results.get(idx))
+            .collect()
+    }
+
+    pub fn cached_grouped_browse_results(
+        &self,
+    ) -> (Vec<&HubModelSummary>, usize, Vec<&HubModelSummary>) {
+        let recommended = self
+            .result_cache
+            .recommended_indices
+            .iter()
+            .filter_map(|&idx| self.results.get(idx))
             .collect();
         let rest = self
-            .visible_results(hardware)
-            .into_iter()
-            .filter(|s| !shown_ids.contains(s.repo_id.as_str()))
+            .result_cache
+            .browse_rest_indices
+            .iter()
+            .filter_map(|&idx| self.results.get(idx))
             .collect();
-        (recommended, total_rec, rest)
+        (recommended, self.result_cache.total_recommended, rest)
+    }
+
+    pub fn cached_query_sections(&self) -> (Vec<&HubModelSummary>, Vec<&HubModelSummary>) {
+        let verified = self
+            .result_cache
+            .verified_indices
+            .iter()
+            .filter_map(|&idx| self.results.get(idx))
+            .collect();
+        let community = self
+            .result_cache
+            .community_indices
+            .iter()
+            .filter_map(|&idx| self.results.get(idx))
+            .collect();
+        (verified, community)
+    }
+
+    pub fn visible_results(&self, _hardware: Option<&HardwareProfile>) -> Vec<&HubModelSummary> {
+        self.cached_visible_results()
+    }
+
+    pub fn grouped_browse_results(
+        &self,
+        _hardware: Option<&HardwareProfile>,
+    ) -> (Vec<&HubModelSummary>, usize, Vec<&HubModelSummary>) {
+        self.cached_grouped_browse_results()
     }
 
     fn matches_local_filters(

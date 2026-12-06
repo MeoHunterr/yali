@@ -99,7 +99,7 @@ async fn detect_companion_mmproj_requires_vision_encoder_and_stem_match() -> any
 fn library_vision_checkbox_can_disable_vision_while_mmproj_path_remains_stored()
 -> anyhow::Result<()> {
     let (mut state, _) = AppState::boot();
-    let (tx, mut rx) = mpsc::channel(32);
+    let (tx, mut rx) = mpsc::unbounded_channel();
     let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Ready(tx)));
     let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
         Box::new(BootstrapSnapshot {

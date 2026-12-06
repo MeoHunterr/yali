@@ -152,24 +152,18 @@ fn quant_row<'a>(
 ) -> Element<'a, UiMessage> {
     let fit = fit_verdict_style(opt.fit_verdict);
     let mut info = row![
-        container(
-            text(&opt.quant_label)
-                .size(13)
-                .font(Font::MONOSPACE)
-                .color(theme::p().text)
-        )
-        .width(110),
-        container(
-            text(format_size_gb(opt.total_bytes))
-                .size(12)
-                .color(theme::p().text_secondary)
-        )
-        .width(72),
+        single_line(&opt.quant_label)
+            .size(12.5)
+            .font(Font::MONOSPACE)
+            .color(theme::p().text),
+        single_line(format_size_gb(opt.total_bytes))
+            .size(11.5)
+            .color(theme::p().text_secondary),
         progress_bar(0.0..=1.0, fit.bar_level)
-            .length(56)
+            .length(42)
             .girth(3)
             .style(theme::studio_progress_bar(fit.tint)),
-        single_line(fit.label).size(11.5).color(fit.tint),
+        single_line(fit.label).size(11).color(fit.tint),
     ]
     .spacing(theme::SPACE_SM)
     .align_y(Center);
@@ -183,7 +177,7 @@ fn quant_row<'a>(
         info = info.push(tag("mmproj", theme::p().text_secondary));
     }
 
-    let select = button(info)
+    let select = button(info.wrap())
         .width(Fill)
         .padding([7, 10])
         .style(theme::list_item_button(is_selected))

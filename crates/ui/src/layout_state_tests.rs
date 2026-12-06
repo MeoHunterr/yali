@@ -45,8 +45,8 @@ fn layout_models() -> Vec<ModelDescriptor> {
     ]
 }
 
-fn layout_boot() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
-    let (tx, rx) = mpsc::channel(64);
+fn layout_boot() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>) {
+    let (tx, rx) = mpsc::unbounded_channel();
     let mut state = AppState::with_command_channel(tx);
     let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
         Box::new(BootstrapSnapshot {
@@ -69,7 +69,7 @@ fn layout_boot() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
     (state, rx)
 }
 
-fn drain(rx: &mut mpsc::Receiver<CoordinatorCommand>) -> Vec<CoordinatorCommand> {
+fn drain(rx: &mut mpsc::UnboundedReceiver<CoordinatorCommand>) -> Vec<CoordinatorCommand> {
     let mut out = Vec::new();
     while let Ok(cmd) = rx.try_recv() {
         out.push(cmd);
@@ -80,32 +80,39 @@ fn drain(rx: &mut mpsc::Receiver<CoordinatorCommand>) -> Vec<CoordinatorCommand>
 #[test]
 fn keyboard_shortcuts_map_to_layout_messages() {
     assert!(matches!(
-        shortcut_message(Some('b'), false),
+        shortcut_message(Some('b'), false, ActiveView::Chat),
         Some(UiMessage::ToggleConversations)
     ));
     assert!(matches!(
-        shortcut_message(Some('i'), false),
+        shortcut_message(Some('i'), false, ActiveView::Chat),
         Some(UiMessage::ToggleInspector)
     ));
     assert!(matches!(
-        shortcut_message(Some('l'), false),
+        shortcut_message(Some('l'), false, ActiveView::Chat),
         Some(UiMessage::ToggleModelSwitcher)
     ));
     assert!(matches!(
-        shortcut_message(Some('r'), false),
+        shortcut_message(Some('r'), false, ActiveView::Chat),
         Some(UiMessage::ReloadLastModel)
     ));
     assert!(matches!(
-        shortcut_message(Some('n'), false),
+        shortcut_message(Some('n'), false, ActiveView::Chat),
         Some(UiMessage::NewChat)
     ));
     assert!(matches!(
-        shortcut_message(Some('e'), true),
+        shortcut_message(Some('n'), false, ActiveView::Settings),
+        Some(UiMessage::NewChat)
+    ));
+    assert!(matches!(
+        shortcut_message(Some('e'), true, ActiveView::Settings),
         Some(UiMessage::EjectModel)
     ));
-    assert!(shortcut_message(Some('e'), false).is_none());
-    assert!(shortcut_message(Some('x'), false).is_none());
-    assert!(shortcut_message(None, false).is_none());
+    for key in ['b', 'i', 'l', 'r'] {
+        assert!(shortcut_message(Some(key), false, ActiveView::Settings).is_none());
+    }
+    assert!(shortcut_message(Some('e'), false, ActiveView::Chat).is_none());
+    assert!(shortcut_message(Some('x'), false, ActiveView::Chat).is_none());
+    assert!(shortcut_message(None, false, ActiveView::Chat).is_none());
 }
 
 #[test]
@@ -206,17 +213,31 @@ fn eject_and_reload_last_model_round_trip() {
 }
 
 #[test]
-fn escape_cancels_stream_only_when_switcher_closed() {
+fn escape_follows_strict_overlay_edit_toast_stream_priority() {
     let (mut state, mut rx) = layout_boot();
     state.set_prompt_text("hello");
     let _ = state.update(UiMessage::SubmitPrompt);
     assert!(state.is_streaming());
     drain(&mut rx);
 
-    let _ = state.update(UiMessage::ToggleModelSwitcher);
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Error(
+        "temp error".to_owned(),
+    )));
+    state.studio.editing_message_id = state.active_entries.first().map(|e| e.message.id.clone());
+    state.hub.download_drawer_open = true;
+    state.layout.model_switcher_open = true;
+
     let _ = state.update(UiMessage::EscapePressed);
-    assert!(!state.layout.model_switcher_open);
-    assert!(state.is_streaming());
+    assert!(!state.layout.model_switcher_open && state.hub.download_drawer_open);
+
+    let _ = state.update(UiMessage::EscapePressed);
+    assert!(!state.hub.download_drawer_open && state.studio.editing_message_id.is_some());
+
+    let _ = state.update(UiMessage::EscapePressed);
+    assert!(state.studio.editing_message_id.is_none() && state.toast_for_active_view().is_some());
+
+    let _ = state.update(UiMessage::EscapePressed);
+    assert!(state.toast_for_active_view().is_none() && state.is_streaming());
 
     let _ = state.update(UiMessage::EscapePressed);
     assert!(!state.is_streaming());
@@ -243,8 +264,10 @@ fn top_bar_tabs_switch_views_and_trigger_hub_search() {
             .any(|cmd| matches!(cmd, CoordinatorCommand::Core(AppCommand::SearchHub { .. })))
     );
 
-    let _ = state.update(UiMessage::SwitchView(ActiveView::Library));
+    let _ = state.update(UiMessage::ToggleDownloadDrawer);
+    assert!(state.hub.download_drawer_open);
     let _ = state.update(UiMessage::SelectLibraryTab(LibraryTab::Downloads));
+    assert!(!state.hub.download_drawer_open);
     assert_eq!(state.hub.library_tab, LibraryTab::Downloads);
     let _ = state.update(UiMessage::SwitchView(ActiveView::Settings));
     assert_eq!(state.active_view, ActiveView::Settings);
@@ -259,7 +282,7 @@ fn cold_start_defaults_keep_model_unloaded_and_preserve_reload_pill() {
     assert!(!defaults.auto_load_last_model);
     assert!(defaults.eject_model_on_exit);
 
-    let (tx, mut rx) = mpsc::channel(64);
+    let (tx, mut rx) = mpsc::unbounded_channel();
     let mut state = AppState::with_command_channel(tx);
     let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
         Box::new(BootstrapSnapshot {

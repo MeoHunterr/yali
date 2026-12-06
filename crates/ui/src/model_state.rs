@@ -250,7 +250,10 @@ impl AppState {
                 self.apply_active_model(model_id);
                 self.switch_view(ActiveView::Chat);
             }
-            UiMessage::DeleteModel(model_id) => self.remove_model(model_id),
+            UiMessage::DeleteModel(model_id) => {
+                self.pending_confirm = None;
+                self.remove_model(model_id);
+            }
             other => return self.handle_capability_or_lifecycle_message(other),
         }
         true

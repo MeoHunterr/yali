@@ -36,7 +36,7 @@ pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMess
     #[cfg(target_os = "linux")]
     tokio::task::spawn_blocking(crate::linux_desktop::ensure_xdg_integration);
 
-    let (cmd_tx, mut cmd_rx) = mpsc::channel(256);
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
     let shutdown_done = Arc::new(Notify::new());
     spawn_os_signal_handler(cmd_tx.clone(), Arc::clone(&shutdown_done));
 
@@ -74,7 +74,10 @@ pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMess
         .await;
 }
 
-fn spawn_os_signal_handler(cmd_tx: mpsc::Sender<CoordinatorCommand>, shutdown_done: Arc<Notify>) {
+fn spawn_os_signal_handler(
+    cmd_tx: mpsc::UnboundedSender<CoordinatorCommand>,
+    shutdown_done: Arc<Notify>,
+) {
     tokio::spawn(async move {
         if !wait_for_os_shutdown_signal().await {
             return;
@@ -87,7 +90,7 @@ fn spawn_os_signal_handler(cmd_tx: mpsc::Sender<CoordinatorCommand>, shutdown_do
 }
 
 pub(crate) async fn trigger_graceful_shutdown(
-    cmd_tx: &mpsc::Sender<CoordinatorCommand>,
+    cmd_tx: &mpsc::UnboundedSender<CoordinatorCommand>,
     shutdown_done: &Notify,
     wait_timeout: Duration,
 ) {
@@ -96,11 +99,7 @@ pub(crate) async fn trigger_graceful_shutdown(
     let notified = shutdown_done.notified();
     tokio::pin!(notified);
     notified.as_mut().enable();
-    if cmd_tx
-        .send(CoordinatorCommand::ShutdownForExit)
-        .await
-        .is_ok()
-    {
+    if cmd_tx.send(CoordinatorCommand::ShutdownForExit).is_ok() {
         let _ = tokio::time::timeout(wait_timeout, notified).await;
     }
 }

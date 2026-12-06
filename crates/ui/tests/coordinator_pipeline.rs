@@ -215,7 +215,11 @@ async fn collect_until_terminal(
         let next = tokio::time::timeout(Duration::from_secs(2), handle.events_rx.next())
             .await?
             .ok_or_else(|| anyhow::anyhow!("coordinator event channel closed unexpectedly"))?;
-        if let UiMessage::Stream(ev) = next {
+        let stream_ev = match next {
+            UiMessage::Stream(ev) | UiMessage::StreamBatch { event: ev, .. } => Some(ev),
+            _ => None,
+        };
+        if let Some(ev) = stream_ev {
             let is_terminal = matches!(
                 ev,
                 StreamEvent::Completed { .. }
@@ -245,8 +249,7 @@ async fn dispatch_send(
             conversation_id: conv_id.clone(),
             model_id: model_id.to_owned(),
             content: content.to_owned(),
-        }))
-        .await?;
+        }))?;
     Ok(req_id)
 }
 
@@ -344,8 +347,7 @@ async fn multi_turn_history_and_cancel_generation_persist_cleanly() -> anyhow::R
         .cmd_tx
         .send(CoordinatorCommand::Core(AppCommand::CancelGeneration {
             request_id: cancel_req,
-        }))
-        .await?;
+        }))?;
 
     let turn2_events = collect_until_terminal(&mut coordinator).await?;
     let (_, partial_text) = concat_deltas(&turn2_events);

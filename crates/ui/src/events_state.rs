@@ -11,6 +11,7 @@ impl AppState {
             CoordinatorEvent::HardwareUpdated(profile) => {
                 self.server.sync_hardware_recommendation(Some(&profile));
                 self.hardware = Some(profile);
+                self.hub.rebuild_result_cache(self.hardware.as_ref());
             }
             CoordinatorEvent::ModelsUpdated {
                 models,
@@ -62,8 +63,6 @@ impl AppState {
                 self.show_notice(notice);
             }
             CoordinatorEvent::AttachmentLoaded(att) => {
-                self.studio.attach_path_input.clear();
-                self.studio.attach_bar_open = false;
                 if self.studio.pending_attachments.len() >= yali_core::MAX_ATTACHMENTS_PER_TURN {
                     self.show_error(format!(
                         "Maximum {} attachments per turn reached.",
@@ -91,6 +90,7 @@ impl AppState {
         self.models = snapshot.models;
         self.offload_plans = snapshot.offload_plans.into_iter().collect();
         self.hardware = snapshot.hardware;
+        self.hub.rebuild_result_cache(self.hardware.as_ref());
         self.hub.downloads = snapshot.downloads;
         self.hub.hf_token_configured = snapshot.hf_token.is_some();
         self.hf_token_input = snapshot.hf_token.unwrap_or_default();

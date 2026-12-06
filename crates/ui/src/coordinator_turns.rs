@@ -1,6 +1,6 @@
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
@@ -11,7 +11,9 @@ use crate::coordinator::CoordinatorWorker;
 use crate::coordinator_bootstrap::run_coordinator_task;
 use crate::message::UiMessage;
 
-const MAX_COALESCED_DELTAS: usize = 8;
+const MAX_COALESCED_DELTAS: u32 = 64;
+const MAX_COALESCED_BYTES: usize = 16 * 1024;
+const COALESCE_WINDOW: Duration = Duration::from_millis(14);
 
 pub(crate) struct SubscriptionStream {
     rx: futures_mpsc::Receiver<UiMessage>,
@@ -78,19 +80,19 @@ impl InFlightTurn {
         }
     }
 
-    fn record_token(&mut self, delta: &str) {
+    fn record_token_batch(&mut self, delta: &str, count: u32) {
         if !delta.is_empty() {
             self.content.push_str(delta);
-            self.delta_chunks = self.delta_chunks.saturating_add(1);
+            self.delta_chunks = self.delta_chunks.saturating_add(count.max(1));
         }
     }
 
-    fn record_reasoning(&mut self, delta: &str) {
+    fn record_reasoning_batch(&mut self, delta: &str, count: u32) {
         if !delta.is_empty() {
             self.reasoning_content
                 .get_or_insert_with(String::new)
                 .push_str(delta);
-            self.delta_chunks = self.delta_chunks.saturating_add(1);
+            self.delta_chunks = self.delta_chunks.saturating_add(count.max(1));
         }
     }
 
@@ -135,55 +137,64 @@ impl CoordinatorWorker {
         rx: &mut mpsc::Receiver<StreamEvent>,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) {
-        let mut pending = first;
-        // Drain only already-queued chunks in a small batch so live tokens render per frame
-        // without starving cancellation or UI events.
-        for _ in 0..MAX_COALESCED_DELTAS {
-            let Ok(next) = rx.try_recv() else {
-                break;
-            };
-            match (&mut pending, next) {
-                (
-                    StreamEvent::TokenDelta {
-                        request_id: r1,
-                        delta: d1,
-                    },
-                    StreamEvent::TokenDelta {
-                        request_id: r2,
-                        delta: d2,
-                    },
-                ) if *r1 == r2 => d1.push_str(&d2),
-                (
-                    StreamEvent::ReasoningDelta {
-                        request_id: r1,
-                        delta: d1,
-                    },
-                    StreamEvent::ReasoningDelta {
-                        request_id: r2,
-                        delta: d2,
-                    },
-                ) if *r1 == r2 => d1.push_str(&d2),
-                (_, other) => {
-                    self.observe_stream_event(&pending).await;
-                    let _ = output.send(UiMessage::Stream(pending)).await;
-                    pending = other;
-                }
-            }
+        if !is_delta_event(&first) {
+            self.emit_stream_batch(first, 1, output).await;
+            return;
         }
-        self.observe_stream_event(&pending).await;
-        let _ = output.send(UiMessage::Stream(pending)).await;
+        let mut pending = first;
+        let mut delta_count: u32 = 1;
+        let deadline = tokio::time::Instant::now() + COALESCE_WINDOW;
+
+        // Frame-pace rapid token chunks (~70 Hz max) while carrying the exact merged count so
+        // live tok/s stays accurate and non-delta events flush immediately.
+        while delta_count < MAX_COALESCED_DELTAS && delta_byte_len(&pending) < MAX_COALESCED_BYTES {
+            let next = match rx.try_recv() {
+                Ok(ev) => ev,
+                Err(_) => match tokio::time::timeout_at(deadline, rx.recv()).await {
+                    Ok(Some(ev)) => ev,
+                    _ => break,
+                },
+            };
+            if merge_delta(&mut pending, &next) {
+                delta_count = delta_count.saturating_add(1);
+                continue;
+            }
+            self.emit_stream_batch(pending, delta_count, output).await;
+            if !is_delta_event(&next) {
+                self.emit_stream_batch(next, 1, output).await;
+                return;
+            }
+            pending = next;
+            delta_count = 1;
+        }
+        self.emit_stream_batch(pending, delta_count, output).await;
     }
 
-    async fn observe_stream_event(&mut self, event: &StreamEvent) {
+    async fn emit_stream_batch(
+        &mut self,
+        event: StreamEvent,
+        delta_count: u32,
+        output: &mut futures_mpsc::Sender<UiMessage>,
+    ) {
+        self.observe_stream_event(&event, delta_count).await;
+        let msg = if delta_count > 1 {
+            UiMessage::StreamBatch { event, delta_count }
+        } else {
+            UiMessage::Stream(event)
+        };
+        let _ = output.send(msg).await;
+    }
+
+    async fn observe_stream_event(&mut self, event: &StreamEvent, delta_count: u32) {
         match event {
             StreamEvent::TokenDelta { request_id, delta } => {
                 if let Some(turn) = self.in_flight_turns.get_mut(request_id) {
-                    turn.record_token(delta);
+                    turn.record_token_batch(delta, delta_count);
                 }
             }
             StreamEvent::ReasoningDelta { request_id, delta } => {
                 if let Some(turn) = self.in_flight_turns.get_mut(request_id) {
-                    turn.record_reasoning(delta);
+                    turn.record_reasoning_batch(delta, delta_count);
                 }
             }
             StreamEvent::UsageStats { request_id, stats } => {
@@ -208,5 +219,53 @@ impl CoordinatorWorker {
                 }
             }
         }
+    }
+}
+
+const fn is_delta_event(event: &StreamEvent) -> bool {
+    matches!(
+        event,
+        StreamEvent::TokenDelta { .. } | StreamEvent::ReasoningDelta { .. }
+    )
+}
+
+fn delta_byte_len(event: &StreamEvent) -> usize {
+    match event {
+        StreamEvent::TokenDelta { delta, .. } | StreamEvent::ReasoningDelta { delta, .. } => {
+            delta.len()
+        }
+        _ => 0,
+    }
+}
+
+fn merge_delta(target: &mut StreamEvent, incoming: &StreamEvent) -> bool {
+    match (target, incoming) {
+        (
+            StreamEvent::TokenDelta {
+                request_id: r1,
+                delta: d1,
+            },
+            StreamEvent::TokenDelta {
+                request_id: r2,
+                delta: d2,
+            },
+        ) if *r1 == *r2 => {
+            d1.push_str(d2);
+            true
+        }
+        (
+            StreamEvent::ReasoningDelta {
+                request_id: r1,
+                delta: d1,
+            },
+            StreamEvent::ReasoningDelta {
+                request_id: r2,
+                delta: d2,
+            },
+        ) if *r1 == *r2 => {
+            d1.push_str(d2);
+            true
+        }
+        _ => false,
     }
 }

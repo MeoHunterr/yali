@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
+use iced::widget::text_editor;
 use tokio::sync::mpsc;
 use yali_core::{
-    AppCommand, BackendKind, ContextLevel, ExportFormat, ImageAttachment, ModelDescriptor,
-    PendingAttachment, Role, SamplingProfile, StreamEvent, SystemPromptPreset, TextAttachment,
+    AppCommand, BackendKind, ContextLevel, ExportFormat, ModelDescriptor, SamplingProfile,
+    StreamEvent, SystemPromptPreset,
 };
 
 use crate::message::{
@@ -10,7 +13,7 @@ use crate::message::{
 };
 use crate::state::AppState;
 
-fn sample_models() -> Vec<ModelDescriptor> {
+pub(crate) fn sample_models() -> Vec<ModelDescriptor> {
     vec![
         ModelDescriptor {
             id: "coder-text".to_owned(),
@@ -35,8 +38,8 @@ fn sample_models() -> Vec<ModelDescriptor> {
     ]
 }
 
-fn studio_boot() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
-    let (tx, rx) = mpsc::channel(64);
+pub(crate) fn studio_boot() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>) {
+    let (tx, rx) = mpsc::unbounded_channel();
     let mut state = AppState::with_command_channel(tx);
     let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
         Box::new(BootstrapSnapshot {
@@ -59,9 +62,9 @@ fn studio_boot() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
     (state, rx)
 }
 
-fn finish_active_turn(
+pub(crate) fn finish_active_turn(
     state: &mut AppState,
-    rx: &mut mpsc::Receiver<CoordinatorCommand>,
+    rx: &mut mpsc::UnboundedReceiver<CoordinatorCommand>,
     reply: &str,
 ) -> anyhow::Result<CoordinatorCommand> {
     let mut found = None;
@@ -88,7 +91,7 @@ fn finish_active_turn(
 }
 
 #[test]
-fn turn_actions_edit_regenerate_fork_copy_and_export() -> anyhow::Result<()> {
+fn turn_actions_edit_multiline_regenerate_fork_copy_and_export() -> anyhow::Result<()> {
     let (mut state, mut rx) = studio_boot();
 
     state.set_prompt_text("First question");
@@ -101,10 +104,7 @@ fn turn_actions_edit_regenerate_fork_copy_and_export() -> anyhow::Result<()> {
     assert_eq!(state.active_entries.len(), 4);
 
     let first_asst_id = state.active_entries[1].message.id.clone();
-    let _ = state.update(UiMessage::CopyMessage {
-        message_id: first_asst_id.clone(),
-        content: "First answer".to_owned(),
-    });
+    let _ = state.update(UiMessage::CopyMessage(first_asst_id.clone()));
     assert_eq!(
         state.studio.last_copied_message_id,
         Some(first_asst_id.clone())
@@ -149,9 +149,10 @@ fn turn_actions_edit_regenerate_fork_copy_and_export() -> anyhow::Result<()> {
 
     let first_user_id = state.active_entries[0].message.id.clone();
     let _ = state.update(UiMessage::BeginEditMessage(first_user_id));
-    let _ = state.update(UiMessage::EditDraftChanged(
-        "Edited first question".to_owned(),
-    ));
+    let _ = state.update(UiMessage::EditDraftAction(text_editor::Action::SelectAll));
+    let _ = state.update(UiMessage::EditDraftAction(text_editor::Action::Edit(
+        text_editor::Edit::Paste(Arc::new("Line 1\nLine 2".into())),
+    )));
     let _ = state.update(UiMessage::ConfirmEditAndRegenerate);
     let edit_cmd = finish_active_turn(&mut state, &mut rx, "Fresh branch answer")?;
     assert!(matches!(
@@ -162,10 +163,7 @@ fn turn_actions_edit_regenerate_fork_copy_and_export() -> anyhow::Result<()> {
         }
     ));
     assert_eq!(state.active_entries.len(), 2);
-    assert_eq!(
-        state.active_entries[0].message.content,
-        "Edited first question"
-    );
+    assert_eq!(state.active_entries[0].message.content, "Line 1\nLine 2");
     assert_eq!(
         state.active_entries[1].message.content,
         "Fresh branch answer"
@@ -191,7 +189,7 @@ fn turn_actions_edit_regenerate_fork_copy_and_export() -> anyhow::Result<()> {
 }
 
 #[test]
-fn presets_sampling_profiles_and_live_context_meter_transitions() -> anyhow::Result<()> {
+fn presets_sampling_sliders_commit_on_release_and_context_meter() -> anyhow::Result<()> {
     let (mut state, mut rx) = studio_boot();
     let _ = state.update(UiMessage::NewChat);
     while rx.try_recv().is_ok() {}
@@ -217,8 +215,22 @@ fn presets_sampling_profiles_and_live_context_meter_transitions() -> anyhow::Res
     ));
 
     let _ = state.update(UiMessage::TemperatureChanged(0.42));
+    let _ = state.update(UiMessage::TopPChanged(0.88));
     let _ = state.update(UiMessage::MinPChanged(0.08));
     let _ = state.update(UiMessage::RepeatPenaltyChanged(1.15));
+    let _ = state.update(UiMessage::CtxSizeSliderChanged(4096));
+    assert!(
+        rx.try_recv().is_err(),
+        "dragging sliders must NOT storm SQLite before release"
+    );
+
+    let _ = state.update(UiMessage::CommitGenerationParams);
+    assert!(matches!(
+        rx.try_recv()?,
+        CoordinatorCommand::Core(AppCommand::UpdateGenerationParams { params, .. })
+            if (params.temperature - 0.42).abs() < 1e-4 && params.context_length == 4096
+    ));
+
     let _ = state.update(UiMessage::SeedInputChanged("99".to_owned()));
     let _ = state.update(UiMessage::MaxTokensInputChanged("512".to_owned()));
     let _ = state.update(UiMessage::CtxSizeInputChanged("256".to_owned()));
@@ -248,6 +260,15 @@ fn presets_sampling_profiles_and_live_context_meter_transitions() -> anyhow::Res
     );
 
     let _ = state.update(UiMessage::SelectPromptPreset(PromptPresetChoice::None));
+    let _ = state.update(UiMessage::SystemPromptAction(text_editor::Action::Edit(
+        text_editor::Edit::Paste(Arc::new("Rule 1\nRule 2".into())),
+    )));
+    assert_eq!(
+        state.active_params().system_prompt.as_deref(),
+        Some("Rule 1\nRule 2")
+    );
+
+    let _ = state.update(UiMessage::SelectPromptPreset(PromptPresetChoice::None));
     state.set_prompt_text("short");
     assert_eq!(state.context_meter().level, ContextLevel::Normal);
 
@@ -256,116 +277,5 @@ fn presets_sampling_profiles_and_live_context_meter_transitions() -> anyhow::Res
 
     state.set_prompt_text(&"a".repeat(1000));
     assert_eq!(state.context_meter().level, ContextLevel::Critical);
-    Ok(())
-}
-
-#[test]
-fn code_snippet_and_vision_image_attachments_flow() -> anyhow::Result<()> {
-    let (mut state, mut rx) = studio_boot();
-
-    let _ = state.update(UiMessage::ToggleAttachBar);
-    let _ = state.update(UiMessage::AttachPathChanged("/tmp/diagram.png".to_owned()));
-    let _ = state.update(UiMessage::RequestAttachFile);
-    assert!(
-        state
-            .toast_for_active_view()
-            .is_some_and(|t| t.message.contains("Vision"))
-    );
-
-    let code_att = PendingAttachment::Text(TextAttachment::from_utf8(
-        "engine.rs",
-        "pub fn tick() {}\n",
-    )?);
-    let temp_att = PendingAttachment::Text(TextAttachment::from_utf8("drop_me.txt", "temp")?);
-    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::AttachmentLoaded(
-        code_att,
-    )));
-    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::AttachmentLoaded(
-        temp_att,
-    )));
-    assert_eq!(state.studio.pending_attachments.len(), 2);
-    let _ = state.update(UiMessage::RemoveAttachment(1));
-    assert_eq!(state.studio.pending_attachments.len(), 1);
-
-    state.set_prompt_text("Audit this module");
-    let _ = state.update(UiMessage::SubmitPrompt);
-    let cmd = finish_active_turn(&mut state, &mut rx, "Looks clean.")?;
-    if let CoordinatorCommand::StartChatStream { request, .. } = cmd {
-        assert_eq!(request.messages[0].role, Role::User);
-        assert!(
-            request.messages[0]
-                .content
-                .contains("### File: `engine.rs`")
-        );
-        assert!(
-            request.messages[0]
-                .content
-                .contains("```rust\npub fn tick() {}")
-        );
-        assert!(request.messages[0].images.is_empty());
-    } else {
-        anyhow::bail!("expected StartChatStream");
-    }
-
-    let _ = state.update(UiMessage::UseModelInChat("vl-local".to_owned()));
-    while rx.try_recv().is_ok() {}
-    assert!(state.active_model_supports_vision());
-
-    let img_att =
-        PendingAttachment::Image(ImageAttachment::from_bytes("frame.webp", b"RIFF1234WEBP")?);
-    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::AttachmentLoaded(
-        img_att,
-    )));
-    state.set_prompt_text("What is in this frame?");
-    let _ = state.update(UiMessage::SubmitPrompt);
-    let vl_cmd = finish_active_turn(&mut state, &mut rx, "A render graph.")?;
-    if let CoordinatorCommand::StartChatStream { request, .. } = vl_cmd {
-        let last_user = request
-            .messages
-            .last()
-            .ok_or_else(|| anyhow::anyhow!("missing user message"))?;
-        assert_eq!(last_user.images.len(), 1);
-        assert_eq!(last_user.images[0].mime_type, "image/webp");
-    } else {
-        anyhow::bail!("expected StartChatStream");
-    }
-
-    let _ = state.update(UiMessage::SetVisionEnabled(false));
-    assert!(!state.active_vision_enabled());
-    let _ = state.update(UiMessage::AttachPathChanged("/tmp/blocked.png".to_owned()));
-    let _ = state.update(UiMessage::RequestAttachFile);
-    assert!(
-        state
-            .toast_for_active_view()
-            .is_some_and(|t| t.message.contains("Vision is turned OFF"))
-    );
-
-    let _ = state.update(UiMessage::SetThinkingEnabled(true));
-    assert!(state.active_params().thinking_enabled);
-    let _ = state.update(UiMessage::ToggleModelReasoning {
-        model_id: "coder-text".to_owned(),
-        enabled: true,
-    });
-    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::PathPicked {
-        target: crate::message::FilePickerTarget::ModelMmproj {
-            model_id: "coder-text".to_owned(),
-        },
-        path: "/models/mmproj-coder.gguf".to_owned(),
-    }));
-    let coder = state
-        .models
-        .iter()
-        .find(|m| m.id == "coder-text")
-        .ok_or_else(|| anyhow::anyhow!("missing coder-text"))?;
-    assert!(coder.supports_reasoning);
-    assert!(coder.is_vision_capable());
-    let _ = state.update(UiMessage::ClearModelMmproj("coder-text".to_owned()));
-    let cleared = state
-        .models
-        .iter()
-        .find(|m| m.id == "coder-text")
-        .ok_or_else(|| anyhow::anyhow!("missing coder-text"))?;
-    assert_eq!(cleared.mmproj_path, None);
-    assert!(!cleared.supports_vision);
     Ok(())
 }

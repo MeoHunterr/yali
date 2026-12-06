@@ -5,12 +5,12 @@ use crate::message::{ActiveView, CoordinatorCommand, CoordinatorEvent, ToastKind
 use crate::state::AppState;
 use crate::views;
 
-fn boot() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
-    let (tx, rx) = mpsc::channel(64);
+fn boot() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>) {
+    let (tx, rx) = mpsc::unbounded_channel();
     (AppState::with_command_channel(tx), rx)
 }
 
-fn theme_commands(rx: &mut mpsc::Receiver<CoordinatorCommand>) -> Vec<ThemeMode> {
+fn theme_commands(rx: &mut mpsc::UnboundedReceiver<CoordinatorCommand>) -> Vec<ThemeMode> {
     let mut out = Vec::new();
     while let Ok(cmd) = rx.try_recv() {
         if let CoordinatorCommand::Core(AppCommand::SetThemeMode { mode }) = cmd {

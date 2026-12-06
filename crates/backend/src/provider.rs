@@ -174,24 +174,18 @@ impl UnifiedInferenceProvider {
         cancel: CancellationToken,
     ) -> Result<(), CoreError> {
         let request_id = request.request_id;
-        if let Err(err) = request.validate() {
-            let _ = sink
-                .send(StreamEvent::Failed {
-                    request_id,
-                    error: err.clone(),
-                })
-                .await;
-            return Err(err);
-        }
-
-        if request.params.vision_enabled
-            && request.messages.iter().any(|m| !m.images.is_empty())
-            && !request.model.is_vision_capable()
-        {
-            let err = CoreError::Validation(
-                "Image attachments are not supported by this model (requires Vision support and a companion vision mmproj)."
-                    .to_owned(),
-            );
+        let validation_err = request.validate().err().or_else(|| {
+            (request.params.vision_enabled
+                && request.messages.iter().any(|m| !m.images.is_empty())
+                && !request.model.is_vision_capable())
+            .then(|| {
+                CoreError::Validation(
+                    "Image attachments are not supported by this model (requires Vision support and a companion vision mmproj)."
+                        .to_owned(),
+                )
+            })
+        });
+        if let Some(err) = validation_err {
             let _ = sink
                 .send(StreamEvent::Failed {
                     request_id,
@@ -203,23 +197,17 @@ impl UnifiedInferenceProvider {
 
         match request.model.backend {
             BackendKind::LlamaServerLocal => self.stream_local_llama(request, sink, cancel).await,
-            BackendKind::Ollama => {
-                let endpoint = resolve_endpoint(&request.model.location, &self.ollama);
+            BackendKind::Ollama | BackendKind::OpenAiCompatible => {
+                let kind = request.model.backend;
+                let fallback = if kind == BackendKind::Ollama {
+                    &self.ollama
+                } else {
+                    &self.openai_compatible
+                };
+                let endpoint = resolve_endpoint(&request.model.location, fallback);
                 self.http
                     .stream_chat(
-                        BackendKind::Ollama,
-                        &endpoint,
-                        request,
-                        sink.as_ref(),
-                        CancelSignal::from_token(cancel),
-                    )
-                    .await
-            }
-            BackendKind::OpenAiCompatible => {
-                let endpoint = resolve_endpoint(&request.model.location, &self.openai_compatible);
-                self.http
-                    .stream_chat(
-                        BackendKind::OpenAiCompatible,
+                        kind,
                         &endpoint,
                         request,
                         sink.as_ref(),

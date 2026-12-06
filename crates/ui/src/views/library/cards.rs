@@ -6,12 +6,12 @@ use yali_core::{BackendKind, GgufMetadata, ModelDescriptor, OffloadPlan};
 
 use crate::icons::{Icon, icon};
 use crate::layout_state::model_badge;
-use crate::message::{FilePickerTarget, UiMessage, format_bytes_gib};
+use crate::message::{FilePickerTarget, PendingConfirm, UiMessage, format_bytes_gib};
 use crate::state::AppState;
 use crate::theme;
 use crate::views::widgets::{
-    Tone, card, count_pill, empty_state, hairline_h, icon_button, icon_label_button, icon_tag,
-    single_line, split_row, tag, text_button, wrapped,
+    Tone, card, count_pill, elide_middle, empty_state, hairline_h, icon_button, icon_label_button,
+    icon_tag, single_line, split_row, tag, text_button, wrapped,
 };
 
 pub(crate) fn installed_models(state: &AppState) -> Element<'_, UiMessage> {
@@ -102,7 +102,7 @@ fn mmproj_picker_controls(model: &ModelDescriptor) -> Element<'_, UiMessage> {
         .and_then(|p| Path::new(p).file_name().and_then(|n| n.to_str()))
         .map_or_else(
             || "mmproj: none".to_owned(),
-            |name| format!("mmproj: {name}"),
+            |name| format!("mmproj: {}", elide_middle(name, 26)),
         );
     let mut controls = row![
         single_line(mmproj_label)
@@ -162,6 +162,30 @@ fn model_header<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<
     ]
     .spacing(6);
 
+    let controls = model_header_controls(state, model, is_active);
+    split_row(info, controls)
+}
+
+fn model_header_controls<'a>(
+    state: &'a AppState,
+    model: &'a ModelDescriptor,
+    is_active: bool,
+) -> Element<'a, UiMessage> {
+    let confirming_delete =
+        state.pending_confirm.as_ref() == Some(&PendingConfirm::DeleteModel(model.id.clone()));
+    if confirming_delete {
+        return row![
+            text_button(
+                "Confirm?",
+                Tone::Danger,
+                Some(UiMessage::DeleteModel(model.id.clone())),
+            ),
+            text_button("Cancel", Tone::Ghost, Some(UiMessage::CancelConfirm)),
+        ]
+        .spacing(4)
+        .align_y(Center)
+        .into();
+    }
     let (btn_icon, btn_label, btn_msg) = if is_active {
         (Icon::Eject, "Eject", UiMessage::EjectModel)
     } else {
@@ -171,17 +195,19 @@ fn model_header<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<
             UiMessage::UseModelInChat(model.id.clone()),
         )
     };
-    let controls = row![
+    row![
         icon_label_button(btn_icon, btn_label, Tone::Subtle, Some(btn_msg)),
         icon_button(
             Icon::Trash,
             "Remove model",
-            Some(UiMessage::DeleteModel(model.id.clone())),
+            Some(UiMessage::RequestConfirm(PendingConfirm::DeleteModel(
+                model.id.clone()
+            ))),
         )
     ]
     .spacing(4)
-    .align_y(Center);
-    split_row(info, controls)
+    .align_y(Center)
+    .into()
 }
 
 fn offload_controls<'a>(

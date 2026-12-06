@@ -31,8 +31,8 @@ fn sample_hw_8g() -> HardwareProfile {
     }
 }
 
-fn booted_hub_state() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
-    let (tx, rx) = mpsc::channel(64);
+fn booted_hub_state() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>) {
+    let (tx, rx) = mpsc::unbounded_channel();
     let mut state = AppState::with_command_channel(tx);
     let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
         Box::new(BootstrapSnapshot {

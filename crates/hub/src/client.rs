@@ -229,67 +229,34 @@ impl HubClient {
         let primary_limit = limit.clamp(16, 48);
         let secondary_limit = (limit / 2).clamp(8, 24);
         let family_limit = 12_u32;
-        match sort {
-            HubSortOrder::Trending => {
-                let (trending_res, recent_res, downloads_res, qwen_res, gemma_res, llama_res) = tokio::join!(
-                    self.fetch_search_page(None, HubSortOrder::Trending, primary_limit),
-                    self.fetch_search_page(None, HubSortOrder::RecentlyUpdated, secondary_limit),
-                    self.fetch_search_page(None, HubSortOrder::MostDownloads, secondary_limit),
-                    self.fetch_search_page(
-                        Some("Qwen3"),
-                        HubSortOrder::MostDownloads,
-                        family_limit
-                    ),
-                    self.fetch_search_page(
-                        Some("gemma-3"),
-                        HubSortOrder::MostDownloads,
-                        family_limit
-                    ),
-                    self.fetch_search_page(
-                        Some("Llama-3"),
-                        HubSortOrder::MostDownloads,
-                        family_limit
-                    ),
-                );
-                let mut combined = trending_res?;
-                for mut batch in [recent_res, downloads_res, qwen_res, gemma_res, llama_res]
-                    .into_iter()
-                    .flatten()
-                {
-                    combined.append(&mut batch);
+        let secondary_sort = if sort == HubSortOrder::Trending {
+            HubSortOrder::RecentlyUpdated
+        } else {
+            HubSortOrder::Trending
+        };
+        let (primary_res, secondary_res, downloads_res, qwen_res, gemma_res, llama_res) = tokio::join!(
+            self.fetch_search_page(None, sort, primary_limit),
+            self.fetch_search_page(None, secondary_sort, secondary_limit),
+            async {
+                if sort == HubSortOrder::Trending {
+                    self.fetch_search_page(None, HubSortOrder::MostDownloads, secondary_limit)
+                        .await
+                } else {
+                    Ok(Vec::new())
                 }
-                Ok(combined)
-            }
-            other => {
-                let (primary_res, trending_res, qwen_res, gemma_res, llama_res) = tokio::join!(
-                    self.fetch_search_page(None, other, primary_limit),
-                    self.fetch_search_page(None, HubSortOrder::Trending, secondary_limit),
-                    self.fetch_search_page(
-                        Some("Qwen3"),
-                        HubSortOrder::MostDownloads,
-                        family_limit
-                    ),
-                    self.fetch_search_page(
-                        Some("gemma-3"),
-                        HubSortOrder::MostDownloads,
-                        family_limit
-                    ),
-                    self.fetch_search_page(
-                        Some("Llama-3"),
-                        HubSortOrder::MostDownloads,
-                        family_limit
-                    ),
-                );
-                let mut combined = primary_res?;
-                for mut batch in [trending_res, qwen_res, gemma_res, llama_res]
-                    .into_iter()
-                    .flatten()
-                {
-                    combined.append(&mut batch);
-                }
-                Ok(combined)
-            }
+            },
+            self.fetch_search_page(Some("Qwen3"), HubSortOrder::MostDownloads, family_limit),
+            self.fetch_search_page(Some("gemma-3"), HubSortOrder::MostDownloads, family_limit),
+            self.fetch_search_page(Some("Llama-3"), HubSortOrder::MostDownloads, family_limit),
+        );
+        let mut combined = primary_res?;
+        for mut batch in [secondary_res, downloads_res, qwen_res, gemma_res, llama_res]
+            .into_iter()
+            .flatten()
+        {
+            combined.append(&mut batch);
         }
+        Ok(combined)
     }
 
     async fn fetch_staff_picks(

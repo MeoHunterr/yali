@@ -1,20 +1,31 @@
-use iced::widget::{column, container, progress_bar, row, scrollable, text};
-use iced::{Center, Color, Element, Fill, Font};
+use iced::widget::{
+    Space, column, container, mouse_area, opaque, progress_bar, row, scrollable, text,
+};
+use iced::{Alignment, Center, Color, Element, Fill, Font, Length, Padding};
 use yali_core::{DownloadJob, DownloadState};
 
 use crate::icons::Icon;
-use crate::message::{ActiveView, LibraryTab, UiMessage};
+use crate::message::{ActiveView, LibraryTab, PendingConfirm, UiMessage};
 use crate::state::AppState;
 use crate::theme;
 use crate::views::hub::{format_eta, format_size_gb, format_speed_mbps};
 use crate::views::widgets::{
-    Tone, card, count_pill, empty_state, hairline_h, icon_button, icon_label_button, single_line,
-    split_row, tag, wrapped,
+    TOP_BAR_HEIGHT, Tone, count_pill, empty_state, hairline_h, icon_button, icon_label_button,
+    single_line, split_row, tag, text_button, wrapped,
 };
 
-const DRAWER_LIST_HEIGHT: f32 = 190.0;
+const DRAWER_LIST_HEIGHT: f32 = 240.0;
+const POPOVER_WIDTH: f32 = 520.0;
 
-pub fn drawer_view(state: &AppState) -> Element<'_, UiMessage> {
+pub fn backdrop<'a>() -> Element<'a, UiMessage> {
+    opaque(
+        mouse_area(Space::new().width(Fill).height(Fill))
+            .on_press(UiMessage::CloseDownloadDrawer)
+            .on_scroll(|_| UiMessage::Ignore),
+    )
+}
+
+pub fn popover_view(state: &AppState) -> Element<'_, UiMessage> {
     let active = state.hub.active_download_count();
     let trailing = row![
         count_pill(format!(
@@ -30,16 +41,35 @@ pub fn drawer_view(state: &AppState) -> Element<'_, UiMessage> {
         icon_button(
             Icon::XClose,
             "Hide downloads",
-            Some(UiMessage::ToggleDownloadDrawer)
+            Some(UiMessage::CloseDownloadDrawer),
         ),
     ]
     .spacing(theme::SPACE_SM)
     .align_y(Center);
-    card(
-        "Downloads",
-        Some(trailing.into()),
-        jobs_list(state, Some(DRAWER_LIST_HEIGHT)),
-    )
+
+    let header = split_row(
+        single_line("Downloads").size(13.5).font(theme::SEMIBOLD),
+        trailing,
+    );
+    let panel = opaque(
+        container(
+            column![header, jobs_list(state, Some(DRAWER_LIST_HEIGHT))].spacing(theme::SPACE_MD),
+        )
+        .width(Length::Fixed(POPOVER_WIDTH))
+        .padding(theme::SPACE_LG)
+        .style(theme::popover),
+    );
+
+    container(panel)
+        .width(Fill)
+        .align_x(Alignment::End)
+        .padding(Padding {
+            top: TOP_BAR_HEIGHT + 8.0,
+            right: theme::SPACE_XL,
+            bottom: 0.0,
+            left: theme::SPACE_XL,
+        })
+        .into()
 }
 
 pub fn jobs_list(state: &AppState, max_height: Option<f32>) -> Element<'_, UiMessage> {
@@ -80,7 +110,9 @@ pub fn jobs_list(state: &AppState, max_height: Option<f32>) -> Element<'_, UiMes
         }
         let model_id = format!("{}:{}", job.repo_id, job.quant_label);
         let installed = state.models.iter().any(|m| m.id == model_id);
-        rows = rows.push(download_row(job, installed));
+        let confirming =
+            state.pending_confirm.as_ref() == Some(&PendingConfirm::CancelDownload(job.id.clone()));
+        rows = rows.push(download_row(job, installed, confirming));
     }
     match max_height {
         Some(limit) => container(scrollable(rows).style(theme::studio_scrollable))
@@ -90,7 +122,11 @@ pub fn jobs_list(state: &AppState, max_height: Option<f32>) -> Element<'_, UiMes
     }
 }
 
-fn download_row(job: &DownloadJob, installed: bool) -> Element<'_, UiMessage> {
+fn download_row(
+    job: &DownloadJob,
+    installed: bool,
+    confirming_cancel: bool,
+) -> Element<'_, UiMessage> {
     let pal = theme::p();
     let (state_label, state_color) = download_state_style(job.state);
     let pct = if job.total_bytes == 0 {
@@ -108,7 +144,7 @@ fn download_row(job: &DownloadJob, installed: bool) -> Element<'_, UiMessage> {
     .align_y(Center);
 
     let mut content = column![
-        split_row(info, job_actions(job, installed)),
+        split_row(info, job_actions(job, installed, confirming_cancel)),
         progress_bar(0.0..=100.0, pct)
             .length(Fill)
             .girth(4)
@@ -126,11 +162,34 @@ fn download_row(job: &DownloadJob, installed: bool) -> Element<'_, UiMessage> {
     container(content).padding([10, 0]).into()
 }
 
-fn job_actions(job: &DownloadJob, installed: bool) -> Element<'_, UiMessage> {
+fn confirm_cancel_actions(id: yali_core::DownloadId) -> Element<'static, UiMessage> {
+    row![
+        text_button(
+            "Confirm?",
+            Tone::Danger,
+            Some(UiMessage::CancelDownload(id))
+        ),
+        text_button("Cancel", Tone::Ghost, Some(UiMessage::CancelConfirm)),
+    ]
+    .spacing(4)
+    .align_y(Center)
+    .into()
+}
+
+fn job_actions(
+    job: &DownloadJob,
+    installed: bool,
+    confirming_cancel: bool,
+) -> Element<'_, UiMessage> {
+    if confirming_cancel {
+        return confirm_cancel_actions(job.id.clone());
+    }
     let cancel = icon_button(
         Icon::XClose,
         "Cancel download",
-        Some(UiMessage::CancelDownload(job.id.clone())),
+        Some(UiMessage::RequestConfirm(PendingConfirm::CancelDownload(
+            job.id.clone(),
+        ))),
     );
     match job.state {
         DownloadState::Queued | DownloadState::Downloading => row![

@@ -1,5 +1,6 @@
 pub mod app_icon;
 pub mod brand_icons;
+pub mod chat_types;
 pub mod coordinator;
 mod coordinator_bootstrap;
 mod coordinator_export;
@@ -29,6 +30,7 @@ pub mod server_state;
 pub mod state;
 mod state_dispatch;
 mod stream_state;
+mod studio_sampling;
 pub mod studio_state;
 pub mod theme;
 mod transitions;
@@ -50,7 +52,11 @@ mod security_ui_tests;
 #[cfg(test)]
 mod server_state_tests;
 #[cfg(test)]
+mod state_settings_tests;
+#[cfg(test)]
 mod state_tests;
+#[cfg(test)]
+mod studio_attachment_tests;
 #[cfg(test)]
 mod studio_state_tests;
 #[cfg(test)]
@@ -82,6 +88,7 @@ pub fn run() -> anyhow::Result<()> {
 pub fn window_settings() -> iced::window::Settings {
     iced::window::Settings {
         size: iced::Size::new(1280.0, 820.0),
+        min_size: Some(iced::Size::new(980.0, 620.0)),
         position: iced::window::Position::Centered,
         exit_on_close_request: false,
         icon: app_icon::window_icon(),

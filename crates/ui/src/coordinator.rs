@@ -29,7 +29,7 @@ pub(crate) const SETTINGS_KEY: &str = "studio_settings";
 pub(crate) const OFFLOAD_KEY: &str = "offload_plans";
 
 pub struct CoordinatorHandle {
-    pub cmd_tx: mpsc::Sender<CoordinatorCommand>,
+    pub cmd_tx: mpsc::UnboundedSender<CoordinatorCommand>,
     pub events_rx: futures_mpsc::Receiver<UiMessage>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -39,7 +39,7 @@ impl CoordinatorHandle {
         repo: SqliteRepository,
         provider: Arc<dyn InferenceProvider>,
     ) -> Result<Self, CoreError> {
-        let (cmd_tx, mut cmd_rx) = mpsc::channel(256);
+        let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel();
         let (stream_tx, mut stream_rx) = mpsc::channel(512);
         let (hub_tx, mut hub_rx) = mpsc::channel(256);
         let (output_tx, events_rx) = futures_mpsc::channel(256);
@@ -204,7 +204,7 @@ impl CoordinatorWorker {
 
     pub(crate) async fn run_loop(
         &mut self,
-        cmd_rx: &mut mpsc::Receiver<CoordinatorCommand>,
+        cmd_rx: &mut mpsc::UnboundedReceiver<CoordinatorCommand>,
         stream_rx: &mut mpsc::Receiver<StreamEvent>,
         hub_rx: &mut mpsc::Receiver<CoordinatorEvent>,
         output: &mut futures_mpsc::Sender<UiMessage>,

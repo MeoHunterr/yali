@@ -75,8 +75,8 @@ fn sample_details() -> HubModelDetails {
     }
 }
 
-fn booted_state() -> (AppState, mpsc::Receiver<CoordinatorCommand>) {
-    let (tx, rx) = mpsc::channel(64);
+fn booted_state() -> (AppState, mpsc::UnboundedReceiver<CoordinatorCommand>) {
+    let (tx, rx) = mpsc::unbounded_channel();
     let mut state = AppState::with_command_channel(tx);
     let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
         Box::new(BootstrapSnapshot {
@@ -230,12 +230,9 @@ async fn coordinator_delete_model_removes_completed_download_from_sqlite() -> an
 
     let provider: Arc<dyn InferenceProvider> = Arc::new(NoopProvider);
     let handle = CoordinatorHandle::spawn_headless(repo.clone(), provider).await?;
-    handle
-        .cmd_tx
-        .send(CoordinatorCommand::DeleteModel {
-            model_id: model_id.clone(),
-        })
-        .await?;
+    handle.cmd_tx.send(CoordinatorCommand::DeleteModel {
+        model_id: model_id.clone(),
+    })?;
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
     assert!(repo.get_model(&model_id).await?.is_none());
