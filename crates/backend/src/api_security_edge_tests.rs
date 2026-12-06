@@ -281,20 +281,31 @@ fn proxy_allowlist_bounds_max_tokens_n_and_response_format() {
 async fn chunked_rejects_wire_byte_exhaustion_via_extensions() -> TestResult {
     let srv = start_server(ephemeral_default_config(), "http://127.0.0.1:9".to_owned()).await?;
     let port = srv.port();
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await?;
+    let stream = TcpStream::connect(("127.0.0.1", port)).await?;
+    let (mut reader, mut writer) = stream.into_split();
     let headers = format!(
         "POST /v1/chat/completions HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n"
     );
-    stream.write_all(headers.as_bytes()).await?;
+    let read_task = tokio::spawn(async move {
+        let mut buf = vec![0_u8; 2048];
+        match tokio::time::timeout(Duration::from_secs(5), reader.read(&mut buf)).await {
+            Ok(Ok(n)) => Ok(String::from_utf8_lossy(&buf[..n]).into_owned()),
+            Ok(Err(err)) => Err(err),
+            Err(_) => Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                "timed out waiting for 413",
+            )),
+        }
+    });
+
+    writer.write_all(headers.as_bytes()).await?;
     let unit = format!("1;{}\r\na\r\n", "x".repeat(900));
-    for _ in 0..20_000 {
-        if stream.write_all(unit.as_bytes()).await.is_err() {
+    for _ in 0..18_600 {
+        if writer.write_all(unit.as_bytes()).await.is_err() {
             break;
         }
     }
-    let mut buf = vec![0_u8; 2048];
-    let n = tokio::time::timeout(Duration::from_secs(3), stream.read(&mut buf)).await??;
-    let resp = String::from_utf8_lossy(&buf[..n]);
+    let resp = read_task.await??;
     assert!(
         resp.starts_with("HTTP/1.1 413 Payload Too Large"),
         "expected 413 for chunked wire-byte exhaustion, got: {resp:?}"

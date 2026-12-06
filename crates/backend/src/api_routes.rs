@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use yali_core::{ApiRequestLog, CoreError};
 
@@ -35,6 +36,7 @@ pub(crate) async fn handle_connection(mut socket: TcpStream, ctx: Arc<ServerCont
     let path = pending.headers.path.clone();
 
     let (status, model, tokens_per_second) = dispatch_request(&mut socket, &ctx, pending).await;
+    let _ = socket.shutdown().await;
     let latency_ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
     let _ = ctx.log_tx.try_send(ApiRequestLog {
         timestamp_unix_ms,
