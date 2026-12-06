@@ -49,11 +49,15 @@ mod client_tests;
 #[cfg(test)]
 mod downloader_integrity_tests;
 #[cfg(test)]
+mod downloader_reliability_tests;
+#[cfg(test)]
 mod downloader_tests;
 #[cfg(test)]
 mod engine_installer_tests;
 #[cfg(test)]
 mod engine_release_tests;
+#[cfg(test)]
+mod mock_fixtures;
 #[cfg(test)]
 mod mock_server;
 #[cfg(test)]

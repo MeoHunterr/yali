@@ -31,11 +31,18 @@ pub fn resolve_part_path(final_path: &Path) -> PathBuf {
     PathBuf::from(os)
 }
 
+pub fn resolve_etag_path(part_path: &Path) -> PathBuf {
+    let mut os = part_path.as_os_str().to_os_string();
+    os.push(".etag");
+    PathBuf::from(os)
+}
+
 pub(crate) async fn remove_part_files(job: &DownloadJob) {
     for file in &job.files {
         if let Ok(final_path) = resolve_final_path(&job.target_dir, &file.filename) {
             let part_path = resolve_part_path(&final_path);
-            let _ = tokio::fs::remove_file(part_path).await;
+            let _ = tokio::fs::remove_file(&part_path).await;
+            let _ = tokio::fs::remove_file(resolve_etag_path(&part_path)).await;
         }
     }
 }
@@ -59,6 +66,7 @@ pub(crate) fn verify_rename_and_register(
         if let Err(err) = verify_single_file(idx == 0, file, inspect_path, signal_rx) {
             if has_part && !matches!(err, CoreError::Cancelled) {
                 let _ = std::fs::remove_file(&part_path);
+                let _ = std::fs::remove_file(resolve_etag_path(&part_path));
             }
             return Err(err);
         }
@@ -67,6 +75,7 @@ pub(crate) fn verify_rename_and_register(
             let parsed = parse_gguf_file(inspect_path).inspect_err(|_| {
                 if has_part {
                     let _ = std::fs::remove_file(&part_path);
+                    let _ = std::fs::remove_file(resolve_etag_path(&part_path));
                 }
             })?;
             primary_gguf = Some(parsed);
@@ -283,6 +292,7 @@ fn rename_verified_parts(job: &DownloadJob) -> Result<(), CoreError> {
                 )));
             }
             std::fs::rename(&part_path, &final_path).map_err(HubError::Io)?;
+            let _ = std::fs::remove_file(resolve_etag_path(&part_path));
         }
     }
     Ok(())

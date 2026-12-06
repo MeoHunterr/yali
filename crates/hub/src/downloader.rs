@@ -11,7 +11,7 @@ use yali_core::{
 
 use crate::client::HubClient;
 use crate::error::HubError;
-use crate::verify::remove_part_files;
+use crate::verify::{remove_part_files, resolve_final_path};
 
 pub const DEFAULT_PROGRESS_INTERVAL: Duration = Duration::from_millis(125);
 const EVENT_CHANNEL_CAPACITY: usize = 256;
@@ -107,7 +107,7 @@ impl DownloadManager {
             for job in &mut jobs {
                 if matches!(
                     job.state,
-                    DownloadState::Downloading | DownloadState::Verifying
+                    DownloadState::Queued | DownloadState::Downloading | DownloadState::Verifying
                 ) {
                     job.state = DownloadState::Paused;
                     job.speed_bps = 0;
@@ -161,9 +161,68 @@ impl DownloadManager {
         job.error = None;
         job.updated_at_unix_ms = now_unix_ms().max(job.created_at_unix_ms);
 
-        self.save_and_emit(&job).await?;
+        {
+            let mut jobs = lock_or_recover(&self.jobs);
+            if let Some(existing) = jobs.values().find(|existing| {
+                !existing.state.is_terminal() && is_same_download_target(existing, &job)
+            }) {
+                return Err(CoreError::Validation(format!(
+                    "download already {} for {}:{}",
+                    existing.state, existing.repo_id, existing.quant_label
+                )));
+            }
+            jobs.insert(job.id.clone(), job.clone());
+        }
+
+        if let Err(err) = self.save_and_emit(&job).await {
+            lock_or_recover(&self.jobs).remove(&job.id);
+            return Err(err);
+        }
         self.spawn_worker(job.clone());
         Ok(job)
+    }
+
+    pub async fn clear_completed_for_model(
+        &self,
+        model_id: &str,
+        model_location: Option<&str>,
+    ) -> Result<Vec<DownloadId>, CoreError> {
+        let model_id_owned = model_id.to_owned();
+        let location_owned = model_location.map(str::to_owned);
+        let storage = Arc::clone(&self.storage);
+        let db_removed = tokio::task::spawn_blocking(move || {
+            let stored = storage.list_downloads()?;
+            let mut removed = Vec::new();
+            for job in stored {
+                if job.state == DownloadState::Completed
+                    && job_matches_model(&job, &model_id_owned, location_owned.as_deref())
+                {
+                    storage.delete_download(&job.id)?;
+                    removed.push(job.id);
+                }
+            }
+            Ok::<_, CoreError>(removed)
+        })
+        .await
+        .map_err(|e| HubError::TaskJoin(e.to_string()))??;
+
+        let mut jobs = lock_or_recover(&self.jobs);
+        let mut removed = db_removed;
+        let mem_ids: Vec<DownloadId> = jobs
+            .values()
+            .filter(|job| {
+                job.state == DownloadState::Completed
+                    && job_matches_model(job, model_id, model_location)
+            })
+            .map(|job| job.id.clone())
+            .collect();
+        for id in mem_ids {
+            jobs.remove(&id);
+            if !removed.contains(&id) {
+                removed.push(id);
+            }
+        }
+        Ok(removed)
     }
 
     pub async fn pause(&self, id: &DownloadId) -> Result<DownloadJob, CoreError> {
@@ -273,6 +332,31 @@ impl DownloadManager {
         let _ = self.events_tx.send(DownloadEvent::Updated(job.clone()));
         Ok(())
     }
+}
+
+fn is_same_download_target(a: &DownloadJob, b: &DownloadJob) -> bool {
+    if a.repo_id != b.repo_id {
+        return false;
+    }
+    if a.quant_label == b.quant_label {
+        return true;
+    }
+    a.files
+        .iter()
+        .any(|af| b.files.iter().any(|bf| af.filename == bf.filename))
+}
+
+fn job_matches_model(job: &DownloadJob, model_id: &str, model_location: Option<&str>) -> bool {
+    if format!("{}:{}", job.repo_id, job.quant_label) == model_id {
+        return true;
+    }
+    let Some(loc) = model_location else {
+        return false;
+    };
+    job.files.iter().any(|file| {
+        resolve_final_path(&job.target_dir, &file.filename)
+            .is_ok_and(|path| path.to_string_lossy() == loc)
+    })
 }
 
 pub(crate) fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

@@ -3,14 +3,18 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use reqwest::StatusCode;
+use reqwest::header::{CONTENT_RANGE, ETAG, HeaderMap};
 use tokio::fs::{File, OpenOptions};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::watch;
 use yali_core::{CoreError, QuantFile};
 
 use crate::downloader::ControlSignal;
 use crate::engine_archive_fs::apply_no_follow_tokio;
 use crate::error::HubError;
-use crate::verify::{file_has_len, resolve_final_path, resolve_part_path};
+use crate::verify::{file_has_len, resolve_etag_path, resolve_final_path, resolve_part_path};
+
+const MAX_ETAG_BYTES: usize = 256;
 
 pub(crate) struct ProgressTracker {
     interval: Duration,
@@ -124,7 +128,7 @@ pub(crate) async fn prepare_part_offset(
         .await
         .map_or(0, |m| m.len());
     if offset > file.size_bytes {
-        let _ = tokio::fs::remove_file(&part_path).await;
+        remove_part_and_etag(&part_path).await;
         offset = 0;
         tracker.reset_baseline(prior_bytes);
     }
@@ -179,4 +183,90 @@ pub(crate) async fn wait_signal(
             return ControlSignal::Cancel;
         }
     }
+}
+
+pub(crate) async fn remove_part_and_etag(part_path: &Path) {
+    let _ = tokio::fs::remove_file(part_path).await;
+    let _ = tokio::fs::remove_file(resolve_etag_path(part_path)).await;
+}
+
+pub(crate) fn extract_strong_etag(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(ETAG)?.to_str().ok()?.trim();
+    if !is_valid_strong_etag(raw) {
+        return None;
+    }
+    Some(raw.to_owned())
+}
+
+fn is_valid_strong_etag(raw: &str) -> bool {
+    if raw.is_empty() || raw.len() > MAX_ETAG_BYTES {
+        return false;
+    }
+    // RFC 9110 §13.1.5 forbids weak validators ("W/...") in If-Range headers.
+    if raw.starts_with("W/") || raw.starts_with("w/") {
+        return false;
+    }
+    raw.starts_with('"')
+        && raw.ends_with('"')
+        && raw.len() >= 2
+        && !raw.chars().any(char::is_control)
+}
+
+pub(crate) async fn read_part_etag(part_path: &Path) -> Option<String> {
+    let etag_path = resolve_etag_path(part_path);
+    if ensure_not_symlink_async(&etag_path).await.is_err() {
+        return None;
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    apply_no_follow_tokio(&mut opts);
+    let file = opts.open(&etag_path).await.ok()?;
+    let mut buf = Vec::new();
+    file.take(u64::try_from(MAX_ETAG_BYTES + 1).unwrap_or(257))
+        .read_to_end(&mut buf)
+        .await
+        .ok()?;
+    let text = std::str::from_utf8(&buf).ok()?.trim();
+    is_valid_strong_etag(text).then(|| text.to_owned())
+}
+
+pub(crate) async fn write_part_etag(part_path: &Path, etag: Option<&str>) {
+    let etag_path = resolve_etag_path(part_path);
+    if ensure_not_symlink_async(&etag_path).await.is_err() {
+        return;
+    }
+    let Some(clean) = etag.filter(|e| is_valid_strong_etag(e)) else {
+        let _ = tokio::fs::remove_file(&etag_path).await;
+        return;
+    };
+    let mut opts = OpenOptions::new();
+    opts.create(true).write(true).truncate(true);
+    apply_no_follow_tokio(&mut opts);
+    if let Ok(mut file) = opts.open(&etag_path).await {
+        let _ = file.write_all(clean.as_bytes()).await;
+        let _ = file.flush().await;
+    }
+}
+
+pub(crate) fn parse_content_range_total(headers: &HeaderMap) -> Option<u64> {
+    let raw = headers.get(CONTENT_RANGE)?.to_str().ok()?.trim();
+    let rest = raw.strip_prefix("bytes ")?;
+    let (_, total_str) = rest.split_once('/')?;
+    total_str.trim().parse::<u64>().ok()
+}
+
+pub(crate) fn content_range_matches_offset(headers: &HeaderMap, expected_offset: u64) -> bool {
+    let Some(raw) = headers.get(CONTENT_RANGE).and_then(|v| v.to_str().ok()) else {
+        return true;
+    };
+    let Some(rest) = raw.trim().strip_prefix("bytes ") else {
+        return false;
+    };
+    let Some((range_part, _)) = rest.split_once('/') else {
+        return false;
+    };
+    let Some((start_str, _)) = range_part.split_once('-') else {
+        return false;
+    };
+    start_str.trim().parse::<u64>().ok() == Some(expected_offset)
 }

@@ -10,6 +10,8 @@ pub mod repository;
 mod repository_ext;
 mod rows;
 pub mod schema;
+mod schema_sql;
+pub mod search;
 mod worker;
 
 pub use db::Database;
@@ -24,5 +26,6 @@ pub use schema::{
     LATEST_SCHEMA_VERSION, MIGRATIONS, Migration, current_schema_version, run_migrations,
     run_migrations_with,
 };
+pub use search::normalize_search_text;
 
 pub type StorageResult<T> = Result<T, yali_core::CoreError>;

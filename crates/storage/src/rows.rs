@@ -5,6 +5,7 @@ use yali_core::{
 };
 
 use crate::error::StorageError;
+use crate::search::normalize_search_text;
 
 pub(crate) fn validate_message_metrics(message: &ChatMessage) -> Result<(), CoreError> {
     if let Some(metrics) = &message.metrics
@@ -17,36 +18,6 @@ pub(crate) fn validate_message_metrics(message: &ChatMessage) -> Result<(), Core
     Ok(())
 }
 
-pub(crate) fn insert_message_row(
-    conn: &Connection,
-    message: &ChatMessage,
-) -> Result<(), StorageError> {
-    let (tps, prompt, completion, elapsed) = unpack_metrics(message.metrics.as_ref());
-    let attachments_json = (!message.images.is_empty())
-        .then(|| serde_json::to_string(&message.images))
-        .transpose()?;
-    conn.execute(
-        "INSERT INTO messages (
-            id, conversation_id, role, content, attachments_json, reasoning_content,
-            tokens_per_sec, prompt_tokens, completion_tokens, elapsed_ms, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-        params![
-            message.id.as_str(),
-            message.conversation_id.as_str(),
-            message.role.to_string(),
-            message.content,
-            attachments_json,
-            message.reasoning_content,
-            tps,
-            prompt,
-            completion,
-            elapsed,
-            message.created_at_unix_ms,
-        ],
-    )?;
-    Ok(())
-}
-
 pub(crate) fn upsert_message_row(
     conn: &Connection,
     message: &ChatMessage,
@@ -55,11 +26,17 @@ pub(crate) fn upsert_message_row(
     let attachments_json = (!message.images.is_empty())
         .then(|| serde_json::to_string(&message.images))
         .transpose()?;
+    let content_search = normalize_search_text(&message.content);
+    let reasoning_search = message
+        .reasoning_content
+        .as_deref()
+        .map_or_else(String::new, normalize_search_text);
     let updated = conn.execute(
         "INSERT INTO messages (
             id, conversation_id, role, content, attachments_json, reasoning_content,
-            tokens_per_sec, prompt_tokens, completion_tokens, elapsed_ms, created_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+            tokens_per_sec, prompt_tokens, completion_tokens, elapsed_ms, created_at,
+            content_search, reasoning_search
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
          ON CONFLICT(id) DO UPDATE SET
             role = excluded.role,
             content = excluded.content,
@@ -69,7 +46,9 @@ pub(crate) fn upsert_message_row(
             prompt_tokens = excluded.prompt_tokens,
             completion_tokens = excluded.completion_tokens,
             elapsed_ms = excluded.elapsed_ms,
-            created_at = excluded.created_at
+            created_at = excluded.created_at,
+            content_search = excluded.content_search,
+            reasoning_search = excluded.reasoning_search
          WHERE messages.conversation_id = excluded.conversation_id",
         params![
             message.id.as_str(),
@@ -83,6 +62,8 @@ pub(crate) fn upsert_message_row(
             completion,
             elapsed,
             message.created_at_unix_ms,
+            content_search,
+            reasoning_search,
         ],
     )?;
     if updated == 0 {

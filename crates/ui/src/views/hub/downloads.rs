@@ -78,7 +78,9 @@ pub fn jobs_list(state: &AppState, max_height: Option<f32>) -> Element<'_, UiMes
         if idx > 0 {
             rows = rows.push(hairline_h());
         }
-        rows = rows.push(download_row(job));
+        let model_id = format!("{}:{}", job.repo_id, job.quant_label);
+        let installed = state.models.iter().any(|m| m.id == model_id);
+        rows = rows.push(download_row(job, installed));
     }
     match max_height {
         Some(limit) => container(scrollable(rows).style(theme::studio_scrollable))
@@ -88,7 +90,7 @@ pub fn jobs_list(state: &AppState, max_height: Option<f32>) -> Element<'_, UiMes
     }
 }
 
-fn download_row(job: &DownloadJob) -> Element<'_, UiMessage> {
+fn download_row(job: &DownloadJob, installed: bool) -> Element<'_, UiMessage> {
     let pal = theme::p();
     let (state_label, state_color) = download_state_style(job.state);
     let pct = if job.total_bytes == 0 {
@@ -106,7 +108,7 @@ fn download_row(job: &DownloadJob) -> Element<'_, UiMessage> {
     .align_y(Center);
 
     let mut content = column![
-        split_row(info, job_actions(job)),
+        split_row(info, job_actions(job, installed)),
         progress_bar(0.0..=100.0, pct)
             .length(Fill)
             .girth(4)
@@ -124,7 +126,7 @@ fn download_row(job: &DownloadJob) -> Element<'_, UiMessage> {
     container(content).padding([10, 0]).into()
 }
 
-fn job_actions(job: &DownloadJob) -> Element<'_, UiMessage> {
+fn job_actions(job: &DownloadJob, installed: bool) -> Element<'_, UiMessage> {
     let cancel = icon_button(
         Icon::XClose,
         "Cancel download",
@@ -155,7 +157,7 @@ fn job_actions(job: &DownloadJob) -> Element<'_, UiMessage> {
             .size(11.5)
             .color(theme::p().text_secondary)
             .into(),
-        DownloadState::Completed => icon_label_button(
+        DownloadState::Completed if installed => icon_label_button(
             Icon::Chat,
             "Use in chat",
             Tone::Primary,
@@ -164,7 +166,7 @@ fn job_actions(job: &DownloadJob) -> Element<'_, UiMessage> {
                 job.repo_id, job.quant_label
             ))),
         ),
-        DownloadState::Cancelled => icon_label_button(
+        DownloadState::Completed | DownloadState::Cancelled => icon_label_button(
             Icon::Library,
             "Library",
             Tone::Ghost,

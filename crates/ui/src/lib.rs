@@ -13,6 +13,7 @@ pub mod coordinator_server;
 mod coordinator_studio;
 mod coordinator_turns;
 mod events_state;
+mod hub_actions;
 pub mod hub_state;
 mod icon_raster;
 pub mod icons;
@@ -38,6 +39,8 @@ pub mod views;
 mod export_security_tests;
 #[cfg(test)]
 mod hub_state_tests;
+#[cfg(test)]
+mod hub_sync_tests;
 #[cfg(test)]
 mod layout_state_tests;
 #[cfg(test)]

@@ -235,16 +235,16 @@ impl AppState {
                 .filter(|c| matched.contains(&c.id))
                 .collect();
         }
-        let needle = query.to_ascii_lowercase();
+        let needle = yali_storage::normalize_search_text(query);
         self.conversations
             .iter()
             .filter(|c| {
-                c.title.to_ascii_lowercase().contains(&needle)
+                yali_storage::normalize_search_text(&c.title).contains(&needle)
                     || c.messages.iter().any(|m| {
-                        m.content.to_ascii_lowercase().contains(&needle)
-                            || m.reasoning_content
-                                .as_deref()
-                                .is_some_and(|r| r.to_ascii_lowercase().contains(&needle))
+                        yali_storage::normalize_search_text(&m.content).contains(&needle)
+                            || m.reasoning_content.as_deref().is_some_and(|r| {
+                                yali_storage::normalize_search_text(r).contains(&needle)
+                            })
                     })
             })
             .collect()

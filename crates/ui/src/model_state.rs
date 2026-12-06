@@ -134,7 +134,14 @@ impl AppState {
     }
 
     pub(crate) fn remove_model(&mut self, model_id: String) {
+        let deleted_location = self
+            .models
+            .iter()
+            .find(|m| m.id == model_id)
+            .map(|m| m.location.clone());
         self.models.retain(|m| m.id != model_id);
+        self.hub
+            .clear_completed_download_for_model(&model_id, deleted_location.as_deref());
         self.offload_plans.remove(&model_id);
         if self.layout.ejected_model_id.as_deref() == Some(model_id.as_str()) {
             self.layout.ejected_model_id = None;

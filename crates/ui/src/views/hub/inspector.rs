@@ -201,14 +201,19 @@ fn quant_action(state: &AppState, repo_id: &str, quant_label: &str) -> Element<'
         return icon_label_button(Icon::Download, "Download", Tone::Subtle, Some(download));
     };
     match job.state {
-        DownloadState::Completed => icon_label_button(
-            Icon::Chat,
-            "Use",
-            Tone::Primary,
-            Some(UiMessage::OpenDownloadedInChat(format!(
-                "{repo_id}:{quant_label}"
-            ))),
-        ),
+        DownloadState::Completed => {
+            let model_id = format!("{repo_id}:{quant_label}");
+            if state.models.iter().any(|m| m.id == model_id) {
+                icon_label_button(
+                    Icon::Chat,
+                    "Use",
+                    Tone::Primary,
+                    Some(UiMessage::OpenDownloadedInChat(model_id)),
+                )
+            } else {
+                icon_label_button(Icon::Download, "Download", Tone::Subtle, Some(download))
+            }
+        }
         DownloadState::Queued | DownloadState::Downloading | DownloadState::Verifying => {
             icon_label_button(
                 Icon::Download,

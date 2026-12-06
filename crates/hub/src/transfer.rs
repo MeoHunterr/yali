@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use futures::StreamExt;
 use reqwest::StatusCode;
-use reqwest::header::RANGE;
+use reqwest::header::{IF_RANGE, RANGE};
 use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
@@ -14,12 +14,24 @@ use crate::http::{
     ERROR_SNIPPET_CHARS, MAX_ERROR_RESPONSE_BYTES, read_truncated_error_bytes, truncate_snippet,
 };
 use crate::transfer_io::{
-    ProgressTracker, open_part_for_response, prepare_part_offset, wait_signal,
+    ProgressTracker, content_range_matches_offset, extract_strong_etag, open_part_for_response,
+    parse_content_range_total, prepare_part_offset, read_part_etag, remove_part_and_etag,
+    wait_signal, write_part_etag,
 };
 use crate::verify::{inspect_disk_bytes, remove_part_files, verify_rename_and_register};
 
 enum FileTransferStatus {
     Completed,
+    Interrupted(ControlSignal),
+}
+
+enum RangeFetchOutcome {
+    Response {
+        resp: reqwest::Response,
+        status: StatusCode,
+        offset: u64,
+    },
+    AlreadyComplete,
     Interrupted(ControlSignal),
 }
 
@@ -85,7 +97,7 @@ impl DownloadManager {
         tracker: &mut ProgressTracker,
         signal_rx: &mut watch::Receiver<Option<ControlSignal>>,
     ) -> Result<FileTransferStatus, CoreError> {
-        let Some((part_path, offset)) =
+        let Some((part_path, initial_offset)) =
             prepare_part_offset(&job.target_dir, file, prior_bytes, tracker).await?
         else {
             return Ok(FileTransferStatus::Completed);
@@ -93,26 +105,32 @@ impl DownloadManager {
         let url = self
             .client
             .resolve_download_url(&job.repo_id, &file.filename)?;
-        let mut req = self.client.apply_auth(self.client.http_client().get(&url));
-        if offset > 0 {
-            req = req.header(RANGE, format!("bytes={offset}-"));
-        }
-        let resp = tokio::select! {
-            sig = wait_signal(signal_rx) => return Ok(FileTransferStatus::Interrupted(sig)),
-            res = req.send() => res.map_err(HubError::from)?,
+        let (resp, status, offset) = match self
+            .request_file_stream(
+                &url,
+                &part_path,
+                file.size_bytes,
+                initial_offset,
+                prior_bytes,
+                tracker,
+                signal_rx,
+            )
+            .await?
+        {
+            RangeFetchOutcome::AlreadyComplete => return Ok(FileTransferStatus::Completed),
+            RangeFetchOutcome::Interrupted(sig) => return Ok(FileTransferStatus::Interrupted(sig)),
+            RangeFetchOutcome::Response {
+                resp,
+                status,
+                offset,
+            } => (resp, status, offset),
         };
-        let status = resp.status();
-        if !matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
-            let raw = read_truncated_error_bytes(resp, MAX_ERROR_RESPONSE_BYTES).await;
-            return Err(HubError::HttpStatus {
-                status: status.as_u16(),
-                endpoint: url,
-                message: truncate_snippet(&raw, ERROR_SNIPPET_CHARS),
-            }
-            .into());
-        }
+        let response_etag = extract_strong_etag(resp.headers());
         let (mut out_file, mut written) =
             open_part_for_response(&url, status, &part_path, offset, prior_bytes, tracker).await?;
+        if status == StatusCode::OK || response_etag.is_some() {
+            write_part_etag(&part_path, response_etag.as_deref()).await;
+        }
         let res = self
             .pump_response_stream(
                 job,
@@ -127,9 +145,93 @@ impl DownloadManager {
             .await;
         drop(out_file);
         if matches!(&res, Err(CoreError::Download(msg)) if msg.contains("size mismatch")) {
-            let _ = tokio::fs::remove_file(&part_path).await;
+            remove_part_and_etag(&part_path).await;
         }
         res
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn request_file_stream(
+        &self,
+        url: &str,
+        part_path: &std::path::Path,
+        expected_size: u64,
+        mut offset: u64,
+        prior_bytes: u64,
+        tracker: &mut ProgressTracker,
+        signal_rx: &mut watch::Receiver<Option<ControlSignal>>,
+    ) -> Result<RangeFetchOutcome, CoreError> {
+        let mut retried_from_zero = false;
+        loop {
+            let mut req = self.client.apply_auth(self.client.http_client().get(url));
+            if offset > 0 {
+                req = req.header(RANGE, format!("bytes={offset}-"));
+                if let Some(etag) = read_part_etag(part_path).await {
+                    req = req.header(IF_RANGE, etag);
+                }
+            }
+            let resp = tokio::select! {
+                sig = wait_signal(signal_rx) => return Ok(RangeFetchOutcome::Interrupted(sig)),
+                res = req.send() => res.map_err(HubError::from)?,
+            };
+            let status = resp.status();
+            if status == StatusCode::RANGE_NOT_SATISFIABLE && offset > 0 {
+                if self
+                    .is_416_already_complete(part_path, expected_size, offset, resp.headers())
+                    .await
+                {
+                    return Ok(RangeFetchOutcome::AlreadyComplete);
+                }
+                if !retried_from_zero {
+                    remove_part_and_etag(part_path).await;
+                    tracker.reset_baseline(prior_bytes);
+                    offset = 0;
+                    retried_from_zero = true;
+                    continue;
+                }
+            }
+            if status == StatusCode::PARTIAL_CONTENT
+                && offset > 0
+                && !content_range_matches_offset(resp.headers(), offset)
+                && !retried_from_zero
+            {
+                remove_part_and_etag(part_path).await;
+                tracker.reset_baseline(prior_bytes);
+                offset = 0;
+                retried_from_zero = true;
+                continue;
+            }
+            if !matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
+                let raw = read_truncated_error_bytes(resp, MAX_ERROR_RESPONSE_BYTES).await;
+                return Err(HubError::HttpStatus {
+                    status: status.as_u16(),
+                    endpoint: url.to_owned(),
+                    message: truncate_snippet(&raw, ERROR_SNIPPET_CHARS),
+                }
+                .into());
+            }
+            return Ok(RangeFetchOutcome::Response {
+                resp,
+                status,
+                offset,
+            });
+        }
+    }
+
+    pub(crate) async fn is_416_already_complete(
+        &self,
+        part_path: &std::path::Path,
+        expected_size: u64,
+        offset: u64,
+        headers: &reqwest::header::HeaderMap,
+    ) -> bool {
+        let disk_len = tokio::fs::symlink_metadata(part_path)
+            .await
+            .map_or(offset, |m| m.len());
+        match parse_content_range_total(headers) {
+            Some(remote_total) => disk_len == remote_total && disk_len == expected_size,
+            None => disk_len == expected_size,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

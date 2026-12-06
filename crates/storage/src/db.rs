@@ -7,10 +7,10 @@ use yali_core::{ChatMessage, Conversation, ConversationId, CoreError};
 use crate::error::StorageError;
 use crate::fs_perms::{prepare_database_path, tighten_database_sidecars};
 use crate::rows::{
-    insert_message_row, map_conversation_row, map_message_row, upsert_message_row,
-    validate_message_metrics,
+    map_conversation_row, map_message_row, upsert_message_row, validate_message_metrics,
 };
 use crate::schema::{current_schema_version, run_migrations};
+use crate::search::normalize_search_text;
 
 const DEFAULT_BUSY_TIMEOUT: Duration = Duration::from_millis(5_000);
 
@@ -155,7 +155,7 @@ impl Database {
             .into());
         }
 
-        insert_message_row(&tx, message)?;
+        upsert_message_row(&tx, message)?;
         tx.execute(
             "UPDATE conversations
              SET updated_at = MAX(updated_at, ?1)
@@ -173,33 +173,6 @@ impl Database {
         u64::try_from(count).map_err(|_| StorageError::CorruptData("negative message count".into()))
     }
 
-    pub fn search_conversations(&self, query: &str) -> Result<Vec<Conversation>, StorageError> {
-        let trimmed = query.trim();
-        if trimmed.is_empty() {
-            return self.list_conversations();
-        }
-
-        let ids = if let Some(fts_query) = build_fts_prefix_query(trimmed) {
-            let matched = self.search_ids_fts(&fts_query)?;
-            if matched.is_empty() {
-                self.search_ids_substring(trimmed)?
-            } else {
-                matched
-            }
-        } else {
-            self.search_ids_substring(trimmed)?
-        };
-
-        let mut results = Vec::with_capacity(ids.len());
-        for raw_id in ids {
-            let conv_id = ConversationId::new(raw_id)?;
-            if let Some(conv) = self.load_conversation(&conv_id)? {
-                results.push(conv);
-            }
-        }
-        Ok(results)
-    }
-
     fn load_messages_for_conversation(
         &self,
         conversation_id: &ConversationId,
@@ -214,71 +187,25 @@ impl Database {
         let rows = stmt.query_map(params![conversation_id.as_str()], map_message_row)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
-
-    fn search_ids_fts(&self, fts_query: &str) -> Result<Vec<String>, StorageError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT c.id
-             FROM conversations c
-             WHERE c.id IN (
-                 SELECT conversation_id FROM conversations_fts WHERE conversations_fts MATCH ?1
-                 UNION
-                 SELECT conversation_id FROM messages_fts WHERE messages_fts MATCH ?1
-             )
-             ORDER BY c.updated_at DESC, c.created_at DESC, c.id ASC",
-        )?;
-        let rows = stmt.query_map(params![fts_query], |row| row.get::<_, String>(0))?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
-    }
-
-    fn search_ids_substring(&self, needle: &str) -> Result<Vec<String>, StorageError> {
-        let mut stmt = self.conn.prepare(
-            "SELECT c.id
-             FROM conversations c
-             WHERE INSTR(LOWER(c.title), LOWER(?1)) > 0
-                OR INSTR(LOWER(COALESCE(c.system_prompt, '')), LOWER(?1)) > 0
-                OR EXISTS (
-                    SELECT 1 FROM messages m
-                    WHERE m.conversation_id = c.id
-                      AND (
-                          INSTR(LOWER(m.content), LOWER(?1)) > 0
-                          OR INSTR(LOWER(COALESCE(m.reasoning_content, '')), LOWER(?1)) > 0
-                      )
-                )
-             ORDER BY c.updated_at DESC, c.created_at DESC, c.id ASC",
-        )?;
-        let rows = stmt.query_map(params![needle], |row| row.get::<_, String>(0))?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
-    }
-}
-
-fn build_fts_prefix_query(trimmed: &str) -> Option<String> {
-    if !trimmed
-        .chars()
-        .all(|ch| ch.is_alphanumeric() || ch.is_whitespace())
-    {
-        return None;
-    }
-    let tokens: Vec<String> = trimmed
-        .split_whitespace()
-        .map(|tok| format!("\"{tok}\"*"))
-        .collect();
-    if tokens.is_empty() {
-        None
-    } else {
-        Some(tokens.join(" AND "))
-    }
 }
 
 pub(crate) fn upsert_conversation_header(
     conn: &Connection,
     conversation: &Conversation,
 ) -> Result<(), StorageError> {
+    let title_search = normalize_search_text(&conversation.title);
+    let system_prompt_search = conversation
+        .params
+        .system_prompt
+        .as_deref()
+        .map_or_else(String::new, normalize_search_text);
     conn.execute(
         "INSERT INTO conversations (
             id, title, model_id, system_prompt, temperature, top_p,
             min_p, repeat_penalty, max_tokens, context_length, seed,
-            thinking_enabled, vision_enabled, created_at, updated_at
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+            thinking_enabled, vision_enabled, created_at, updated_at,
+            title_search, system_prompt_search
+         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT(id) DO UPDATE SET
             title = excluded.title,
             model_id = excluded.model_id,
@@ -293,7 +220,9 @@ pub(crate) fn upsert_conversation_header(
             thinking_enabled = excluded.thinking_enabled,
             vision_enabled = excluded.vision_enabled,
             created_at = excluded.created_at,
-            updated_at = excluded.updated_at",
+            updated_at = excluded.updated_at,
+            title_search = excluded.title_search,
+            system_prompt_search = excluded.system_prompt_search",
         params![
             conversation.id.as_str(),
             conversation.title,
@@ -310,6 +239,8 @@ pub(crate) fn upsert_conversation_header(
             i64::from(conversation.params.vision_enabled),
             conversation.created_at_unix_ms,
             conversation.updated_at_unix_ms,
+            title_search,
+            system_prompt_search,
         ],
     )?;
     Ok(())

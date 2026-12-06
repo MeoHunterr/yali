@@ -34,7 +34,7 @@ fn v2_database_migrates_to_v3_preserving_rows_and_seeding_builtins() -> Result<(
     )?;
 
     assert_eq!(run_migrations(&mut conn)?, LATEST_SCHEMA_VERSION);
-    assert_eq!(LATEST_SCHEMA_VERSION, 4);
+    assert_eq!(LATEST_SCHEMA_VERSION, 5);
 
     let (min_p, repeat_penalty, seed, thinking, vision_enabled): (f32, f32, Option<i64>, i64, i64) =
         conn.query_row(

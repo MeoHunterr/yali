@@ -235,6 +235,13 @@ impl CoordinatorWorker {
     }
 
     pub(crate) async fn delete_model_entry(&mut self, model_id: String) -> Result<(), String> {
+        let model_location = self
+            .repo
+            .get_model(&model_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|m| m.location);
         self.offload_plans.remove(&model_id);
         let _ = self
             .repo
@@ -243,7 +250,12 @@ impl CoordinatorWorker {
         self.repo
             .delete_model(&model_id)
             .await
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        let _ = self
+            .download_manager
+            .clear_completed_for_model(&model_id, model_location.as_deref())
+            .await;
+        Ok(())
     }
 
     pub(crate) async fn unload_active_model(&mut self) -> Result<(), String> {

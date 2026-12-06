@@ -2,11 +2,13 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 
+pub(crate) use crate::mock_fixtures::{
+    build_secondary_gguf_bytes, build_valid_gguf_bytes, sha256_hex,
+};
 pub(crate) use crate::mock_storage::MemoryStorage;
 
 #[derive(Debug, Clone)]
@@ -51,6 +53,19 @@ pub(crate) enum MockReply {
         prefix: Vec<u8>,
         total_len: usize,
         prefix_flushed: Arc<Notify>,
+    },
+    HoldAfterPrefixWithEtag {
+        prefix: Vec<u8>,
+        total_len: usize,
+        etag: String,
+        prefix_flushed: Arc<Notify>,
+    },
+    EtagRangeBlob {
+        data: Arc<Vec<u8>>,
+        etag: String,
+    },
+    RangeNotSatisfiable {
+        total_len: usize,
     },
     Redirect {
         location: String,
@@ -184,17 +199,22 @@ async fn write_reply(
             prefix,
             total_len,
             prefix_flushed,
-        } => {
+        } => write_hold_prefix(socket, &prefix, total_len, None, prefix_flushed).await,
+        MockReply::HoldAfterPrefixWithEtag {
+            prefix,
+            total_len,
+            etag,
+            prefix_flushed,
+        } => write_hold_prefix(socket, &prefix, total_len, Some(&etag), prefix_flushed).await,
+        MockReply::EtagRangeBlob { data, etag } => {
+            write_etag_range_blob(socket, req, &data, &etag).await
+        }
+        MockReply::RangeNotSatisfiable { total_len } => {
             let hdr = format!(
-                "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\nContent-Length: {total_len}\r\nConnection: close\r\n\r\n"
+                "HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{total_len}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
             );
             socket.write_all(hdr.as_bytes()).await?;
-            socket.write_all(&prefix).await?;
-            socket.flush().await?;
-            prefix_flushed.notify_waiters();
-            let mut probe = [0_u8; 32];
-            let _ = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut probe)).await;
-            Ok(())
+            socket.flush().await
         }
         MockReply::Redirect { location } => {
             let hdr = format!(
@@ -204,6 +224,63 @@ async fn write_reply(
             socket.flush().await
         }
     }
+}
+
+async fn write_hold_prefix(
+    socket: &mut TcpStream,
+    prefix: &[u8],
+    total_len: usize,
+    etag: Option<&str>,
+    prefix_flushed: Arc<Notify>,
+) -> Result<(), std::io::Error> {
+    let etag_hdr = etag.map_or_else(String::new, |e| format!("ETag: {e}\r\n"));
+    let hdr = format!(
+        "HTTP/1.1 200 OK\r\nAccept-Ranges: bytes\r\n{etag_hdr}Content-Type: application/octet-stream\r\nContent-Length: {total_len}\r\nConnection: close\r\n\r\n"
+    );
+    socket.write_all(hdr.as_bytes()).await?;
+    socket.write_all(prefix).await?;
+    socket.flush().await?;
+    prefix_flushed.notify_waiters();
+    let mut probe = [0_u8; 32];
+    let _ = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut probe)).await;
+    Ok(())
+}
+
+async fn write_etag_range_blob(
+    socket: &mut TcpStream,
+    req: &RecordedRequest,
+    data: &[u8],
+    etag: &str,
+) -> Result<(), std::io::Error> {
+    let if_range_ok = req.header("if-range").is_none_or(|val| val == etag);
+    let range_offset = if if_range_ok {
+        req.header("range")
+            .and_then(|r| r.strip_prefix("bytes="))
+            .and_then(|r| r.strip_suffix('-'))
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|&off| off < data.len())
+    } else {
+        None
+    };
+    let slice = if let Some(off) = range_offset {
+        let end = data.len().saturating_sub(1);
+        let rem = data.len() - off;
+        let hdr = format!(
+            "HTTP/1.1 206 Partial Content\r\nETag: {etag}\r\nAccept-Ranges: bytes\r\nContent-Range: bytes {off}-{end}/{}\r\nContent-Length: {rem}\r\nConnection: close\r\n\r\n",
+            data.len()
+        );
+        socket.write_all(hdr.as_bytes()).await?;
+        &data[off..]
+    } else {
+        let hdr = format!(
+            "HTTP/1.1 200 OK\r\nETag: {etag}\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            data.len()
+        );
+        socket.write_all(hdr.as_bytes()).await?;
+        data
+    };
+    socket.write_all(slice).await?;
+    socket.flush().await
 }
 
 async fn write_gzip_json(
@@ -302,59 +379,4 @@ async fn read_request(socket: &mut TcpStream) -> Result<RecordedRequest, std::io
         path,
         headers,
     })
-}
-
-pub(crate) fn build_valid_gguf_bytes(pad_to_bytes: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(pad_to_bytes);
-    out.extend_from_slice(b"GGUF");
-    out.extend_from_slice(&3_u32.to_le_bytes());
-    out.extend_from_slice(&0_u64.to_le_bytes());
-    out.extend_from_slice(&4_u64.to_le_bytes());
-    push_kv_str(&mut out, "general.architecture", "qwen2");
-    push_kv_u32(&mut out, "qwen2.block_count", 28);
-    push_kv_u32(&mut out, "qwen2.context_length", 32768);
-    push_kv_u32(&mut out, "general.file_type", 15);
-    while out.len() < pad_to_bytes {
-        let idx = u8::try_from(out.len() % 251).unwrap_or(0);
-        out.push(idx);
-    }
-    out
-}
-
-pub(crate) fn build_secondary_gguf_bytes(pad_to_bytes: usize) -> Vec<u8> {
-    let mut out = Vec::with_capacity(pad_to_bytes);
-    out.extend_from_slice(b"GGUF");
-    out.extend_from_slice(&3_u32.to_le_bytes());
-    out.extend_from_slice(&2_u64.to_le_bytes());
-    out.extend_from_slice(&0_u64.to_le_bytes());
-    while out.len() < pad_to_bytes {
-        let idx = u8::try_from((out.len() * 7) % 251).unwrap_or(0);
-        out.push(idx);
-    }
-    out
-}
-
-fn push_kv_str(buf: &mut Vec<u8>, key: &str, val: &str) {
-    buf.extend_from_slice(&(key.len() as u64).to_le_bytes());
-    buf.extend_from_slice(key.as_bytes());
-    buf.extend_from_slice(&8_u32.to_le_bytes());
-    buf.extend_from_slice(&(val.len() as u64).to_le_bytes());
-    buf.extend_from_slice(val.as_bytes());
-}
-
-fn push_kv_u32(buf: &mut Vec<u8>, key: &str, val: u32) {
-    buf.extend_from_slice(&(key.len() as u64).to_le_bytes());
-    buf.extend_from_slice(key.as_bytes());
-    buf.extend_from_slice(&4_u32.to_le_bytes());
-    buf.extend_from_slice(&val.to_le_bytes());
-}
-
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    let digest = Sha256::digest(bytes);
-    let mut out = String::with_capacity(64);
-    for b in digest {
-        use std::fmt::Write as _;
-        let _ = write!(&mut out, "{b:02x}");
-    }
-    out
 }
