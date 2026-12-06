@@ -1,12 +1,16 @@
 use std::fs;
+#[cfg(unix)]
 use std::io::ErrorKind;
-use std::path::{Component, Path, PathBuf};
+#[cfg(unix)]
+use std::path::Component;
+use std::path::{Path, PathBuf};
 
 use yali_core::CoreError;
 
 use crate::engine_archive_fs::ensure_safe_parent_dirs;
 use crate::error::HubError;
 
+#[cfg(unix)]
 const MAX_SYMLINK_CHAIN_DEPTH: usize = 16;
 
 pub(crate) fn materialize_symlinks(
@@ -168,6 +172,7 @@ fn materialize_copy_links(
     Ok(created)
 }
 
+#[cfg(unix)]
 pub(crate) fn relative_path_between(from_dir: &Path, to_path: &Path) -> Option<PathBuf> {
     let from_comps: Vec<Component<'_>> = from_dir.components().collect();
     let to_comps: Vec<Component<'_>> = to_path.components().collect();

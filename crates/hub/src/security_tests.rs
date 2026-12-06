@@ -4,7 +4,9 @@ use std::io::Write;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[cfg(unix)]
 use flate2::Compression;
+#[cfg(unix)]
 use flate2::write::GzEncoder;
 use yali_core::{CoreError, GpuDevice, GpuVendor, HardwareProfile, TargetOs};
 use zip::ZipWriter;
@@ -210,7 +212,6 @@ fn tar_extractor_blocks_chained_symlink_depth_collapse_and_indirect_escape() -> 
     Ok(())
 }
 
-#[cfg(unix)]
 fn sample_gpu_profile() -> HardwareProfile {
     HardwareProfile {
         total_system_ram_bytes: 16 * 1024 * 1024 * 1024,
@@ -226,7 +227,6 @@ fn sample_gpu_profile() -> HardwareProfile {
     }
 }
 
-#[cfg(unix)]
 #[tokio::test]
 async fn engine_installer_rejects_missing_or_mismatched_sha256_digest() -> TestResult {
     let root = temp_dir("digest")?;
