@@ -35,6 +35,7 @@ install -m 0755 "${PACKAGING_DIR}/AppRun" "${APPDIR}/AppRun"
 install -m 0644 "${PACKAGING_DIR}/${APP_ID}.desktop" "${APPDIR}/${APP_ID}.desktop"
 install -m 0644 "${PACKAGING_DIR}/${APP_ID}.desktop" "${APPDIR}/usr/share/applications/${APP_ID}.desktop"
 
+install -m 0644 "${PACKAGING_DIR}/${APP_ID}.svg" "${APPDIR}/${APP_ID}.svg"
 install -m 0644 "${PACKAGING_DIR}/${APP_ID}.svg" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
 
 if command -v rsvg-convert >/dev/null 2>&1; then
@@ -43,16 +44,14 @@ elif command -v magick >/dev/null 2>&1; then
   magick -background none "${PACKAGING_DIR}/${APP_ID}.svg" -resize 256x256 "${APPDIR}/${APP_ID}.png"
 elif command -v convert >/dev/null 2>&1; then
   convert -background none "${PACKAGING_DIR}/${APP_ID}.svg" -resize 256x256 "${APPDIR}/${APP_ID}.png"
-else
-  install -m 0644 "${PACKAGING_DIR}/${APP_ID}.svg" "${APPDIR}/${APP_ID}.svg"
 fi
 
 if [[ -f "${APPDIR}/${APP_ID}.png" ]]; then
   mkdir -p "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
   install -m 0644 "${APPDIR}/${APP_ID}.png" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/${APP_ID}.png"
-  ln -sf "${APP_ID}.png" "${APPDIR}/.DirIcon"
+  install -m 0644 "${APPDIR}/${APP_ID}.png" "${APPDIR}/.DirIcon"
 else
-  ln -sf "${APP_ID}.svg" "${APPDIR}/.DirIcon"
+  install -m 0644 "${PACKAGING_DIR}/${APP_ID}.svg" "${APPDIR}/.DirIcon"
 fi
 
 install -m 0644 "${PACKAGING_DIR}/${APP_ID}.metainfo.xml" "${APPDIR}/usr/share/metainfo/${APP_ID}.metainfo.xml"

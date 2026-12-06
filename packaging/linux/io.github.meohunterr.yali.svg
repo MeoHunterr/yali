@@ -1,20 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#181512"/>
-      <stop offset="100%" stop-color="#09090B"/>
-    </linearGradient>
-    <linearGradient id="amber" x1="64" y1="52" x2="192" y2="208" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FBBF24"/>
-      <stop offset="55%" stop-color="#F59E0B"/>
-      <stop offset="100%" stop-color="#EA580C"/>
-    </linearGradient>
-  </defs>
-  <rect x="12" y="12" width="232" height="232" rx="52" fill="url(#bg)" stroke="#2E2924" stroke-width="6"/>
-  <polygon points="128,38 206,83 206,173 128,218 50,173 50,83" fill="none" stroke="#26211C" stroke-width="4"/>
-  <path d="M74 74 L128 134 L182 74" fill="none" stroke="url(#amber)" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>
-  <line x1="128" y1="134" x2="128" y2="192" stroke="url(#amber)" stroke-width="20" stroke-linecap="round"/>
-  <circle cx="128" cy="134" r="10" fill="#FEF3C7"/>
-  <circle cx="74" cy="74" r="6" fill="#FEF3C7"/>
-  <circle cx="182" cy="74" r="6" fill="#FEF3C7"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="256" height="256">
+  <path d="M12 1.6 21 6.8 12 12 3 6.8z" fill="#FBBF24"/>
+  <path d="M3 6.8 12 12v10.4L3 17.2z" fill="#F59E0B"/>
+  <path d="M21 6.8 12 12v10.4l9-5.2z" fill="#B45309"/>
+  <path d="M12 1.6 21 6.8v10.4L12 22.4 3 17.2V6.8z" fill="none" stroke="#FCD34D" stroke-opacity="0.55" stroke-width="0.8" stroke-linejoin="round"/>
 </svg>

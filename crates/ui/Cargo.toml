@@ -20,5 +20,8 @@ yali-hardware.workspace = true
 yali-hub.workspace = true
 yali-storage.workspace = true
 
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
 [lints]
 workspace = true

@@ -144,10 +144,8 @@ fn build_handle(icon: Icon) -> svg::Handle {
     svg::Handle::from_memory(document.into_bytes())
 }
 
-const BRAND_MARK_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 1.6 21 6.8 12 12 3 6.8z" fill="#FBBF24"/><path d="M3 6.8 12 12v10.4L3 17.2z" fill="#F59E0B"/><path d="M21 6.8 12 12v10.4l9-5.2z" fill="#B45309"/><path d="M12 1.6 21 6.8v10.4L12 22.4 3 17.2V6.8z" fill="none" stroke="#FCD34D" stroke-opacity="0.55" stroke-width="0.8" stroke-linejoin="round"/></svg>"##;
-
 static BRAND_HANDLE: LazyLock<svg::Handle> =
-    LazyLock::new(|| svg::Handle::from_memory(BRAND_MARK_SVG.as_bytes()));
+    LazyLock::new(|| svg::Handle::from_memory(crate::app_icon::BRAND_MARK_SVG.as_bytes()));
 
 pub fn brand_mark<'a>(size: f32) -> Svg<'a, Theme> {
     svg(BRAND_HANDLE.clone()).width(size).height(size)

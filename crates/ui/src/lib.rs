@@ -1,3 +1,4 @@
+pub mod app_icon;
 pub mod brand_icons;
 pub mod coordinator;
 mod coordinator_bootstrap;
@@ -11,6 +12,7 @@ mod coordinator_studio;
 mod coordinator_turns;
 mod events_state;
 pub mod hub_state;
+mod icon_raster;
 pub mod icons;
 pub mod layout_state;
 pub mod message;
@@ -54,11 +56,24 @@ pub fn run() -> anyhow::Result<()> {
         .title(AppState::title)
         .theme(AppState::theme)
         .subscription(AppState::subscription)
-        .exit_on_close_request(false)
-        .window_size((1280.0, 820.0))
-        .centered()
+        .window(window_settings())
         .antialiasing(true)
         .run()?;
 
     Ok(())
+}
+
+pub fn window_settings() -> iced::window::Settings {
+    iced::window::Settings {
+        size: iced::Size::new(1280.0, 820.0),
+        position: iced::window::Position::Centered,
+        exit_on_close_request: false,
+        icon: app_icon::window_icon(),
+        #[cfg(target_os = "linux")]
+        platform_specific: iced::window::settings::PlatformSpecific {
+            application_id: String::from(app_icon::APP_ID),
+            ..Default::default()
+        },
+        ..iced::window::Settings::default()
+    }
 }

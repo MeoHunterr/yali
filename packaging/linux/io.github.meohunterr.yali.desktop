@@ -9,4 +9,4 @@ Terminal=false
 Categories=Development;
 Keywords=AI;LLM;GGUF;Ollama;Inference;Chat;Local;
 StartupNotify=true
-StartupWMClass=yali
+StartupWMClass=io.github.meohunterr.yali
