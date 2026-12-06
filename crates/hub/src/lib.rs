@@ -4,6 +4,9 @@ pub mod brand;
 pub mod client;
 pub mod downloader;
 mod engine_archive;
+mod engine_archive_fs;
+mod engine_archive_links;
+mod engine_download;
 pub mod engine_installer;
 mod engine_matcher;
 pub mod error;
@@ -12,6 +15,7 @@ pub mod parser;
 pub mod quants;
 pub mod recommend;
 mod transfer;
+mod transfer_io;
 pub mod verify;
 
 pub use brand::{VERIFIED_AUTHORS, infer_model_brand, is_verified_author};
@@ -52,3 +56,5 @@ mod mock_server;
 mod mock_storage;
 #[cfg(test)]
 mod recommend_tests;
+#[cfg(test)]
+mod security_tests;

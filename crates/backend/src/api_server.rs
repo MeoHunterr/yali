@@ -1,36 +1,35 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::net::TcpListener;
+use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 use yali_core::{
     ApiRequestLog, ApiServerConfig, ApiServerStatus, BackendKind, CancellationToken, CoreError,
     OffloadPlan, StorageRepository,
 };
 
-use crate::api_http::{
-    RawHttpRequest, build_gguf_launch_spec, check_bearer_auth, format_gguf_models_json,
-    parse_chat_body, read_http_request, status_reason, write_cors_preflight, write_json_response,
-    write_openai_error,
-};
+use crate::api_http_guard::write_openai_error;
 pub use crate::api_proxy::ApiUpstream;
-use crate::api_proxy::{SwappableLlamaUpstream, proxy_chat_completions};
+use crate::api_proxy::SwappableLlamaUpstream;
+use crate::api_routes::handle_connection;
 use crate::llama_process::LlamaServerManager;
 
-const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
+const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
+const MAX_CONCURRENT_CONNECTIONS: usize = 64;
+const MAX_OVERLOAD_RESPONSES: usize = 16;
 
-struct ServerContext {
-    config: ApiServerConfig,
-    http: reqwest::Client,
-    storage: Arc<dyn StorageRepository>,
-    upstream: Arc<dyn ApiUpstream>,
-    offload_plans: Arc<RwLock<HashMap<String, OffloadPlan>>>,
-    log_tx: mpsc::Sender<ApiRequestLog>,
-    cancel: CancellationToken,
+pub(crate) struct ServerContext {
+    pub config: ApiServerConfig,
+    pub http: reqwest::Client,
+    pub storage: Arc<dyn StorageRepository>,
+    pub upstream: Arc<dyn ApiUpstream>,
+    pub offload_plans: Arc<RwLock<HashMap<String, OffloadPlan>>>,
+    pub log_tx: mpsc::Sender<ApiRequestLog>,
+    pub cancel: CancellationToken,
 }
 
 pub struct LocalApiServer {
@@ -153,226 +152,42 @@ impl LocalApiServer {
 }
 
 async fn run_accept_loop(listener: TcpListener, ctx: Arc<ServerContext>) {
+    let conn_sem = Arc::new(Semaphore::new(MAX_CONCURRENT_CONNECTIONS));
+    let overload_sem = Arc::new(Semaphore::new(MAX_OVERLOAD_RESPONSES));
+
     loop {
         let accepted = tokio::select! {
             biased;
             () = ctx.cancel.cancelled() => break,
             res = listener.accept() => res,
         };
-        let Ok((socket, _)) = accepted else {
-            continue;
+        let Ok((mut socket, _)) = accepted else {
+            // Back off on transient accept failures (e.g. EMFILE) to avoid a 100% CPU spin loop.
+            tokio::select! {
+                biased;
+                () = ctx.cancel.cancelled() => break,
+                () = tokio::time::sleep(ACCEPT_ERROR_BACKOFF) => continue,
+            }
         };
-        let conn_ctx = Arc::clone(&ctx);
-        tokio::spawn(async move {
-            handle_connection(socket, conn_ctx).await;
-        });
-    }
-}
-
-async fn handle_connection(mut socket: TcpStream, ctx: Arc<ServerContext>) {
-    let _ = socket.set_nodelay(true);
-    let Ok(Ok(Some(req))) =
-        tokio::time::timeout(HEADER_READ_TIMEOUT, read_http_request(&mut socket)).await
-    else {
-        return;
-    };
-
-    if req.method == "OPTIONS" && ctx.config.enable_cors {
-        let _ = write_cors_preflight(&mut socket).await;
-        return;
-    }
-
-    let started_at = Instant::now();
-    let timestamp_unix_ms = now_unix_ms();
-    let method = req.method.clone();
-    let path = req.path.clone();
-
-    let (status, model, tokens_per_second) = dispatch_request(&mut socket, &ctx, req).await;
-    let latency_ms = u64::try_from(started_at.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let _ = ctx.log_tx.try_send(ApiRequestLog {
-        timestamp_unix_ms,
-        method,
-        path,
-        model,
-        status,
-        latency_ms,
-        tokens_per_second,
-    });
-}
-
-async fn dispatch_request(
-    socket: &mut TcpStream,
-    ctx: &ServerContext,
-    req: RawHttpRequest,
-) -> (u16, Option<String>, Option<f64>) {
-    let cors = ctx.config.enable_cors;
-    if req.path == "/health" {
-        if req.method != "GET" {
-            let st = write_openai_error(
-                socket,
-                405,
-                "Method Not Allowed",
-                "invalid_request_error",
-                "GET required",
-                cors,
-            )
-            .await
-            .unwrap_or(405);
-            return (st, None, None);
-        }
-        let _ = write_json_response(socket, 200, "OK", "{\"status\":\"ok\"}", cors).await;
-        return (200, None, None);
-    }
-
-    if let Some(expected_key) = ctx.config.normalized_api_key()
-        && !check_bearer_auth(&req, expected_key)
-    {
-        let st = write_openai_error(
-            socket,
-            401,
-            "Unauthorized",
-            "authentication_error",
-            "invalid or missing bearer token",
-            cors,
-        )
-        .await
-        .unwrap_or(401);
-        return (st, None, None);
-    }
-
-    dispatch_v1_route(socket, ctx, req).await
-}
-
-async fn dispatch_v1_route(
-    socket: &mut TcpStream,
-    ctx: &ServerContext,
-    req: RawHttpRequest,
-) -> (u16, Option<String>, Option<f64>) {
-    let cors = ctx.config.enable_cors;
-    match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/v1/models") => (handle_list_models(socket, ctx).await, None, None),
-        ("POST", "/v1/chat/completions") => handle_chat_completions(socket, ctx, &req.body).await,
-        (_, "/v1/models" | "/v1/chat/completions") => {
-            let st = write_openai_error(
-                socket,
-                405,
-                "Method Not Allowed",
-                "invalid_request_error",
-                "method not allowed",
-                cors,
-            )
-            .await
-            .unwrap_or(405);
-            (st, None, None)
-        }
-        _ => {
-            let st = write_openai_error(
-                socket,
-                404,
-                "Not Found",
-                "invalid_request_error",
-                "route not found",
-                cors,
-            )
-            .await
-            .unwrap_or(404);
-            (st, None, None)
+        if let Ok(permit) = Arc::clone(&conn_sem).try_acquire_owned() {
+            let conn_ctx = Arc::clone(&ctx);
+            tokio::spawn(async move {
+                let _permit = permit;
+                handle_connection(socket, conn_ctx).await;
+            });
+        } else if let Ok(permit) = Arc::clone(&overload_sem).try_acquire_owned() {
+            tokio::spawn(async move {
+                let _permit = permit;
+                let _ = write_openai_error(
+                    &mut socket,
+                    503,
+                    "Service Unavailable",
+                    "server_error",
+                    "too many concurrent connections",
+                    false,
+                )
+                .await;
+            });
         }
     }
-}
-
-async fn handle_list_models(socket: &mut TcpStream, ctx: &ServerContext) -> u16 {
-    let storage = Arc::clone(&ctx.storage);
-    let Ok(Ok(models)) = tokio::task::spawn_blocking(move || storage.list_models()).await else {
-        return write_openai_error(
-            socket,
-            500,
-            "Internal Server Error",
-            "server_error",
-            "failed to query registered models",
-            ctx.config.enable_cors,
-        )
-        .await
-        .unwrap_or(500);
-    };
-    let payload = format_gguf_models_json(models);
-    let _ = write_json_response(socket, 200, "OK", &payload, ctx.config.enable_cors).await;
-    200
-}
-
-async fn handle_chat_completions(
-    socket: &mut TcpStream,
-    ctx: &ServerContext,
-    raw_body: &[u8],
-) -> (u16, Option<String>, Option<f64>) {
-    let cors = ctx.config.enable_cors;
-    let (body_json, req_model, _stream) = match parse_chat_body(raw_body) {
-        Ok(parsed) => parsed,
-        Err((maybe_model, msg)) => {
-            let st = write_openai_error(
-                socket,
-                400,
-                "Bad Request",
-                "invalid_request_error",
-                msg,
-                cors,
-            )
-            .await
-            .unwrap_or(400);
-            return (st, maybe_model, None);
-        }
-    };
-    let upstream_url = match ensure_gguf_upstream(ctx, &req_model).await {
-        Ok(url) => url,
-        Err((code, msg)) => {
-            let st =
-                write_openai_error(socket, code, status_reason(code), "model_error", &msg, cors)
-                    .await
-                    .unwrap_or(code);
-            return (st, Some(req_model), None);
-        }
-    };
-    let (status, tps) = proxy_chat_completions(
-        &ctx.http,
-        &upstream_url,
-        body_json,
-        cors,
-        &ctx.cancel,
-        socket,
-    )
-    .await
-    .unwrap_or((502, None));
-    (status, Some(req_model), tps)
-}
-
-async fn ensure_gguf_upstream(
-    ctx: &ServerContext,
-    model_key: &str,
-) -> Result<String, (u16, String)> {
-    let storage = Arc::clone(&ctx.storage);
-    let models = tokio::task::spawn_blocking(move || storage.list_models())
-        .await
-        .map_err(|e| (500_u16, format!("storage join error: {e}")))?
-        .map_err(|e| (500_u16, e.to_string()))?;
-    let spec = {
-        let guard = match ctx.offload_plans.read() {
-            Ok(g) => g,
-            Err(poisoned) => poisoned.into_inner(),
-        };
-        build_gguf_launch_spec(models, model_key, &guard)?
-    };
-    ctx.upstream
-        .resolve_model_endpoint(spec, &ctx.cancel)
-        .await
-        .map_err(|err| match err {
-            CoreError::Timeout(msg) => (504_u16, msg),
-            CoreError::NotFound { .. } => (404_u16, err.to_string()),
-            other => (502_u16, other.to_string()),
-        })
-}
-
-fn now_unix_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0_i64, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }

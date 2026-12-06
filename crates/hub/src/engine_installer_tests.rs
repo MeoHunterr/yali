@@ -43,6 +43,7 @@ fn asset(name: &str) -> GithubReleaseAsset {
         name: name.to_owned(),
         browser_download_url: format!("http://127.0.0.1/download/{name}"),
         size: 1024,
+        digest: None,
     }
 }
 
@@ -194,7 +195,7 @@ mod unix_tests {
 
     use super::{TestResult, hw_with_gpu};
     use crate::engine_installer::{EngineInstaller, EngineInstallerConfig};
-    use crate::mock_server::{MemoryStorage, MockHfServer, MockReply};
+    use crate::mock_server::{MemoryStorage, MockHfServer, MockReply, sha256_hex};
 
     fn build_mock_unix_tar_gz(version_text: &str) -> Result<Vec<u8>, std::io::Error> {
         let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
@@ -248,18 +249,21 @@ mod unix_tests {
         );
         let blob_server = MockHfServer::start_routed(blob_routes).await?;
 
+        let digest = format!("sha256:{}", sha256_hex(&archive_bytes));
         let release_json = serde_json::json!({
             "tag_name": "b8123",
             "assets": [
                 {
                     "name": "llama-b8123-bin-ubuntu-vulkan-x64.tar.gz",
                     "browser_download_url": format!("{}{asset_path}", blob_server.base_url),
-                    "size": archive_bytes.len()
+                    "size": archive_bytes.len(),
+                    "digest": digest
                 },
                 {
                     "name": "llama-b8123-bin-ubuntu-x64.tar.gz",
                     "browser_download_url": format!("{}/unused.tar.gz", blob_server.base_url),
-                    "size": 512
+                    "size": 512,
+                    "digest": digest
                 }
             ]
         })

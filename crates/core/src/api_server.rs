@@ -15,7 +15,7 @@ impl Default for ApiServerConfig {
     fn default() -> Self {
         Self {
             port: DEFAULT_API_SERVER_PORT,
-            enable_cors: true,
+            enable_cors: false,
             api_key: None,
         }
     }
@@ -56,7 +56,7 @@ impl Default for ApiServerStatus {
             running: false,
             bind_addr: None,
             port: DEFAULT_API_SERVER_PORT,
-            enable_cors: true,
+            enable_cors: false,
             require_api_key: false,
         }
     }

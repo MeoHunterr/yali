@@ -3,9 +3,10 @@ use std::error::Error;
 use std::path::PathBuf;
 
 use yali_core::{
-    CoreError, DownloadId, DownloadJob, DownloadState, FitVerdict, GpuDevice, GpuVendor,
-    HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery, HubSortOrder, ModelBrand,
-    ModelCapability, QuantFile, QuantOption,
+    ApiServerConfig, ApiServerStatus, CoreError, DownloadId, DownloadJob, DownloadState,
+    FitVerdict, GpuDevice, GpuVendor, HardwareProfile, HubModelDetails, HubModelSummary,
+    HubSearchQuery, HubSortOrder, ModelBrand, ModelCapability, QuantFile, QuantOption,
+    validate_relative_filename, validate_repo_id,
 };
 
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -135,4 +136,49 @@ fn download_job_roundtrip_and_fit_verdict_evaluation() -> Result<(), Box<dyn Err
         FitVerdict::FitsInSystemRam
     );
     Ok(())
+}
+
+#[test]
+fn api_server_defaults_disable_cors_and_hub_validators_block_control_and_windows_reserved() {
+    assert!(!ApiServerConfig::default().enable_cors);
+    assert!(!ApiServerStatus::default().enable_cors);
+
+    for bad_repo in [
+        "Qwen/model\0name",
+        "Qwen/model\r\n",
+        "Qwen\t/model",
+        "CON/model",
+        "author/nul",
+        "author/COM1.gguf",
+        "author/LPT9",
+        "author/model.",
+        "author/model ",
+    ] {
+        assert!(
+            matches!(validate_repo_id(bad_repo), Err(CoreError::Validation(_))),
+            "expected repo_id rejection for {bad_repo:?}"
+        );
+    }
+
+    for bad_file in [
+        "model\0.gguf",
+        "model\n.gguf",
+        "sub/CON.gguf",
+        "NUL",
+        "com3.bin",
+        "sub/lpt1.gguf",
+        "model.gguf.",
+        "model.gguf ",
+    ] {
+        assert!(
+            matches!(
+                validate_relative_filename(bad_file),
+                Err(CoreError::Validation(_))
+            ),
+            "expected filename rejection for {bad_file:?}"
+        );
+    }
+
+    assert!(validate_repo_id("Qwen/Qwen2.5-7B-GGUF").is_ok());
+    assert!(validate_relative_filename("Q4_K_M/model-Q4_K_M.gguf").is_ok());
 }

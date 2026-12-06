@@ -1,71 +1,27 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use reqwest::StatusCode;
 use reqwest::header::RANGE;
-use tokio::fs::{File, OpenOptions};
+use tokio::fs::File;
 use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 use yali_core::{CoreError, DownloadJob, DownloadState, QuantFile};
 
 use crate::downloader::{ControlSignal, DownloadEvent, DownloadManager, now_unix_ms};
 use crate::error::HubError;
-use crate::verify::{
-    file_has_len, inspect_disk_bytes, remove_part_files, resolve_final_path, resolve_part_path,
-    verify_rename_and_register,
+use crate::http::{
+    ERROR_SNIPPET_CHARS, MAX_ERROR_RESPONSE_BYTES, read_truncated_error_bytes, truncate_snippet,
 };
+use crate::transfer_io::{
+    ProgressTracker, open_part_for_response, prepare_part_offset, wait_signal,
+};
+use crate::verify::{inspect_disk_bytes, remove_part_files, verify_rename_and_register};
 
 enum FileTransferStatus {
     Completed,
     Interrupted(ControlSignal),
-}
-
-struct ProgressTracker {
-    interval: Duration,
-    last_emit: Instant,
-    last_bytes: u64,
-    smoothed_bps: f64,
-}
-
-impl ProgressTracker {
-    fn new(interval: Duration, initial_bytes: u64) -> Self {
-        Self {
-            interval,
-            last_emit: Instant::now(),
-            last_bytes: initial_bytes,
-            smoothed_bps: 0.0,
-        }
-    }
-
-    fn reset_baseline(&mut self, baseline_bytes: u64) {
-        self.last_bytes = baseline_bytes;
-        self.last_emit = Instant::now();
-    }
-
-    fn maybe_sample(&mut self, current_bytes: u64, total_bytes: u64) -> Option<(u64, Option<u64>)> {
-        let elapsed = self.last_emit.elapsed();
-        if elapsed < self.interval {
-            return None;
-        }
-        let delta = current_bytes.saturating_sub(self.last_bytes);
-        let secs = elapsed.as_secs_f64().max(1e-6);
-        let instant_bps = (delta as f64) / secs;
-        // Exponential moving average (alpha = 0.3) dampens TCP burstiness for stable ETA display.
-        self.smoothed_bps = if self.smoothed_bps <= 0.0 {
-            instant_bps
-        } else {
-            (0.3 * instant_bps) + (0.7 * self.smoothed_bps)
-        };
-        self.last_emit = Instant::now();
-        self.last_bytes = current_bytes;
-
-        let speed_bps = self.smoothed_bps.round().max(0.0) as u64;
-        let remaining = total_bytes.saturating_sub(current_bytes);
-        let eta_secs = (speed_bps > 0).then(|| remaining.div_ceil(speed_bps));
-        Some((speed_bps, eta_secs))
-    }
 }
 
 impl DownloadManager {
@@ -148,11 +104,11 @@ impl DownloadManager {
         };
         if !matches!(resp.status(), StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
             let status = resp.status().as_u16();
-            let body = resp.text().await.unwrap_or_default();
+            let raw = read_truncated_error_bytes(resp, MAX_ERROR_RESPONSE_BYTES).await;
             return Err(HubError::HttpStatus {
                 status,
                 endpoint: url,
-                message: body,
+                message: truncate_snippet(&raw, ERROR_SNIPPET_CHARS),
             }
             .into());
         }
@@ -309,82 +265,5 @@ impl DownloadManager {
         job.error = Some(err.to_string());
         job.updated_at_unix_ms = now_unix_ms().max(job.created_at_unix_ms);
         let _ = self.save_and_emit(job).await;
-    }
-}
-
-async fn prepare_part_offset(
-    target_dir: &Path,
-    file: &QuantFile,
-    prior_bytes: u64,
-    tracker: &mut ProgressTracker,
-) -> Result<Option<(std::path::PathBuf, u64)>, CoreError> {
-    let final_path = resolve_final_path(target_dir, &file.filename)?;
-    if let Some(parent) = final_path.parent() {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(HubError::Io)?;
-    }
-    if file_has_len(&final_path, file.size_bytes).await {
-        return Ok(None);
-    }
-    let part_path = resolve_part_path(&final_path);
-    let mut offset = tokio::fs::metadata(&part_path).await.map_or(0, |m| m.len());
-    if offset > file.size_bytes {
-        let _ = tokio::fs::remove_file(&part_path).await;
-        offset = 0;
-        tracker.reset_baseline(prior_bytes);
-    }
-    if offset == file.size_bytes {
-        return Ok(None);
-    }
-    Ok(Some((part_path, offset)))
-}
-
-async fn open_part_for_response(
-    url: &str,
-    status: StatusCode,
-    part_path: &Path,
-    offset: u64,
-    prior_bytes: u64,
-    tracker: &mut ProgressTracker,
-) -> Result<(File, u64), CoreError> {
-    if status == StatusCode::PARTIAL_CONTENT && offset > 0 {
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(part_path)
-            .await
-            .map_err(HubError::Io)?;
-        return Ok((file, offset));
-    }
-    if status == StatusCode::OK {
-        if offset > 0 {
-            tracker.reset_baseline(prior_bytes);
-        }
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .open(part_path)
-            .await
-            .map_err(HubError::Io)?;
-        return Ok((file, 0));
-    }
-    Err(HubError::HttpStatus {
-        status: status.as_u16(),
-        endpoint: url.to_owned(),
-        message: format!("HTTP status {status}"),
-    }
-    .into())
-}
-
-async fn wait_signal(signal_rx: &mut watch::Receiver<Option<ControlSignal>>) -> ControlSignal {
-    loop {
-        if let Some(sig) = *signal_rx.borrow_and_update() {
-            return sig;
-        }
-        if signal_rx.changed().await.is_err() {
-            return ControlSignal::Cancel;
-        }
     }
 }

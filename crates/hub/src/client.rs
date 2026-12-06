@@ -10,7 +10,8 @@ use yali_core::{
 
 use crate::error::HubError;
 use crate::http::{
-    DEFAULT_CONNECT_TIMEOUT, YALI_USER_AGENT, build_http_client, decode_json_response,
+    DEFAULT_CONNECT_TIMEOUT, MAX_README_RESPONSE_BYTES, YALI_USER_AGENT, build_http_client,
+    decode_json_response, read_bounded_bytes,
 };
 use crate::parser::{RawHfModel, parse_model_details, parse_summary_with_fit_hint};
 use crate::recommend::rank_query_results;
@@ -278,7 +279,13 @@ impl HubClient {
         if !resp.status().is_success() {
             return None;
         }
-        resp.text().await.ok()
+        let bytes = read_bounded_bytes(resp, MAX_README_RESPONSE_BYTES)
+            .await
+            .ok()?;
+        Some(match String::from_utf8(bytes) {
+            Ok(s) => s,
+            Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
+        })
     }
 }
 

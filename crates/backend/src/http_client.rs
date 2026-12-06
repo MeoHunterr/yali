@@ -1,18 +1,19 @@
 use std::time::{Duration, Instant};
 
-use futures::StreamExt;
 use reqwest::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL};
 use tokio::sync::mpsc;
 use yali_core::{
-    BackendKind, CoreError, EventSink, InferenceRequest, ModelDescriptor, RequestId, StreamEvent,
+    BackendKind, CoreError, EventSink, InferenceRequest, ModelDescriptor, StreamEvent,
 };
 
-use crate::sse::{ParsedSseItem, SseError, SseParser, extract_error_message};
+use crate::http_stream::{
+    MAX_ERROR_BODY_BYTES, MAX_JSON_BODY_BYTES, format_http_status_error, map_reqwest_err,
+    pump_sse_stream, read_bounded_bytes, read_error_response, read_truncated_bytes,
+};
 pub use crate::wire::{CancelSignal, EndpointConfig, MpscEventSink, bounded_event_channel};
-use crate::wire::{StreamTimingTracker, resolve_chat_url, resolve_health_url, resolve_models_url};
+use crate::wire::{resolve_chat_url, resolve_health_url, resolve_models_url};
 use crate::wire_payload::{WireChatRequest, WireModelsPayload};
 
-const MAX_ERROR_BODY_BYTES: usize = 16 * 1024;
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const METADATA_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -60,14 +61,8 @@ impl HttpStreamClient {
         let resp = req.send().await.map_err(|err| map_reqwest_err(kind, err))?;
         if !resp.status().is_success() {
             let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            let detail = extract_error_message(&body);
-            let msg = if detail.is_empty() {
-                format!("HTTP {status}")
-            } else {
-                format!("HTTP {status}: {detail}")
-            };
-            return Err(CoreError::Backend { kind, message: msg });
+            let body = read_truncated_bytes(resp, MAX_ERROR_BODY_BYTES).await;
+            return Err(format_http_status_error(kind, status, &body));
         }
         Ok(())
     }
@@ -90,20 +85,11 @@ impl HttpStreamClient {
         let resp = req.send().await.map_err(|err| map_reqwest_err(kind, err))?;
         if !resp.status().is_success() {
             let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            let detail = extract_error_message(&body);
-            let msg = if detail.is_empty() {
-                format!("HTTP {status}")
-            } else {
-                format!("HTTP {status}: {detail}")
-            };
-            return Err(CoreError::Backend { kind, message: msg });
+            let body = read_truncated_bytes(resp, MAX_ERROR_BODY_BYTES).await;
+            return Err(format_http_status_error(kind, status, &body));
         }
-        let raw = resp
-            .text()
-            .await
-            .map_err(|err| map_reqwest_err(kind, err))?;
-        let parsed: WireModelsPayload = serde_json::from_str(&raw)
+        let raw = read_bounded_bytes(kind, resp, MAX_JSON_BODY_BYTES).await?;
+        let parsed: WireModelsPayload = serde_json::from_slice(&raw)
             .map_err(|err| CoreError::Serialization(format!("invalid models response: {err}")))?;
         Ok(parsed.into_descriptors(kind, &endpoint.base_url))
     }
@@ -218,180 +204,5 @@ impl HttpStreamClient {
             return Err(read_error_response(kind, response, stop).await);
         }
         Ok(response)
-    }
-}
-
-async fn pump_sse_stream(
-    kind: BackendKind,
-    request_id: RequestId,
-    thinking_enabled: bool,
-    started_at: Instant,
-    response: reqwest::Response,
-    sink: &dyn EventSink,
-    stop: &mut CancelSignal,
-) -> Result<(), CoreError> {
-    let mut byte_stream = response.bytes_stream();
-    let mut parser = SseParser::with_thinking(thinking_enabled);
-    let mut tracker = StreamTimingTracker::new(started_at);
-
-    while !parser.is_done() {
-        // Poll cancellation first so buffered socket data never delays an explicit Stop action.
-        let next_chunk = tokio::select! {
-            biased;
-            () = stop.cancelled() => return Err(CoreError::Cancelled),
-            chunk = byte_stream.next() => chunk,
-        };
-
-        let Some(chunk_res) = next_chunk else {
-            let trailing = parser.finish().map_err(|err| map_sse_err(kind, err))?;
-            emit_items(request_id, trailing, &mut tracker, sink, stop).await?;
-            break;
-        };
-
-        let bytes = chunk_res.map_err(|err| map_reqwest_err(kind, err))?;
-        let items = parser
-            .push_bytes(&bytes)
-            .map_err(|err| map_sse_err(kind, err))?;
-        if emit_items(request_id, items, &mut tracker, sink, stop).await? {
-            break;
-        }
-    }
-
-    if !tracker.emitted_usage && tracker.observed_deltas > 0 {
-        let stats = tracker.build_stats(0, tracker.observed_deltas, Instant::now());
-        send_cancellable(sink, StreamEvent::UsageStats { request_id, stats }, stop).await?;
-    }
-
-    send_cancellable(
-        sink,
-        StreamEvent::Completed {
-            request_id,
-            finish_reason: tracker.finish_reason,
-        },
-        stop,
-    )
-    .await
-}
-
-async fn emit_items(
-    request_id: RequestId,
-    items: Vec<ParsedSseItem>,
-    tracker: &mut StreamTimingTracker,
-    sink: &dyn EventSink,
-    stop: &mut CancelSignal,
-) -> Result<bool, CoreError> {
-    for item in items {
-        match item {
-            ParsedSseItem::ReasoningDelta(delta) => {
-                let now = Instant::now();
-                tracker.record_delta(now);
-                send_cancellable(
-                    sink,
-                    StreamEvent::ReasoningDelta { request_id, delta },
-                    stop,
-                )
-                .await?;
-                maybe_emit_periodic_usage(request_id, tracker, now, sink, stop).await?;
-            }
-            ParsedSseItem::ContentDelta(delta) => {
-                let now = Instant::now();
-                tracker.record_delta(now);
-                send_cancellable(sink, StreamEvent::TokenDelta { request_id, delta }, stop).await?;
-                maybe_emit_periodic_usage(request_id, tracker, now, sink, stop).await?;
-            }
-            ParsedSseItem::Usage(usage) => {
-                let stats = tracker.build_stats(
-                    usage.prompt_tokens,
-                    usage.completion_tokens,
-                    Instant::now(),
-                );
-                send_cancellable(sink, StreamEvent::UsageStats { request_id, stats }, stop).await?;
-            }
-            ParsedSseItem::FinishReason(reason) => {
-                tracker.finish_reason = Some(reason);
-            }
-            ParsedSseItem::Done => return Ok(true),
-        }
-    }
-    Ok(false)
-}
-
-async fn maybe_emit_periodic_usage(
-    request_id: RequestId,
-    tracker: &StreamTimingTracker,
-    now: Instant,
-    sink: &dyn EventSink,
-    stop: &mut CancelSignal,
-) -> Result<(), CoreError> {
-    if !tracker.emitted_usage && tracker.observed_deltas.is_multiple_of(16) {
-        let stats = tracker.build_live_stats(now);
-        send_cancellable(sink, StreamEvent::UsageStats { request_id, stats }, stop).await?;
-    }
-    Ok(())
-}
-
-async fn send_cancellable(
-    sink: &dyn EventSink,
-    event: StreamEvent,
-    stop: &mut CancelSignal,
-) -> Result<(), CoreError> {
-    tokio::select! {
-        biased;
-        () = stop.cancelled() => Err(CoreError::Cancelled),
-        res = sink.send(event) => res,
-    }
-}
-
-async fn read_error_response(
-    kind: BackendKind,
-    response: reqwest::Response,
-    stop: &mut CancelSignal,
-) -> CoreError {
-    let status = response.status();
-    let mut stream = response.bytes_stream();
-    let mut collected = Vec::new();
-
-    while collected.len() < MAX_ERROR_BODY_BYTES {
-        let next = tokio::select! {
-            biased;
-            () = stop.cancelled() => return CoreError::Cancelled,
-            chunk = stream.next() => chunk,
-        };
-        match next {
-            Some(Ok(bytes)) => {
-                let remaining = MAX_ERROR_BODY_BYTES.saturating_sub(collected.len());
-                collected.extend_from_slice(&bytes[..bytes.len().min(remaining)]);
-            }
-            Some(Err(_)) | None => break,
-        }
-    }
-
-    let raw_body = String::from_utf8_lossy(&collected);
-    let detail = extract_error_message(&raw_body);
-    let message = if detail.is_empty() {
-        format!("HTTP {status}")
-    } else {
-        format!("HTTP {status}: {detail}")
-    };
-    CoreError::Backend { kind, message }
-}
-
-fn map_reqwest_err(kind: BackendKind, err: reqwest::Error) -> CoreError {
-    if err.is_timeout() {
-        CoreError::Timeout(format!("{kind} HTTP timeout: {err}"))
-    } else {
-        CoreError::Backend {
-            kind,
-            message: err.to_string(),
-        }
-    }
-}
-
-fn map_sse_err(kind: BackendKind, err: SseError) -> CoreError {
-    match err {
-        SseError::UpstreamError(message) => CoreError::Backend { kind, message },
-        SseError::InvalidUtf8(_)
-        | SseError::InvalidJson { .. }
-        | SseError::BufferLimitExceeded(_) => CoreError::Serialization(err.to_string()),
     }
 }

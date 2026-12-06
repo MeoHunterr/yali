@@ -54,7 +54,7 @@ impl Default for ServerUiState {
             status: ApiServerStatus::default(),
             port_input: DEFAULT_API_SERVER_PORT.to_string(),
             api_key_input: String::new(),
-            enable_cors: true,
+            enable_cors: false,
             copied_endpoint: false,
             logs: VecDeque::new(),
         }

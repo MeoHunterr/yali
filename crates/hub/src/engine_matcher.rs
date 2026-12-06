@@ -21,6 +21,7 @@ pub struct GithubReleaseAsset {
     pub name: String,
     pub browser_download_url: String,
     pub size: u64,
+    pub digest: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

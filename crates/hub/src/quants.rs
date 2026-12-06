@@ -182,17 +182,27 @@ pub(crate) fn sibling_to_quant_file(sib: &RawHfSibling) -> Option<QuantFile> {
         .and_then(|l| l.size)
         .or(sib.size)
         .filter(|&s| s > 0)?;
-    let sha256 = sib
-        .lfs
-        .as_ref()
-        .and_then(|l| l.sha256.as_deref().or(l.oid.as_deref()))
-        .map(|s| s.trim().to_ascii_lowercase())
-        .filter(|s| is_valid_sha256_hex(s));
+    let sha256 = sib.lfs.as_ref().and_then(|l| {
+        l.sha256
+            .as_deref()
+            .and_then(normalize_sha256)
+            .or_else(|| l.oid.as_deref().and_then(normalize_sha256))
+    });
     Some(QuantFile {
         filename: sib.rfilename.clone(),
         size_bytes,
         sha256,
     })
+}
+
+fn normalize_sha256(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    let stripped = trimmed
+        .strip_prefix("sha256:")
+        .or_else(|| trimmed.strip_prefix("SHA256:"))
+        .unwrap_or(trimmed);
+    let lower = stripped.to_ascii_lowercase();
+    is_valid_sha256_hex(&lower).then_some(lower)
 }
 
 pub fn parse_shard_filename(filename: &str) -> Option<(&str, u32, u32)> {

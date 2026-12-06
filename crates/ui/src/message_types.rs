@@ -193,7 +193,7 @@ const fn default_api_port() -> u16 {
 }
 
 const fn default_enable_cors() -> bool {
-    true
+    false
 }
 
 const fn default_eject_model_on_exit() -> bool {
@@ -210,7 +210,7 @@ impl Default for StudioSettings {
             active_model_id: None,
             default_models_dir: default_models_dir(),
             api_server_port: DEFAULT_API_SERVER_PORT,
-            api_server_cors: true,
+            api_server_cors: false,
             api_server_key: None,
             auto_load_last_model: false,
             eject_model_on_exit: true,

@@ -1,9 +1,13 @@
-use serde::Deserialize;
 use thiserror::Error;
 
+pub(crate) use crate::sse_payload::extract_error_message;
+use crate::sse_payload::{
+    ChatCompletionChunk, ChoiceDelta, append_usage_items, is_complete_json_object,
+};
 use crate::think::ThinkTagSplitter;
 
 const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
+const MAX_SSE_DATA_LINES: usize = 1024;
 const COMPACT_THRESHOLD_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -41,6 +45,7 @@ pub struct SseParser {
     buffer: Vec<u8>,
     read_offset: usize,
     data_lines: Vec<String>,
+    data_bytes: usize,
     event_name: Option<String>,
     saw_first_line: bool,
     saw_native_reasoning: bool,
@@ -137,9 +142,8 @@ impl SseParser {
             None => return Ok(None),
         };
 
-        let raw_line = &slice[..line_end];
-        let decoded =
-            std::str::from_utf8(raw_line).map_err(|err| SseError::InvalidUtf8(err.to_string()))?;
+        let decoded = std::str::from_utf8(&slice[..line_end])
+            .map_err(|err| SseError::InvalidUtf8(err.to_string()))?;
         let cleaned = if !self.saw_first_line {
             self.saw_first_line = true;
             decoded.strip_prefix('\u{feff}').unwrap_or(decoded)
@@ -202,16 +206,22 @@ impl SseParser {
         &mut self,
         raw_value: &str,
     ) -> Result<Option<Vec<ParsedSseItem>>, SseError> {
-        if self.data_lines.len() >= 1024 {
-            return Err(SseError::BufferLimitExceeded(MAX_SSE_BUFFER_BYTES));
-        }
         let trimmed = raw_value.trim();
         let mut prior = Vec::new();
         if !self.data_lines.is_empty() && (trimmed == "[DONE]" || is_complete_json_object(trimmed))
         {
             prior = self.dispatch_event()?;
         }
+        let sep = usize::from(!self.data_lines.is_empty());
+        let next_bytes = self
+            .data_bytes
+            .saturating_add(raw_value.len())
+            .saturating_add(sep);
+        if self.data_lines.len() >= MAX_SSE_DATA_LINES || next_bytes > MAX_SSE_BUFFER_BYTES {
+            return Err(SseError::BufferLimitExceeded(MAX_SSE_BUFFER_BYTES));
+        }
         self.data_lines.push(raw_value.to_owned());
+        self.data_bytes = next_bytes;
         if self.can_flush_immediately(trimmed) {
             let mut now = self.dispatch_event()?;
             if prior.is_empty() {
@@ -239,6 +249,7 @@ impl SseParser {
     fn dispatch_event(&mut self) -> Result<Vec<ParsedSseItem>, SseError> {
         let payload = self.data_lines.join("\n");
         self.data_lines.clear();
+        self.data_bytes = 0;
         let event_name = self.event_name.take();
 
         let trimmed = payload.trim();
@@ -314,83 +325,4 @@ impl SseParser {
             items.push(ParsedSseItem::FinishReason(reason));
         }
     }
-}
-
-fn is_complete_json_object(s: &str) -> bool {
-    s.starts_with('{')
-        && s.ends_with('}')
-        && serde_json::from_str::<serde::de::IgnoredAny>(s).is_ok()
-}
-
-fn append_usage_items(
-    usage: Option<RawUsage>,
-    timings: Option<LlamaTimings>,
-    items: &mut Vec<ParsedSseItem>,
-) {
-    if let Some(usage) = usage {
-        items.push(ParsedSseItem::Usage(TokenUsage {
-            prompt_tokens: usage.prompt_tokens,
-            completion_tokens: usage.completion_tokens,
-        }));
-    } else if let Some(timings) = timings
-        && (timings.prompt_n.is_some() || timings.predicted_n.is_some())
-    {
-        items.push(ParsedSseItem::Usage(TokenUsage {
-            prompt_tokens: timings.prompt_n.unwrap_or(0),
-            completion_tokens: timings.predicted_n.unwrap_or(0),
-        }));
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct ChatCompletionChunk {
-    #[serde(default)]
-    choices: Vec<StreamChoice>,
-    message: Option<ChoiceDelta>,
-    done: Option<bool>,
-    usage: Option<RawUsage>,
-    timings: Option<LlamaTimings>,
-    error: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct StreamChoice {
-    #[serde(default)]
-    delta: ChoiceDelta,
-    finish_reason: Option<String>,
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct ChoiceDelta {
-    content: Option<String>,
-    reasoning_content: Option<String>,
-    reasoning: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct RawUsage {
-    #[serde(default)]
-    prompt_tokens: u32,
-    #[serde(default)]
-    completion_tokens: u32,
-}
-
-#[derive(Debug, Deserialize)]
-struct LlamaTimings {
-    prompt_n: Option<u32>,
-    predicted_n: Option<u32>,
-}
-
-pub(crate) fn extract_error_message(raw: &str) -> String {
-    if let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) {
-        let extracted = val
-            .get("error")
-            .and_then(|err| err.get("message").and_then(serde_json::Value::as_str))
-            .or_else(|| val.get("error").and_then(serde_json::Value::as_str))
-            .or_else(|| val.get("message").and_then(serde_json::Value::as_str));
-        if let Some(msg) = extracted {
-            return msg.to_owned();
-        }
-    }
-    raw.trim().to_owned()
 }

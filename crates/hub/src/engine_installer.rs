@@ -1,20 +1,23 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use futures::StreamExt;
 use reqwest::header::{ACCEPT, USER_AGENT};
-use tokio::fs::File;
-use tokio::io::AsyncWriteExt;
 use tokio::sync::broadcast;
 use yali_core::{
     CoreError, EngineBackend, EngineInstallPhase, EngineInstallProgress, HardwareProfile,
     StorageRepository, TargetOs,
 };
 
+use crate::engine_archive::extract_into_staging_dir;
 pub use crate::engine_archive::{
     extract_engine_archive, is_engine_runtime_artifact, is_llama_server_binary,
     sanitize_archive_path, sanitize_symlink_target,
+};
+use crate::engine_archive_fs::promote_staging_dir;
+use crate::engine_download::{
+    MAX_ARCHIVE_DOWNLOAD_BYTES, download_and_verify_archive, engine_redirect_policy,
+    sanitize_asset_filename, sanitize_release_tag, validate_engine_url,
 };
 pub use crate::engine_matcher::{
     GithubRelease, GithubReleaseAsset, MatchedReleaseAsset, match_release_asset,
@@ -25,8 +28,8 @@ use crate::engine_matcher::{
 };
 use crate::error::HubError;
 use crate::http::{
-    DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT, YALI_USER_AGENT, build_http_client,
-    decode_json_response, truncate_snippet,
+    DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT, YALI_USER_AGENT,
+    build_http_client_with_redirect, decode_json_response,
 };
 
 pub const DEFAULT_LLAMA_RELEASES_LATEST_URL: &str =
@@ -75,7 +78,12 @@ impl EngineInstaller {
                 "engine releases_url must not be empty".to_owned(),
             ));
         }
-        let http = build_http_client(DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT)?;
+        validate_engine_url(&config.releases_url)?;
+        let http = build_http_client_with_redirect(
+            DEFAULT_CONNECT_TIMEOUT,
+            DEFAULT_READ_TIMEOUT,
+            engine_redirect_policy(),
+        )?;
         let (events_tx, _) = broadcast::channel(PROGRESS_CHANNEL_CAPACITY);
         Ok(Self {
             http,
@@ -115,6 +123,7 @@ impl EngineInstaller {
     }
 
     async fn fetch_release_payload(&self, url: &str) -> Result<ReleaseApiPayload, CoreError> {
+        validate_engine_url(url)?;
         let resp = self
             .http
             .get(url)
@@ -203,119 +212,95 @@ impl EngineInstaller {
     ) -> Result<PathBuf, CoreError> {
         let (release, matched) = self.resolve_release_and_asset(hardware, preferred).await?;
         let tag = sanitize_release_tag(&release.tag_name);
-        tokio::fs::create_dir_all(&self.config.install_root)
-            .await
-            .map_err(HubError::Io)?;
-
-        let temp_archive = self
-            .config
-            .install_root
-            .join(format!(".{tag}-{}.archive.part", matched.asset.name));
-        self.download_archive(&release.tag_name, &matched, &temp_archive)
+        let (mut staging, rel_binary) = self
+            .download_and_extract_staged(&release.tag_name, &tag, &matched)
             .await?;
 
         self.emit(progress_frame(
-            EngineInstallPhase::Extracting,
+            EngineInstallPhase::Verifying,
             matched.resolved_backend,
             Some(release.tag_name.clone()),
             Some(matched.asset.name.clone()),
         ));
+        let staged_bin = staging.path().join(&rel_binary);
+        let version = verify_llama_server_binary(&staged_bin, self.config.verify_timeout).await?;
+
         let dest_dir = self
             .config
             .install_root
             .join(format!("{tag}-{}", matched.resolved_backend));
-        let archive_for_extract = temp_archive.clone();
-        let asset_name = matched.asset.name.clone();
-        let extracted_res = tokio::task::spawn_blocking(move || {
-            extract_engine_archive(&archive_for_extract, &asset_name, &dest_dir)
-        })
-        .await
-        .map_err(|e| HubError::TaskJoin(e.to_string()))?;
-        let _ = tokio::fs::remove_file(&temp_archive).await;
-        let binary_path = extracted_res?;
+        let dest_for_promote = dest_dir.clone();
+        tokio::task::spawn_blocking(move || promote_staging_dir(&mut staging, &dest_for_promote))
+            .await
+            .map_err(|e| HubError::TaskJoin(e.to_string()))??;
+        let final_binary = dest_dir.join(rel_binary);
 
-        self.verify_and_persist(&release.tag_name, &matched, &binary_path)
+        self.persist_and_complete(&release.tag_name, &matched, &final_binary, version)
             .await?;
-        Ok(binary_path)
+        Ok(final_binary)
     }
 
-    async fn download_archive(
+    async fn download_and_extract_staged(
         &self,
         release_tag: &str,
+        tag: &str,
         matched: &MatchedReleaseAsset,
-        dest_file: &Path,
-    ) -> Result<(), CoreError> {
-        let resp = self
-            .http
-            .get(&matched.asset.browser_download_url)
-            .header(USER_AGENT, YALI_USER_AGENT)
-            .send()
+    ) -> Result<(crate::engine_archive_fs::StagingDirGuard, PathBuf), CoreError> {
+        let safe_asset_name = sanitize_asset_filename(&matched.asset.name)?;
+        tokio::fs::create_dir_all(&self.config.install_root)
             .await
-            .map_err(HubError::from)?;
-        if !resp.status().is_success() {
-            let status = resp.status().as_u16();
-            let bytes = resp.bytes().await.unwrap_or_default();
-            return Err(HubError::HttpStatus {
-                status,
-                endpoint: matched.asset.browser_download_url.clone(),
-                message: truncate_snippet(&bytes, 240),
-            }
-            .into());
-        }
-        let total = resp
-            .content_length()
-            .or((matched.asset.size > 0).then_some(matched.asset.size));
-        let mut out = File::create(dest_file).await.map_err(HubError::Io)?;
-        self.stream_archive_bytes(release_tag, matched, resp, &mut out, total)
-            .await
-    }
+            .map_err(HubError::Io)?;
 
-    async fn stream_archive_bytes(
-        &self,
-        release_tag: &str,
-        matched: &MatchedReleaseAsset,
-        resp: reqwest::Response,
-        out: &mut File,
-        total: Option<u64>,
-    ) -> Result<(), CoreError> {
-        let mut stream = resp.bytes_stream();
-        let mut downloaded = 0_u64;
-        let mut last_emit = Instant::now();
-        let mut last_bytes = 0_u64;
-
-        self.emit_download_progress(release_tag, matched, 0, total, 0);
-        while let Some(chunk_res) = stream.next().await {
-            let bytes = chunk_res.map_err(HubError::Http)?;
-            out.write_all(&bytes).await.map_err(HubError::Io)?;
-            downloaded = downloaded.saturating_add(u64::try_from(bytes.len()).unwrap_or(0));
-
-            let elapsed = last_emit.elapsed();
-            if elapsed >= self.config.progress_interval {
-                let delta = downloaded.saturating_sub(last_bytes);
-                let bps = ((delta as f64) / elapsed.as_secs_f64().max(1e-6)).round() as u64;
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let temp_archive = self.config.install_root.join(format!(
+            ".{tag}-{}-{stamp}-{safe_asset_name}.archive.part",
+            std::process::id()
+        ));
+        download_and_verify_archive(
+            &self.http,
+            matched,
+            &temp_archive,
+            self.config.progress_interval,
+            MAX_ARCHIVE_DOWNLOAD_BYTES,
+            |downloaded, total, bps| {
                 self.emit_download_progress(release_tag, matched, downloaded, total, bps);
-                last_emit = Instant::now();
-                last_bytes = downloaded;
-            }
-        }
-        out.flush().await.map_err(HubError::Io)?;
-        self.emit_download_progress(release_tag, matched, downloaded, total, 0);
-        Ok(())
-    }
+            },
+        )
+        .await?;
 
-    async fn verify_and_persist(
-        &self,
-        release_tag: &str,
-        matched: &MatchedReleaseAsset,
-        binary_path: &Path,
-    ) -> Result<(), CoreError> {
         self.emit(progress_frame(
-            EngineInstallPhase::Verifying,
+            EngineInstallPhase::Extracting,
             matched.resolved_backend,
             Some(release_tag.to_owned()),
             Some(matched.asset.name.clone()),
         ));
-        let version = verify_llama_server_binary(binary_path, self.config.verify_timeout).await?;
+        let install_root = self.config.install_root.clone();
+        let archive_for_extract = temp_archive.clone();
+        let asset_name = matched.asset.name.clone();
+        let staging_prefix = format!("staging-{tag}-{}", matched.resolved_backend);
+        let staged_res = tokio::task::spawn_blocking(move || {
+            extract_into_staging_dir(
+                &archive_for_extract,
+                &asset_name,
+                &install_root,
+                &staging_prefix,
+            )
+        })
+        .await
+        .map_err(|e| HubError::TaskJoin(e.to_string()))?;
+        let _ = tokio::fs::remove_file(&temp_archive).await;
+        staged_res
+    }
+
+    async fn persist_and_complete(
+        &self,
+        release_tag: &str,
+        matched: &MatchedReleaseAsset,
+        binary_path: &std::path::Path,
+        version: String,
+    ) -> Result<(), CoreError> {
         let path_str = binary_path
             .to_str()
             .ok_or_else(|| CoreError::Validation("installed binary path is not utf-8".to_owned()))?
@@ -361,19 +346,6 @@ impl EngineInstaller {
 
     fn emit(&self, progress: EngineInstallProgress) {
         let _ = self.events_tx.send(progress);
-    }
-}
-
-fn sanitize_release_tag(raw: &str) -> String {
-    let filtered: String = raw
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        .take(48)
-        .collect();
-    if filtered.is_empty() {
-        "latest".to_owned()
-    } else {
-        filtered
     }
 }
 

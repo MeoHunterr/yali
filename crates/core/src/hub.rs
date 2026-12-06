@@ -301,8 +301,12 @@ impl HubModelDetails {
 }
 
 pub fn validate_repo_id(repo_id: &str) -> Result<(), CoreError> {
-    let trimmed = repo_id.trim();
-    let Some((author, name)) = trimmed.split_once('/') else {
+    if has_ascii_control(repo_id) || repo_id != repo_id.trim() {
+        return Err(CoreError::Validation(format!(
+            "invalid repo_id whitespace or control chars: {repo_id}"
+        )));
+    }
+    let Some((author, name)) = repo_id.split_once('/') else {
         return Err(CoreError::Validation(
             "repo_id must have 'author/repo' format".to_owned(),
         ));
@@ -310,11 +314,9 @@ pub fn validate_repo_id(repo_id: &str) -> Result<(), CoreError> {
     if author.is_empty()
         || name.is_empty()
         || name.contains('/')
-        || author == "."
-        || author == ".."
-        || name == "."
-        || name == ".."
-        || trimmed.contains('\\')
+        || repo_id.contains('\\')
+        || is_unsafe_path_segment(author)
+        || is_unsafe_path_segment(name)
     {
         return Err(CoreError::Validation(format!("invalid repo_id: {repo_id}")));
     }
@@ -323,6 +325,7 @@ pub fn validate_repo_id(repo_id: &str) -> Result<(), CoreError> {
 
 pub fn validate_relative_filename(filename: &str) -> Result<(), CoreError> {
     if filename.is_empty()
+        || has_ascii_control(filename)
         || filename.starts_with('/')
         || filename.contains('\\')
         || filename.contains(':')
@@ -332,13 +335,40 @@ pub fn validate_relative_filename(filename: &str) -> Result<(), CoreError> {
         )));
     }
     for segment in filename.split('/') {
-        if segment.is_empty() || segment == "." || segment == ".." {
+        if is_unsafe_path_segment(segment) {
             return Err(CoreError::Validation(format!(
                 "unsafe path segment in filename: {filename}"
             )));
         }
     }
     Ok(())
+}
+
+fn has_ascii_control(value: &str) -> bool {
+    value.bytes().any(|b| b < 0x20 || b == 0x7F)
+}
+
+fn is_unsafe_path_segment(segment: &str) -> bool {
+    const WINDOWS_RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    if segment.is_empty()
+        || segment == "."
+        || segment == ".."
+        || segment.ends_with('.')
+        || segment.ends_with(' ')
+    {
+        return true;
+    }
+    let stem = segment
+        .split('.')
+        .next()
+        .unwrap_or(segment)
+        .trim_end_matches(' ');
+    WINDOWS_RESERVED
+        .iter()
+        .any(|reserved| stem.eq_ignore_ascii_case(reserved))
 }
 
 pub fn is_valid_sha256_hex(value: &str) -> bool {

@@ -2,6 +2,10 @@
 
 Pure Rust, native, GPU-rendered Local AI Studio. Zero Electron, zero Tauri, zero WebView.
 
+## 0. Mandatory Anti-Regression Rule (Read Before Any Edit)
+- **ALWAYS read `RULES.md` before modifying any code.** Every invariant in `RULES.md` is non-negotiable.
+- Whenever a new systemic bug class is fixed and live-verified, codify the concise `NEVER X -> ALWAYS Y` invariant in BOTH `RULES.md` and `.agent/rules/anti-regression.md` in lockstep.
+
 ## 1. Verification Commands (Run Verbatim Before Completing Any Task)
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`

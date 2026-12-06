@@ -12,8 +12,10 @@ OUTPUT_APPIMAGE="${DIST_DIR}/Yali-x86_64.AppImage"
 OUTPUT_SHA256="${OUTPUT_APPIMAGE}.sha256"
 
 CACHE_DIR="${APPIMAGETOOL_CACHE_DIR:-${REPO_ROOT}/target/tools}"
-APPIMAGETOOL_BIN="${CACHE_DIR}/appimagetool-x86_64.AppImage"
-APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
+APPIMAGETOOL_VERSION="1.9.1"
+APPIMAGETOOL_BIN="${CACHE_DIR}/appimagetool-${APPIMAGETOOL_VERSION}-x86_64.AppImage"
+APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
+APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
 
 cd "${REPO_ROOT}"
 cargo build --profile dist -p yali
@@ -72,15 +74,23 @@ if command -v appstreamcli >/dev/null 2>&1; then
   appstreamcli validate --no-net "${APPDIR}/usr/share/metainfo/${APP_ID}.metainfo.xml"
 fi
 
-if [[ ! -x "${APPIMAGETOOL_BIN}" ]]; then
+verify_appimagetool() {
+  local target_file="$1"
+  printf '%s  %s\n' "${APPIMAGETOOL_SHA256}" "${target_file}" | sha256sum -c - >/dev/null
+}
+
+if [[ ! -f "${APPIMAGETOOL_BIN}" ]] || ! verify_appimagetool "${APPIMAGETOOL_BIN}"; then
   mkdir -p "${CACHE_DIR}"
   tmp_tool="${APPIMAGETOOL_BIN}.tmp.$$"
   trap 'rm -f "${tmp_tool}"' EXIT
   curl -fsSL --retry 3 -o "${tmp_tool}" "${APPIMAGETOOL_URL}"
+  verify_appimagetool "${tmp_tool}"
   chmod 0755 "${tmp_tool}"
   mv "${tmp_tool}" "${APPIMAGETOOL_BIN}"
   trap - EXIT
 fi
+
+verify_appimagetool "${APPIMAGETOOL_BIN}"
 
 # Skip appimagetool's online appstreamcli check so offline/private-repo builds stay deterministic.
 ARCH=x86_64 "${APPIMAGETOOL_BIN}" --appimage-extract-and-run --no-appstream "${APPDIR}" "${OUTPUT_APPIMAGE}"

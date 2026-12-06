@@ -134,7 +134,8 @@ pub(crate) async fn inspect_disk_bytes(job: &DownloadJob) -> u64 {
             continue;
         }
         let part_path = resolve_part_path(&final_path);
-        if let Ok(meta) = tokio::fs::metadata(&part_path).await
+        if let Ok(meta) = tokio::fs::symlink_metadata(&part_path).await
+            && !meta.file_type().is_symlink()
             && meta.len() <= file.size_bytes
         {
             sum = sum.saturating_add(meta.len());
@@ -144,9 +145,9 @@ pub(crate) async fn inspect_disk_bytes(job: &DownloadJob) -> u64 {
 }
 
 pub(crate) async fn file_has_len(path: &Path, expected_len: u64) -> bool {
-    tokio::fs::metadata(path)
+    tokio::fs::symlink_metadata(path)
         .await
-        .is_ok_and(|m| m.len() == expected_len)
+        .is_ok_and(|m| !m.file_type().is_symlink() && m.len() == expected_len)
 }
 
 fn verify_single_file(
@@ -155,7 +156,14 @@ fn verify_single_file(
     path: &Path,
     signal_rx: &watch::Receiver<Option<ControlSignal>>,
 ) -> Result<(), CoreError> {
-    let actual_len = std::fs::metadata(path).map_err(HubError::Io)?.len();
+    let meta = std::fs::symlink_metadata(path).map_err(HubError::Io)?;
+    if meta.file_type().is_symlink() {
+        return Err(CoreError::Validation(format!(
+            "refusing to verify symlink at {}",
+            path.display()
+        )));
+    }
+    let actual_len = meta.len();
     if actual_len != file.size_bytes {
         return Err(HubError::SizeMismatch {
             filename: file.filename.clone(),
@@ -175,6 +183,11 @@ fn verify_single_file(
             }
             .into());
         }
+    } else {
+        tracing::warn!(
+            filename = %file.filename,
+            "GGUF file has no upstream sha256 digest; verified size and GGUF magic only"
+        );
     }
 
     if !is_primary {
@@ -210,8 +223,22 @@ fn compute_sha256_hex(
 fn rename_verified_parts(job: &DownloadJob) -> Result<(), CoreError> {
     for file in &job.files {
         let final_path = resolve_final_path(&job.target_dir, &file.filename)?;
+        if let Ok(meta) = std::fs::symlink_metadata(&final_path)
+            && meta.file_type().is_symlink()
+        {
+            return Err(CoreError::Validation(format!(
+                "refusing to overwrite symlink at {}",
+                final_path.display()
+            )));
+        }
         let part_path = resolve_part_path(&final_path);
-        if part_path.exists() {
+        if let Ok(meta) = std::fs::symlink_metadata(&part_path) {
+            if meta.file_type().is_symlink() {
+                return Err(CoreError::Validation(format!(
+                    "refusing to rename symlink part file {}",
+                    part_path.display()
+                )));
+            }
             std::fs::rename(&part_path, &final_path).map_err(HubError::Io)?;
         }
     }

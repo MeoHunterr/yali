@@ -31,6 +31,7 @@ fn asset(name: &str) -> GithubReleaseAsset {
         name: name.to_owned(),
         browser_download_url: format!("http://127.0.0.1/download/{name}"),
         size: 2048,
+        digest: None,
     }
 }
 
@@ -207,7 +208,7 @@ mod unix_fallback_tests {
 
     use super::{TestResult, gpu_hw};
     use crate::engine_installer::{EngineInstaller, EngineInstallerConfig};
-    use crate::mock_server::{MemoryStorage, MockHfServer, MockReply};
+    use crate::mock_server::{MemoryStorage, MockHfServer, MockReply, sha256_hex};
 
     fn build_split_lib_tar_gz() -> Result<Vec<u8>, std::io::Error> {
         let mut enc = GzEncoder::new(Vec::new(), Compression::fast());
@@ -262,6 +263,7 @@ mod unix_fallback_tests {
         );
         let blob_srv = MockHfServer::start_routed(blob_routes).await?;
 
+        let digest = format!("sha256:{}", sha256_hex(&archive_bytes));
         let list_body = serde_json::json!([
             { "tag_name": "b5121", "assets": [] },
             {
@@ -269,7 +271,8 @@ mod unix_fallback_tests {
                 "assets": [{
                     "name": "llama-b5120-bin-ubuntu-vulkan-x64.tar.gz",
                     "browser_download_url": format!("{}{asset_path}", blob_srv.base_url),
-                    "size": archive_bytes.len()
+                    "size": archive_bytes.len(),
+                    "digest": digest
                 }]
             }
         ])
