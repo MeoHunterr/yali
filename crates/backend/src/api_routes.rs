@@ -22,7 +22,9 @@ pub(crate) async fn handle_connection(mut socket: TcpStream, ctx: Arc<ServerCont
         return;
     };
 
-    if pending.headers.method == "OPTIONS" && ctx.config.enable_cors {
+    let is_auth_health =
+        pending.headers.path == "/health" && ctx.config.normalized_api_key().is_some();
+    if pending.headers.method == "OPTIONS" && ctx.config.enable_cors && !is_auth_health {
         let _ = write_cors_preflight(&mut socket).await;
         return;
     }
@@ -49,60 +51,43 @@ async fn read_and_guard_headers(
     socket: &mut TcpStream,
     ctx: &ServerContext,
 ) -> Option<PendingHttpRequest> {
-    let pending = match tokio::time::timeout(HEADER_READ_TIMEOUT, read_http_headers(socket)).await {
+    let read_res = tokio::select! {
+        biased;
+        () = ctx.cancel.cancelled() => return None,
+        res = tokio::time::timeout(HEADER_READ_TIMEOUT, read_http_headers(socket)) => res,
+    };
+    let pending = match read_res {
         Ok(Ok(Some(pending))) => pending,
         Ok(Err(HttpReadError::BadRequest(msg))) => {
-            let _ = write_openai_error(
-                socket,
-                400,
-                "Bad Request",
-                "invalid_request_error",
-                msg,
-                false,
-            )
-            .await;
+            reply_pre_auth_error(socket, 400, "Bad Request", msg).await;
             return None;
         }
         Ok(Err(HttpReadError::PayloadTooLarge(msg))) => {
-            let _ = write_openai_error(
-                socket,
-                413,
-                "Payload Too Large",
-                "invalid_request_error",
-                msg,
-                false,
-            )
-            .await;
+            reply_pre_auth_error(socket, 413, "Payload Too Large", msg).await;
             return None;
         }
         Ok(Ok(None)) | Ok(Err(HttpReadError::Io)) | Err(_) => return None,
     };
 
     if !validate_host_header(&pending.headers) {
-        let _ = write_openai_error(
+        reply_pre_auth_error(
             socket,
             403,
             "Forbidden",
-            "invalid_request_error",
             "non-loopback Host header rejected",
-            false,
         )
         .await;
         return None;
     }
     if !validate_origin_header(&pending.headers, ctx.config.enable_cors) {
-        let _ = write_openai_error(
-            socket,
-            403,
-            "Forbidden",
-            "invalid_request_error",
-            "cross-origin request rejected",
-            false,
-        )
-        .await;
+        reply_pre_auth_error(socket, 403, "Forbidden", "cross-origin request rejected").await;
         return None;
     }
     Some(pending)
+}
+
+async fn reply_pre_auth_error(socket: &mut TcpStream, status: u16, reason: &str, msg: &str) {
+    let _ = write_openai_error(socket, status, reason, "invalid_request_error", msg, false).await;
 }
 
 async fn dispatch_request(
@@ -209,7 +194,7 @@ async fn handle_chat_route(
         .unwrap_or(415);
         return (st, None, None);
     }
-    let raw_body = match read_request_body_or_reply(socket, pending, cors).await {
+    let raw_body = match read_request_body_or_reply(socket, ctx, pending, cors).await {
         Ok(body) => body,
         Err(status) => return (status, None, None),
     };
@@ -218,10 +203,16 @@ async fn handle_chat_route(
 
 async fn read_request_body_or_reply(
     socket: &mut TcpStream,
+    ctx: &ServerContext,
     pending: PendingHttpRequest,
     cors: bool,
 ) -> Result<Vec<u8>, u16> {
-    match tokio::time::timeout(BODY_READ_TIMEOUT, read_http_body(socket, pending)).await {
+    let body_res = tokio::select! {
+        biased;
+        () = ctx.cancel.cancelled() => return Err(503),
+        res = tokio::time::timeout(BODY_READ_TIMEOUT, read_http_body(socket, pending)) => res,
+    };
+    match body_res {
         Ok(Ok(body)) => Ok(body),
         Ok(Err(HttpReadError::BadRequest(msg))) => {
             let st = write_openai_error(

@@ -47,9 +47,13 @@ pub(crate) fn validate_origin_header(headers: &RawHttpHeaders, enable_cors: bool
 }
 
 pub(crate) fn validate_json_content_type(headers: &RawHttpHeaders) -> bool {
-    let Some(raw) = headers.header("content-type") else {
+    let mut values = headers.header_values("content-type");
+    let Some(raw) = values.next() else {
         return false;
     };
+    if values.next().is_some() {
+        return false;
+    }
     raw.split(';')
         .next()
         .map(str::trim)
@@ -57,9 +61,10 @@ pub(crate) fn validate_json_content_type(headers: &RawHttpHeaders) -> bool {
 }
 
 pub(crate) fn is_valid_loopback_origin(origin: &str) -> bool {
-    let rest = if origin.len() >= 7 && origin[..7].eq_ignore_ascii_case("http://") {
+    let bytes = origin.as_bytes();
+    let rest = if bytes.len() >= 7 && bytes[..7].eq_ignore_ascii_case(b"http://") {
         &origin[7..]
-    } else if origin.len() >= 8 && origin[..8].eq_ignore_ascii_case("https://") {
+    } else if bytes.len() >= 8 && bytes[..8].eq_ignore_ascii_case(b"https://") {
         &origin[8..]
     } else {
         return false;

@@ -6,6 +6,7 @@ pub mod downloader;
 mod engine_archive;
 mod engine_archive_fs;
 mod engine_archive_links;
+mod engine_archive_stage;
 mod engine_download;
 pub mod engine_installer;
 mod engine_matcher;
@@ -56,5 +57,7 @@ mod mock_server;
 mod mock_storage;
 #[cfg(test)]
 mod recommend_tests;
+#[cfg(test)]
+mod security_edge_tests;
 #[cfg(test)]
 mod security_tests;

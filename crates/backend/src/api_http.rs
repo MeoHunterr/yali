@@ -38,13 +38,6 @@ pub(crate) struct RawHttpHeaders {
 }
 
 impl RawHttpHeaders {
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
-    }
-
     pub fn header_values<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
         self.headers
             .iter()
@@ -124,14 +117,27 @@ fn parse_header_block(
     let req_line = lines
         .next()
         .ok_or(HttpReadError::BadRequest("missing request line"))?;
-    let mut parts = req_line.split_whitespace();
-    let method = parts
+    if req_line.bytes().any(|b| b < 0x20 || b == 0x7F) {
+        return Err(HttpReadError::BadRequest(
+            "invalid control character in request line",
+        ));
+    }
+    let mut parts = req_line.split(' ');
+    let method_raw = parts
         .next()
-        .ok_or(HttpReadError::BadRequest("missing HTTP method"))?
-        .to_ascii_uppercase();
+        .filter(|s| !s.is_empty() && is_http_token(s))
+        .ok_or(HttpReadError::BadRequest("missing HTTP method"))?;
     let raw_target = parts
         .next()
+        .filter(|s| !s.is_empty())
         .ok_or(HttpReadError::BadRequest("missing request target"))?;
+    let version = parts
+        .next()
+        .ok_or(HttpReadError::BadRequest("missing HTTP version"))?;
+    if !matches!(version, "HTTP/1.1" | "HTTP/1.0") || parts.next().is_some() {
+        return Err(HttpReadError::BadRequest("unsupported HTTP request line"));
+    }
+    let method = method_raw.to_ascii_uppercase();
     let path = raw_target
         .split('?')
         .next()
@@ -148,6 +154,30 @@ fn parse_header_block(
         parsed.framing,
         parsed.expect_continue,
     ))
+}
+
+fn is_http_token(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(
+                    b,
+                    b'!' | b'#'
+                        | b'$'
+                        | b'%'
+                        | b'&'
+                        | b'\''
+                        | b'*'
+                        | b'+'
+                        | b'-'
+                        | b'.'
+                        | b'^'
+                        | b'_'
+                        | b'`'
+                        | b'|'
+                        | b'~'
+                )
+        })
 }
 
 struct ParsedHeaderLines {
@@ -169,15 +199,28 @@ fn parse_header_lines<'a>(
     let mut headers = Vec::new();
     let mut state = FramingState::default();
 
-    for line in lines.filter(|l| !l.is_empty()) {
+    for line in lines {
+        if line.is_empty() {
+            return Err(HttpReadError::BadRequest(
+                "unexpected empty HTTP header line",
+            ));
+        }
+        if line
+            .bytes()
+            .any(|b| b == b'\r' || b == b'\n' || (b < 0x20 && b != b'\t') || b == 0x7F)
+        {
+            return Err(HttpReadError::BadRequest(
+                "invalid control character in HTTP header",
+            ));
+        }
         let Some((name, val)) = line.split_once(':') else {
             return Err(HttpReadError::BadRequest("malformed HTTP header"));
         };
-        let k = name.trim().to_owned();
-        let v = val.trim().to_owned();
-        if k.is_empty() {
-            return Err(HttpReadError::BadRequest("empty HTTP header name"));
+        if !is_http_token(name) {
+            return Err(HttpReadError::BadRequest("invalid HTTP header name"));
         }
+        let k = name.to_owned();
+        let v = val.trim_matches([' ', '\t']).to_owned();
         apply_framing_header(&k, &v, &mut state)?;
         headers.push((k, v));
     }

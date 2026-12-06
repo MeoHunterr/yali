@@ -81,9 +81,9 @@ verify_appimagetool() {
 
 if [[ ! -f "${APPIMAGETOOL_BIN}" ]] || ! verify_appimagetool "${APPIMAGETOOL_BIN}"; then
   mkdir -p "${CACHE_DIR}"
-  tmp_tool="${APPIMAGETOOL_BIN}.tmp.$$"
+  tmp_tool="$(mktemp "${CACHE_DIR}/appimagetool-${APPIMAGETOOL_VERSION}.XXXXXX")"
   trap 'rm -f "${tmp_tool}"' EXIT
-  curl -fsSL --retry 3 -o "${tmp_tool}" "${APPIMAGETOOL_URL}"
+  curl -fsSL --proto '=https' --tlsv1.2 --retry 3 -o "${tmp_tool}" "${APPIMAGETOOL_URL}"
   verify_appimagetool "${tmp_tool}"
   chmod 0755 "${tmp_tool}"
   mv "${tmp_tool}" "${APPIMAGETOOL_BIN}"
@@ -91,6 +91,7 @@ if [[ ! -f "${APPIMAGETOOL_BIN}" ]] || ! verify_appimagetool "${APPIMAGETOOL_BIN
 fi
 
 verify_appimagetool "${APPIMAGETOOL_BIN}"
+chmod 0755 "${APPIMAGETOOL_BIN}"
 
 # Skip appimagetool's online appstreamcli check so offline/private-repo builds stay deterministic.
 ARCH=x86_64 "${APPIMAGETOOL_BIN}" --appimage-extract-and-run --no-appstream "${APPDIR}" "${OUTPUT_APPIMAGE}"

@@ -18,6 +18,8 @@ mod wire;
 mod wire_payload;
 
 #[cfg(test)]
+mod api_security_edge_tests;
+#[cfg(test)]
 mod api_security_tests;
 #[cfg(test)]
 mod api_server_tests;

@@ -8,14 +8,16 @@ use yali_core::CoreError;
 use zip::ZipArchive;
 
 use crate::engine_archive_fs::{
-    ArchiveLimits, StagingDirGuard, create_unique_staging_dir, promote_staging_dir,
-    write_extracted_reader,
+    ArchiveLimits, BudgetedReader, map_archive_io_err, write_extracted_reader,
 };
 pub use crate::engine_archive_fs::{
     is_engine_runtime_artifact, is_llama_server_binary, sanitize_archive_path,
     sanitize_symlink_target,
 };
 use crate::engine_archive_links::{copy_or_link_companion, materialize_symlinks};
+use crate::engine_archive_stage::{
+    StagingDirGuard, create_unique_staging_dir, promote_staging_dir, reject_if_symlink,
+};
 use crate::error::HubError;
 
 pub fn extract_engine_archive(
@@ -32,6 +34,7 @@ pub(crate) fn extract_engine_archive_with_limits(
     dest_dir: &Path,
     limits: ArchiveLimits,
 ) -> Result<PathBuf, CoreError> {
+    reject_if_symlink(dest_dir, "destination directory")?;
     let parent = dest_dir.parent().ok_or_else(|| {
         CoreError::Validation(format!(
             "archive destination has no parent directory: {}",
@@ -68,7 +71,7 @@ fn extract_into_staging_with_limits(
 ) -> Result<(StagingDirGuard, PathBuf), CoreError> {
     let staging = create_unique_staging_dir(parent_dir, prefix)?;
     let lower = archive_name.to_ascii_lowercase();
-    let (found_server, extracted_items) = if lower.ends_with(".zip") {
+    let (found_server, extracted_items, mut remaining_budget) = if lower.ends_with(".zip") {
         extract_zip_archive(archive_path, staging.path(), limits)?
     } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         extract_tar_gz_archive(archive_path, staging.path(), limits)?
@@ -83,7 +86,7 @@ fn extract_into_staging_with_limits(
             "archive {archive_name} did not contain a llama-server executable"
         ))
     })?;
-    colocate_split_companions(&server_path, &extracted_items)?;
+    colocate_split_companions(&server_path, &extracted_items, &mut remaining_budget)?;
     let rel_server = server_path
         .strip_prefix(staging.path())
         .map_err(|_| {
@@ -97,7 +100,7 @@ fn extract_zip_archive(
     archive_path: &Path,
     dest_dir: &Path,
     limits: ArchiveLimits,
-) -> Result<(Option<PathBuf>, Vec<PathBuf>), CoreError> {
+) -> Result<(Option<PathBuf>, Vec<PathBuf>, u64), CoreError> {
     let file = File::open(archive_path).map_err(HubError::Io)?;
     let mut zip = ZipArchive::new(file)
         .map_err(|e| CoreError::Validation(format!("invalid zip archive: {e}")))?;
@@ -149,9 +152,9 @@ fn extract_zip_archive(
         extracted_items.push(out_path);
     }
 
-    let linked = materialize_symlinks(dest_dir, &deferred_symlinks)?;
+    let linked = materialize_symlinks(dest_dir, &deferred_symlinks, &mut remaining_budget)?;
     extracted_items.extend(linked);
-    Ok((server_path, extracted_items))
+    Ok((server_path, extracted_items, remaining_budget))
 }
 
 fn record_zip_symlink(
@@ -194,10 +197,12 @@ fn extract_tar_gz_archive(
     archive_path: &Path,
     dest_dir: &Path,
     limits: ArchiveLimits,
-) -> Result<(Option<PathBuf>, Vec<PathBuf>), CoreError> {
+) -> Result<(Option<PathBuf>, Vec<PathBuf>, u64), CoreError> {
     let file = File::open(archive_path).map_err(HubError::Io)?;
-    let mut archive = Archive::new(GzDecoder::new(file));
-    let entries = archive.entries().map_err(HubError::Io)?;
+    // Cap the full decompressed gzip stream so skipped non-artifact tar entries cannot form a bomb.
+    let bounded = BudgetedReader::new(GzDecoder::new(file), limits.max_decompressed_bytes);
+    let mut archive = Archive::new(bounded);
+    let entries = archive.entries().map_err(map_archive_io_err)?;
     let mut accum = ArchiveAccum {
         server_path: None,
         extracted_items: Vec::new(),
@@ -212,13 +217,21 @@ fn extract_tar_gz_archive(
                 limits.max_entries
             )));
         }
-        let mut entry = item.map_err(HubError::Io)?;
+        let mut entry = item.map_err(map_archive_io_err)?;
         process_tar_entry(&mut entry, dest_dir, limits, &mut accum)?;
     }
 
-    let linked = materialize_symlinks(dest_dir, &accum.deferred_symlinks)?;
+    let linked = materialize_symlinks(
+        dest_dir,
+        &accum.deferred_symlinks,
+        &mut accum.remaining_budget,
+    )?;
     accum.extracted_items.extend(linked);
-    Ok((accum.server_path, accum.extracted_items))
+    Ok((
+        accum.server_path,
+        accum.extracted_items,
+        accum.remaining_budget,
+    ))
 }
 
 fn process_tar_entry<R: Read>(
@@ -310,7 +323,11 @@ fn relative_from_entry_dir(entry_rel: &Path, root_rel_target: &Path) -> PathBuf 
     rel
 }
 
-fn colocate_split_companions(server_path: &Path, items: &[PathBuf]) -> Result<(), CoreError> {
+fn colocate_split_companions(
+    server_path: &Path,
+    items: &[PathBuf],
+    remaining_budget: &mut u64,
+) -> Result<(), CoreError> {
     let Some(server_dir) = server_path.parent() else {
         return Ok(());
     };
@@ -327,7 +344,7 @@ fn colocate_split_companions(server_path: &Path, items: &[PathBuf]) -> Result<()
         if fs::symlink_metadata(&co_path).is_ok() {
             continue;
         }
-        copy_or_link_companion(item, &co_path)?;
+        copy_or_link_companion(item, &co_path, remaining_budget)?;
     }
     Ok(())
 }

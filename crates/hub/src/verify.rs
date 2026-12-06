@@ -1,5 +1,5 @@
-use std::fs::File;
-use std::io::Read;
+use std::fs::OpenOptions;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -12,6 +12,7 @@ use yali_core::{
 use yali_hardware::{parse_gguf_file, verify_gguf_magic_file};
 
 use crate::downloader::ControlSignal;
+use crate::engine_archive_fs::apply_no_follow_std;
 use crate::error::HubError;
 use crate::quants::is_mmproj_filename;
 
@@ -49,16 +50,14 @@ pub(crate) fn verify_rename_and_register(
 
     for (idx, file) in job.files.iter().enumerate() {
         check_interrupted(signal_rx)?;
+        reject_symlink_ancestors(&job.target_dir, &file.filename)?;
         let final_path = resolve_final_path(&job.target_dir, &file.filename)?;
         let part_path = resolve_part_path(&final_path);
-        let inspect_path = if part_path.exists() {
-            &part_path
-        } else {
-            &final_path
-        };
+        let has_part = has_part_entry(&part_path)?;
+        let inspect_path = if has_part { &part_path } else { &final_path };
 
         if let Err(err) = verify_single_file(idx == 0, file, inspect_path, signal_rx) {
-            if part_path.exists() && !matches!(err, CoreError::Cancelled) {
+            if has_part && !matches!(err, CoreError::Cancelled) {
                 let _ = std::fs::remove_file(&part_path);
             }
             return Err(err);
@@ -66,7 +65,7 @@ pub(crate) fn verify_rename_and_register(
 
         if idx == 0 {
             let parsed = parse_gguf_file(inspect_path).inspect_err(|_| {
-                if part_path.exists() {
+                if has_part {
                     let _ = std::fs::remove_file(&part_path);
                 }
             })?;
@@ -200,7 +199,10 @@ fn compute_sha256_hex(
     path: &Path,
     signal_rx: &watch::Receiver<Option<ControlSignal>>,
 ) -> Result<String, CoreError> {
-    let mut reader = File::open(path).map_err(HubError::Io)?;
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    apply_no_follow_std(&mut opts);
+    let mut reader = opts.open(path).map_err(HubError::Io)?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0_u8; 64 * 1024];
     loop {
@@ -220,8 +222,46 @@ fn compute_sha256_hex(
     Ok(hex)
 }
 
+fn has_part_entry(part_path: &Path) -> Result<bool, CoreError> {
+    match std::fs::symlink_metadata(part_path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(CoreError::Validation(format!(
+            "refusing to verify symlink part file {}",
+            part_path.display()
+        ))),
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(HubError::Io(err).into()),
+    }
+}
+
+fn reject_symlink_ancestors(target_dir: &Path, filename: &str) -> Result<(), CoreError> {
+    let mut cur = target_dir.to_path_buf();
+    if let Ok(meta) = std::fs::symlink_metadata(&cur)
+        && meta.file_type().is_symlink()
+    {
+        return Err(CoreError::Validation(format!(
+            "refusing to verify inside symlink directory {}",
+            cur.display()
+        )));
+    }
+    let segments: Vec<&str> = filename.split('/').collect();
+    for segment in segments.iter().take(segments.len().saturating_sub(1)) {
+        cur.push(segment);
+        if let Ok(meta) = std::fs::symlink_metadata(&cur)
+            && meta.file_type().is_symlink()
+        {
+            return Err(CoreError::Validation(format!(
+                "refusing to traverse symlink directory {}",
+                cur.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn rename_verified_parts(job: &DownloadJob) -> Result<(), CoreError> {
     for file in &job.files {
+        reject_symlink_ancestors(&job.target_dir, &file.filename)?;
         let final_path = resolve_final_path(&job.target_dir, &file.filename)?;
         if let Ok(meta) = std::fs::symlink_metadata(&final_path)
             && meta.file_type().is_symlink()

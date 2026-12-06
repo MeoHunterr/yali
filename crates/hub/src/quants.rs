@@ -290,8 +290,9 @@ fn strip_gguf_ext(name: &str) -> &str {
 }
 
 fn strip_gguf_ext_checked(name: &str) -> Option<&str> {
-    if name.len() > 5 && name[name.len() - 5..].eq_ignore_ascii_case(".gguf") {
-        Some(&name[..name.len() - 5])
+    let bytes = name.as_bytes();
+    if bytes.len() > 5 && bytes[bytes.len() - 5..].eq_ignore_ascii_case(b".gguf") {
+        Some(&name[..bytes.len() - 5])
     } else {
         None
     }

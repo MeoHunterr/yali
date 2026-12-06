@@ -315,6 +315,7 @@ pub fn validate_repo_id(repo_id: &str) -> Result<(), CoreError> {
         || name.is_empty()
         || name.contains('/')
         || repo_id.contains('\\')
+        || repo_id.contains(':')
         || is_unsafe_path_segment(author)
         || is_unsafe_path_segment(name)
     {

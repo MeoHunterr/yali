@@ -14,7 +14,7 @@ pub use crate::engine_archive::{
     extract_engine_archive, is_engine_runtime_artifact, is_llama_server_binary,
     sanitize_archive_path, sanitize_symlink_target,
 };
-use crate::engine_archive_fs::promote_staging_dir;
+use crate::engine_archive_stage::{StagingDirGuard, promote_staging_dir};
 use crate::engine_download::{
     MAX_ARCHIVE_DOWNLOAD_BYTES, download_and_verify_archive, engine_redirect_policy,
     sanitize_asset_filename, sanitize_release_tag, validate_engine_url,
@@ -31,6 +31,7 @@ use crate::http::{
     DEFAULT_CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT, YALI_USER_AGENT,
     build_http_client_with_redirect, decode_json_response,
 };
+use crate::transfer_io::ensure_not_symlink_async;
 
 pub const DEFAULT_LLAMA_RELEASES_LATEST_URL: &str =
     "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest";
@@ -245,11 +246,12 @@ impl EngineInstaller {
         release_tag: &str,
         tag: &str,
         matched: &MatchedReleaseAsset,
-    ) -> Result<(crate::engine_archive_fs::StagingDirGuard, PathBuf), CoreError> {
+    ) -> Result<(StagingDirGuard, PathBuf), CoreError> {
         let safe_asset_name = sanitize_asset_filename(&matched.asset.name)?;
         tokio::fs::create_dir_all(&self.config.install_root)
             .await
             .map_err(HubError::Io)?;
+        ensure_not_symlink_async(&self.config.install_root).await?;
 
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)

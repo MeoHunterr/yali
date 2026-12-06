@@ -164,7 +164,10 @@ async fn rejects_bad_host_cross_origin_and_text_plain_csrf_without_loading_model
 async fn rejects_conflicting_framing_and_oversized_chunk_header_line() -> TestResult {
     let (log_tx, _log_rx) = mpsc::channel(16);
     let srv = LocalApiServer::start_with_upstream(
-        ApiServerConfig::default(),
+        ApiServerConfig {
+            port: 0,
+            ..ApiServerConfig::default()
+        },
         MockModelStorage::with_models(vec![gguf("qwen")]),
         Arc::new(CountingUpstream {
             url: "http://127.0.0.1:9".to_owned(),
@@ -208,7 +211,47 @@ async fn rejects_conflicting_framing_and_oversized_chunk_header_line() -> TestRe
 }
 
 #[tokio::test]
-async fn proxy_strips_non_openai_fields_and_health_omits_cors_when_auth_configured() -> TestResult {
+async fn health_omits_cors_when_auth_configured() -> TestResult {
+    let (log_tx, _log_rx) = mpsc::channel(16);
+    let srv = LocalApiServer::start_with_upstream(
+        ApiServerConfig {
+            port: 0,
+            enable_cors: true,
+            api_key: Some("sk-key-12345".to_owned()),
+        },
+        MockModelStorage::with_models(vec![gguf("qwen")]),
+        Arc::new(CountingUpstream {
+            url: "http://127.0.0.1:9".to_owned(),
+            calls: Arc::new(AtomicUsize::new(0)),
+        }),
+        Arc::new(RwLock::new(HashMap::new())),
+        log_tx,
+    )
+    .await?;
+    let client = reqwest::Client::new();
+    let health = client
+        .get(format!("http://127.0.0.1:{}/health", srv.port()))
+        .send()
+        .await?;
+    assert_eq!(health.status(), 200);
+    assert!(
+        health
+            .headers()
+            .get("access-control-allow-origin")
+            .is_none()
+    );
+    let unauth = client
+        .get(format!("http://127.0.0.1:{}/v1/models", srv.port()))
+        .bearer_auth("x")
+        .send()
+        .await?;
+    assert_eq!(unauth.status(), 401);
+    srv.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn proxy_strips_non_openai_fields() -> TestResult {
     let upstream = MockHttpServer::start(vec![MockReply::Json {
         status: "200 OK",
         body: json!({
@@ -236,30 +279,12 @@ async fn proxy_strips_non_openai_fields_and_health_omits_cors_when_auth_configur
         log_tx,
     )
     .await?;
-    let client = reqwest::Client::new();
-    let health = client
-        .get(format!("http://127.0.0.1:{}/health", srv.port()))
-        .send()
-        .await?;
-    assert_eq!(health.status(), 200);
-    assert!(
-        health
-            .headers()
-            .get("access-control-allow-origin")
-            .is_none()
-    );
-    let unauth = client
-        .get(format!("http://127.0.0.1:{}/v1/models", srv.port()))
-        .bearer_auth("x")
-        .send()
-        .await?;
-    assert_eq!(unauth.status(), 401);
     let payload = json!({
         "model": "qwen", "messages": [{"role": "user", "content": "hello"}],
         "temperature": 0.5, "max_tokens": -1, "slot_id": 2,
         "grammar": "root ::= \"evil\"", "n_predict": -1, "cache_prompt": false, "stream": false
     });
-    let resp = client
+    let resp = reqwest::Client::new()
         .post(format!("{}/chat/completions", srv.endpoint_url()))
         .bearer_auth("sk-key-12345")
         .json(&payload)

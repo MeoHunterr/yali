@@ -1,5 +1,4 @@
 use std::fs;
-#[cfg(unix)]
 use std::io::ErrorKind;
 #[cfg(unix)]
 use std::path::Component;
@@ -8,6 +7,8 @@ use std::path::{Path, PathBuf};
 use yali_core::CoreError;
 
 use crate::engine_archive_fs::ensure_safe_parent_dirs;
+#[cfg(not(unix))]
+use crate::engine_archive_fs::write_extracted_reader;
 use crate::error::HubError;
 
 #[cfg(unix)]
@@ -16,15 +17,17 @@ const MAX_SYMLINK_CHAIN_DEPTH: usize = 16;
 pub(crate) fn materialize_symlinks(
     dest_dir: &Path,
     links: &[(PathBuf, PathBuf)],
+    remaining_budget: &mut u64,
 ) -> Result<Vec<PathBuf>, CoreError> {
     let canon_root = fs::canonicalize(dest_dir).map_err(HubError::Io)?;
     #[cfg(unix)]
     {
+        let _ = remaining_budget;
         materialize_unix_symlinks(dest_dir, &canon_root, links)
     }
     #[cfg(not(unix))]
     {
-        materialize_copy_links(dest_dir, &canon_root, links)
+        materialize_copy_links(dest_dir, &canon_root, links, remaining_budget)
     }
 }
 
@@ -140,6 +143,7 @@ fn materialize_copy_links(
     dest_dir: &Path,
     canon_root: &Path,
     links: &[(PathBuf, PathBuf)],
+    remaining_budget: &mut u64,
 ) -> Result<Vec<PathBuf>, CoreError> {
     let mut created = Vec::with_capacity(links.len());
     let mut pending: Vec<(PathBuf, PathBuf)> = links.to_vec();
@@ -149,16 +153,28 @@ fn materialize_copy_links(
         for (link_rel, target_rel) in pending {
             ensure_safe_parent_dirs(dest_dir, &link_rel)?;
             let link_abs = dest_dir.join(&link_rel);
+            match fs::symlink_metadata(&link_abs) {
+                Err(err) if err.kind() == ErrorKind::NotFound => {}
+                Ok(_) => {
+                    return Err(CoreError::Validation(format!(
+                        "archive symlink conflicts with existing path: {}",
+                        link_rel.display()
+                    )));
+                }
+                Err(err) => return Err(HubError::Io(err).into()),
+            }
             let resolved = link_abs.parent().unwrap_or(dest_dir).join(&target_rel);
             if resolved.is_file() {
                 let canon_src = fs::canonicalize(&resolved).map_err(HubError::Io)?;
-                if !canon_src.starts_with(canon_root) {
+                if canon_src == canon_root || !canon_src.starts_with(canon_root) {
                     return Err(CoreError::Validation(
                         "symlink copy source escapes extraction root".to_owned(),
                     ));
                 }
-                fs::copy(&canon_src, &link_abs).map_err(HubError::Io)?;
-                created.push(link_abs);
+                let mut src = fs::File::open(&canon_src).map_err(HubError::Io)?;
+                let out_path =
+                    write_extracted_reader(&mut src, dest_dir, &link_rel, remaining_budget)?;
+                created.push(out_path);
                 progressed = true;
             } else {
                 next_pending.push((link_rel, target_rel));
@@ -195,18 +211,35 @@ pub(crate) fn relative_path_between(from_dir: &Path, to_path: &Path) -> Option<P
 }
 
 #[cfg(unix)]
-pub(crate) fn copy_or_link_companion(src_abs: &Path, dst_abs: &Path) -> Result<(), CoreError> {
+pub(crate) fn copy_or_link_companion(
+    src_abs: &Path,
+    dst_abs: &Path,
+    _remaining_budget: &mut u64,
+) -> Result<(), CoreError> {
     let dst_dir = dst_abs
         .parent()
         .ok_or_else(|| CoreError::Validation("companion link missing parent".to_owned()))?;
     // Use relative symlinks so atomic staging-to-final directory renames keep links valid.
-    let target = relative_path_between(dst_dir, src_abs).unwrap_or_else(|| src_abs.to_path_buf());
+    let target = relative_path_between(dst_dir, src_abs).ok_or_else(|| {
+        CoreError::Validation("companion link escaped staging directory".to_owned())
+    })?;
     std::os::unix::fs::symlink(target, dst_abs).map_err(HubError::Io)?;
     Ok(())
 }
 
 #[cfg(not(unix))]
-pub(crate) fn copy_or_link_companion(src_abs: &Path, dst_abs: &Path) -> Result<(), CoreError> {
-    fs::copy(src_abs, dst_abs).map_err(HubError::Io)?;
+pub(crate) fn copy_or_link_companion(
+    src_abs: &Path,
+    dst_abs: &Path,
+    remaining_budget: &mut u64,
+) -> Result<(), CoreError> {
+    let dst_dir = dst_abs
+        .parent()
+        .ok_or_else(|| CoreError::Validation("companion copy missing parent".to_owned()))?;
+    let file_name = dst_abs
+        .file_name()
+        .ok_or_else(|| CoreError::Validation("companion copy missing filename".to_owned()))?;
+    let mut src = fs::File::open(src_abs).map_err(HubError::Io)?;
+    let _ = write_extracted_reader(&mut src, dst_dir, Path::new(file_name), remaining_budget)?;
     Ok(())
 }

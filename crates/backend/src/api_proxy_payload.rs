@@ -29,6 +29,9 @@ const ALLOWED_OPENAI_CHAT_FIELDS: &[&str] = &[
     "logit_bias",
 ];
 
+const MAX_ALLOWED_COMPLETION_TOKENS: u64 = 1_048_576;
+const MAX_ALLOWED_CHOICES: u64 = 8;
+
 pub(crate) fn sanitize_openai_chat_request(raw: Value) -> Value {
     let Some(obj) = raw.as_object() else {
         return Value::Object(Map::new());
@@ -40,8 +43,24 @@ pub(crate) fn sanitize_openai_chat_request(raw: Value) -> Value {
         }
         match key.as_str() {
             "max_tokens" | "max_completion_tokens" => {
-                if val.as_u64().is_some_and(|n| n > 0) {
+                if val
+                    .as_u64()
+                    .is_some_and(|n| (1..=MAX_ALLOWED_COMPLETION_TOKENS).contains(&n))
+                {
                     filtered.insert(key.clone(), val.clone());
+                }
+            }
+            "n" => {
+                if val
+                    .as_u64()
+                    .is_some_and(|n| (1..=MAX_ALLOWED_CHOICES).contains(&n))
+                {
+                    filtered.insert(key.clone(), val.clone());
+                }
+            }
+            "response_format" => {
+                if let Some(clean_rf) = sanitize_response_format(val) {
+                    filtered.insert(key.clone(), clean_rf);
                 }
             }
             "stream_options" => {
@@ -55,6 +74,22 @@ pub(crate) fn sanitize_openai_chat_request(raw: Value) -> Value {
         }
     }
     Value::Object(filtered)
+}
+
+fn sanitize_response_format(val: &Value) -> Option<Value> {
+    let rf_type = val.get("type").and_then(Value::as_str)?;
+    match rf_type {
+        "text" | "json_object" => Some(json!({ "type": rf_type })),
+        "json_schema" => {
+            let schema = val.get("json_schema")?;
+            if schema.is_object() {
+                Some(json!({ "type": "json_schema", "json_schema": schema }))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 pub(crate) fn record_sse_metrics(

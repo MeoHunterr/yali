@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::sync::Arc;
 
 use futures::StreamExt;
@@ -102,37 +101,35 @@ impl DownloadManager {
             sig = wait_signal(signal_rx) => return Ok(FileTransferStatus::Interrupted(sig)),
             res = req.send() => res.map_err(HubError::from)?,
         };
-        if !matches!(resp.status(), StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
-            let status = resp.status().as_u16();
+        let status = resp.status();
+        if !matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
             let raw = read_truncated_error_bytes(resp, MAX_ERROR_RESPONSE_BYTES).await;
             return Err(HubError::HttpStatus {
-                status,
+                status: status.as_u16(),
                 endpoint: url,
                 message: truncate_snippet(&raw, ERROR_SNIPPET_CHARS),
             }
             .into());
         }
-        let (mut out_file, mut written) = open_part_for_response(
-            &url,
-            resp.status(),
-            &part_path,
-            offset,
-            prior_bytes,
-            tracker,
-        )
-        .await?;
-        self.pump_response_stream(
-            job,
-            file,
-            &part_path,
-            resp,
-            &mut out_file,
-            &mut written,
-            prior_bytes,
-            tracker,
-            signal_rx,
-        )
-        .await
+        let (mut out_file, mut written) =
+            open_part_for_response(&url, status, &part_path, offset, prior_bytes, tracker).await?;
+        let res = self
+            .pump_response_stream(
+                job,
+                file,
+                resp,
+                &mut out_file,
+                &mut written,
+                prior_bytes,
+                tracker,
+                signal_rx,
+            )
+            .await;
+        drop(out_file);
+        if matches!(&res, Err(CoreError::Download(msg)) if msg.contains("size mismatch")) {
+            let _ = tokio::fs::remove_file(&part_path).await;
+        }
+        res
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -140,7 +137,6 @@ impl DownloadManager {
         &self,
         job: &mut DownloadJob,
         file: &QuantFile,
-        part_path: &Path,
         resp: reqwest::Response,
         out_file: &mut File,
         written: &mut u64,
@@ -170,7 +166,6 @@ impl DownloadManager {
                         let next_written = written.saturating_add(u64::try_from(bytes.len()).unwrap_or(0));
                         if next_written > file.size_bytes {
                             let _ = out_file.flush().await;
-                            let _ = tokio::fs::remove_file(part_path).await;
                             return Err(HubError::SizeMismatch {
                                 filename: file.filename.clone(),
                                 expected: file.size_bytes,

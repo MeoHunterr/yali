@@ -167,6 +167,8 @@ where
         &mut on_progress,
     )
     .await;
+    // Close handle before unlinking on failure/mismatch so Windows does not reject remove_file.
+    drop(out);
     let actual_sha256 = match stream_res {
         Ok(hex) => hex,
         Err(err) => {

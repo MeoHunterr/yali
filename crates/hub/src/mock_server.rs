@@ -52,6 +52,9 @@ pub(crate) enum MockReply {
         total_len: usize,
         prefix_flushed: Arc<Notify>,
     },
+    Redirect {
+        location: String,
+    },
 }
 
 pub(crate) struct MockHfServer {
@@ -135,6 +138,21 @@ async fn serve_routed_conn(
     write_reply(&mut socket, &req, reply).await
 }
 
+async fn write_simple_body(
+    socket: &mut TcpStream,
+    status: &str,
+    content_type: &str,
+    body: &[u8],
+) -> Result<(), std::io::Error> {
+    let hdr = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    socket.write_all(hdr.as_bytes()).await?;
+    socket.write_all(body).await?;
+    socket.flush().await
+}
+
 async fn write_reply(
     socket: &mut TcpStream,
     req: &RecordedRequest,
@@ -142,23 +160,17 @@ async fn write_reply(
 ) -> Result<(), std::io::Error> {
     match reply {
         MockReply::Json { status, body } => {
-            let hdr = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            socket.write_all(hdr.as_bytes()).await?;
-            socket.write_all(body.as_bytes()).await?;
-            socket.flush().await
+            write_simple_body(socket, status, "application/json", body.as_bytes()).await
         }
         MockReply::GzipJson { status, body } => write_gzip_json(socket, status, &body).await,
         MockReply::Text { status, body } => {
-            let hdr = format!(
-                "HTTP/1.1 {status}\r\nContent-Type: text/markdown; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                body.len()
-            );
-            socket.write_all(hdr.as_bytes()).await?;
-            socket.write_all(body.as_bytes()).await?;
-            socket.flush().await
+            write_simple_body(
+                socket,
+                status,
+                "text/markdown; charset=utf-8",
+                body.as_bytes(),
+            )
+            .await
         }
         MockReply::RangeBlob {
             data,
@@ -166,13 +178,7 @@ async fn write_reply(
             chunk_delay,
         } => write_range_blob(socket, req, &data, chunk_size.max(1), chunk_delay).await,
         MockReply::FullBlobIgnoreRange { data } => {
-            let hdr = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                data.len()
-            );
-            socket.write_all(hdr.as_bytes()).await?;
-            socket.write_all(&data).await?;
-            socket.flush().await
+            write_simple_body(socket, "200 OK", "application/octet-stream", &data).await
         }
         MockReply::HoldAfterPrefix {
             prefix,
@@ -189,6 +195,13 @@ async fn write_reply(
             let mut probe = [0_u8; 32];
             let _ = tokio::time::timeout(Duration::from_secs(5), socket.read(&mut probe)).await;
             Ok(())
+        }
+        MockReply::Redirect { location } => {
+            let hdr = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+            socket.write_all(hdr.as_bytes()).await?;
+            socket.flush().await
         }
     }
 }

@@ -51,7 +51,16 @@ async fn read_chunk_size_line(
 
     let line = std::str::from_utf8(&raw[..line_end])
         .map_err(|_| HttpReadError::BadRequest("invalid UTF-8 in chunk size"))?;
-    let size_str = line.split(';').next().unwrap_or("").trim();
+    if line.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7F) {
+        return Err(HttpReadError::BadRequest(
+            "invalid control character in chunk size",
+        ));
+    }
+    let size_str = line
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches([' ', '\t']);
     if size_str.is_empty() || !size_str.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(HttpReadError::BadRequest("invalid chunk hex size"));
     }

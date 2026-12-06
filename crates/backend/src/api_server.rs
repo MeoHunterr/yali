@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
@@ -187,6 +188,11 @@ async fn run_accept_loop(listener: TcpListener, ctx: Arc<ServerContext>) {
                     false,
                 )
                 .await;
+                // Send FIN and drain buffered request bytes so close() does not emit TCP RST over the 503 reply.
+                let _ = socket.shutdown().await;
+                let mut drain = [0_u8; 4096];
+                let _ =
+                    tokio::time::timeout(Duration::from_millis(50), socket.read(&mut drain)).await;
             });
         }
     }
