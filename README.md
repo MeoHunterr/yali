@@ -48,17 +48,17 @@ Host Vulkan, Wayland, and Mesa/NVIDIA libraries are never bundled inside the App
 ### Debian / Ubuntu / Linux Mint (`.deb`)
 
 ```bash
-sudo apt install ./yali_<version>_amd64.deb
+sudo apt install ./yali_0.3.1_amd64.deb
 ```
 
 ### Fedora / RHEL / openSUSE (`.rpm`)
 
 ```bash
 # Fedora / RHEL
-sudo dnf install ./yali-<version>-1.x86_64.rpm
+sudo dnf install ./yali-0.3.1-1.x86_64.rpm
 
 # openSUSE
-sudo zypper install ./yali-<version>-1.x86_64.rpm
+sudo zypper install ./yali-0.3.1-1.x86_64.rpm
 ```
 
 ### Linux Standalone Tarball (`.tar.gz`)

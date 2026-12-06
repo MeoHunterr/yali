@@ -8,7 +8,7 @@ use yali_core::CoreError;
 
 use crate::error::HubError;
 
-pub const YALI_USER_AGENT: &str = "yali/0.2.0";
+pub const YALI_USER_AGENT: &str = concat!("yali/", env!("CARGO_PKG_VERSION"));
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 pub const DEFAULT_READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const MAX_JSON_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
