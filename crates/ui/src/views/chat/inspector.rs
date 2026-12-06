@@ -236,7 +236,7 @@ fn gpu_layers_slider(state: &AppState) -> Option<Element<'static, UiMessage>> {
         .copied()
         .unwrap_or(OffloadPlan {
             n_gpu_layers: 0,
-            total_layers: gguf.block_count,
+            total_layers: gguf.block_count.saturating_add(1),
             estimated_vram_bytes: 0,
             fits_entirely_in_vram: false,
         });

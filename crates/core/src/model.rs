@@ -30,6 +30,12 @@ pub struct GgufMetadata {
     pub block_count: u32,
     pub context_length: u32,
     pub file_size_bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kv_head_count: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kv_key_length: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kv_value_length: Option<u32>,
 }
 
 impl GgufMetadata {
@@ -84,11 +90,16 @@ pub struct ModelDescriptor {
 
 impl ModelDescriptor {
     pub fn is_vision_capable(&self) -> bool {
-        self.supports_vision
-            || self
+        if !self.supports_vision {
+            return false;
+        }
+        match self.backend {
+            BackendKind::LlamaServerLocal => self
                 .mmproj_path
                 .as_deref()
-                .is_some_and(|p| !p.trim().is_empty())
+                .is_some_and(|p| !p.trim().is_empty()),
+            BackendKind::Ollama | BackendKind::OpenAiCompatible => true,
+        }
     }
 
     pub fn validate(&self) -> Result<(), CoreError> {

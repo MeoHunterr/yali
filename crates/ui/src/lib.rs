@@ -2,8 +2,10 @@ pub mod app_icon;
 pub mod brand_icons;
 pub mod coordinator;
 mod coordinator_bootstrap;
+mod coordinator_export;
 mod coordinator_hub;
 mod coordinator_lifecycle;
+mod coordinator_mmproj;
 mod coordinator_models;
 mod coordinator_ops;
 mod coordinator_picker;
@@ -38,6 +40,8 @@ mod export_security_tests;
 mod hub_state_tests;
 #[cfg(test)]
 mod layout_state_tests;
+#[cfg(test)]
+mod mmproj_modality_tests;
 #[cfg(test)]
 mod security_ui_tests;
 #[cfg(test)]

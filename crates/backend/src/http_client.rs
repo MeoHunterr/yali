@@ -12,7 +12,7 @@ use crate::http_stream::{
     pump_sse_stream, read_bounded_bytes, read_error_response, read_truncated_bytes,
 };
 pub use crate::wire::{CancelSignal, EndpointConfig, MpscEventSink, bounded_event_channel};
-use crate::wire::{resolve_chat_url, resolve_health_url, resolve_models_url};
+use crate::wire::{resolve_chat_url_for, resolve_health_url, resolve_models_url};
 use crate::wire_payload::{WireChatRequest, WireModelsPayload};
 
 const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -182,14 +182,19 @@ impl HttpStreamClient {
         request: &InferenceRequest,
         stop: &mut CancelSignal,
     ) -> Result<reqwest::Response, CoreError> {
-        let url = resolve_chat_url(&endpoint.base_url);
+        let url = resolve_chat_url_for(kind, &endpoint.base_url);
         ensure_bearer_transport_safe(&url, endpoint.api_key.as_deref())?;
         let body = WireChatRequest::from_request(kind, request);
+        let accept = if url.ends_with("/api/chat") {
+            "application/x-ndjson"
+        } else {
+            "text/event-stream"
+        };
 
         let mut builder = self
             .client
             .post(url)
-            .header(ACCEPT, "text/event-stream")
+            .header(ACCEPT, accept)
             // Disable gzip negotiation so SSE frames stream unbuffered instead of waiting for deflate blocks.
             .header(ACCEPT_ENCODING, "identity")
             .header(CACHE_CONTROL, "no-cache")

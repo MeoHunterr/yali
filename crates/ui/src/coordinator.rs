@@ -117,7 +117,7 @@ impl CoordinatorWorker {
             .await
             .ok()
             .and_then(Result::ok);
-        seed_missing_offloads(&data.models, hardware.as_ref(), &mut data.offload_plans);
+        seed_missing_offloads(&data.models, hardware.as_ref(), &mut data.offload_plans).await;
 
         let (hub_client, download_manager) =
             init_hub_services(&repo, data.hf_token.clone()).map_err(|e| e.to_string())?;

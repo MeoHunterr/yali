@@ -184,6 +184,23 @@ impl UnifiedInferenceProvider {
             return Err(err);
         }
 
+        if request.params.vision_enabled
+            && request.messages.iter().any(|m| !m.images.is_empty())
+            && !request.model.is_vision_capable()
+        {
+            let err = CoreError::Validation(
+                "Image attachments are not supported by this model (requires Vision support and a companion vision mmproj)."
+                    .to_owned(),
+            );
+            let _ = sink
+                .send(StreamEvent::Failed {
+                    request_id,
+                    error: err.clone(),
+                })
+                .await;
+            return Err(err);
+        }
+
         match request.model.backend {
             BackendKind::LlamaServerLocal => self.stream_local_llama(request, sink, cancel).await,
             BackendKind::Ollama => {
@@ -279,11 +296,9 @@ pub(crate) fn build_local_launch_spec(
         .map_or(request.params.context_length, |g| {
             request.params.context_length.min(g.context_length.max(1))
         });
+    let attach_mmproj = request.params.vision_enabled && request.model.is_vision_capable();
     LlamaLaunchSpec::new(&request.model.location, ctx_size, request.offload_plan)?
-        .with_mmproj_if_enabled(
-            request.model.mmproj_path.as_deref(),
-            request.params.vision_enabled,
-        )
+        .with_mmproj_if_enabled(request.model.mmproj_path.as_deref(), attach_mmproj)
 }
 
 async fn probe_llama_binary_version(resolved_bin: PathBuf) -> Result<(), CoreError> {

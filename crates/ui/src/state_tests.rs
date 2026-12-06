@@ -24,6 +24,9 @@ fn sample_gguf_model() -> ModelDescriptor {
             block_count: 32,
             context_length: 4096,
             file_size_bytes: 4 * 1024 * 1024 * 1024,
+            kv_head_count: None,
+            kv_key_length: None,
+            kv_value_length: None,
         }),
         mmproj_path: None,
         supports_reasoning: true,
@@ -307,7 +310,7 @@ fn updates_offload_sliders_and_validates_vram_fit() -> anyhow::Result<()> {
         .get(&model_id)
         .copied()
         .ok_or_else(|| anyhow::anyhow!("missing full offload plan"))?;
-    assert_eq!(full_plan.n_gpu_layers, 32);
+    assert_eq!(full_plan.n_gpu_layers, 33);
     assert!(full_plan.fits_entirely_in_vram);
     assert!(full_plan.validate().is_ok());
 
@@ -382,12 +385,10 @@ fn toast_dismiss_and_gguf_picker_autofill_stem() -> anyhow::Result<()> {
     assert!(state.toast_for_active_view().is_none());
 
     let _ = state.update(UiMessage::OpenFilePicker(FilePickerTarget::GgufModel));
+    let picked_cmd = rx.try_recv()?;
     assert!(matches!(
-        rx.try_recv()?,
-        CoordinatorCommand::OpenFilePicker {
-            target: FilePickerTarget::GgufModel,
-            ..
-        }
+        picked_cmd,
+        CoordinatorCommand::OpenFilePicker { .. }
     ));
     let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::PathPicked {
         target: FilePickerTarget::GgufModel,

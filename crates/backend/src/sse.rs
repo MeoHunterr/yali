@@ -40,7 +40,7 @@ pub enum ParsedSseItem {
     Done,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SseParser {
     buffer: Vec<u8>,
     read_offset: usize,
@@ -48,9 +48,16 @@ pub struct SseParser {
     data_bytes: usize,
     event_name: Option<String>,
     saw_first_line: bool,
+    thinking_enabled: bool,
     saw_native_reasoning: bool,
     think: ThinkTagSplitter,
     done: bool,
+}
+
+impl Default for SseParser {
+    fn default() -> Self {
+        Self::with_thinking(true)
+    }
 }
 
 impl SseParser {
@@ -60,8 +67,16 @@ impl SseParser {
 
     pub fn with_thinking(thinking_enabled: bool) -> Self {
         Self {
+            buffer: Vec::new(),
+            read_offset: 0,
+            data_lines: Vec::new(),
+            data_bytes: 0,
+            event_name: None,
+            saw_first_line: false,
+            thinking_enabled,
+            saw_native_reasoning: false,
             think: ThinkTagSplitter::with_thinking(thinking_enabled),
-            ..Self::default()
+            done: false,
         }
     }
 
@@ -290,7 +305,13 @@ impl SseParser {
             let finish = chunk.done.unwrap_or(false).then(|| "stop".to_owned());
             self.push_delta_items(msg, finish, &mut items);
         }
-        append_usage_items(chunk.usage, chunk.timings, &mut items);
+        append_usage_items(
+            chunk.usage,
+            chunk.timings,
+            chunk.prompt_eval_count,
+            chunk.eval_count,
+            &mut items,
+        );
         if chunk.done == Some(true) {
             self.think.finish(&mut items);
             self.done = true;
@@ -305,7 +326,11 @@ impl SseParser {
         finish_reason: Option<String>,
         items: &mut Vec<ParsedSseItem>,
     ) {
-        if let Some(reasoning) = delta.reasoning_content.or(delta.reasoning)
+        if self.thinking_enabled
+            && let Some(reasoning) = delta
+                .reasoning_content
+                .or(delta.reasoning)
+                .or(delta.thinking)
             && !reasoning.is_empty()
             && (self.saw_native_reasoning || !reasoning.trim().is_empty())
         {

@@ -308,7 +308,7 @@ pub(crate) fn build_valid_gguf_bytes(pad_to_bytes: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(pad_to_bytes);
     out.extend_from_slice(b"GGUF");
     out.extend_from_slice(&3_u32.to_le_bytes());
-    out.extend_from_slice(&4_u64.to_le_bytes());
+    out.extend_from_slice(&0_u64.to_le_bytes());
     out.extend_from_slice(&4_u64.to_le_bytes());
     push_kv_str(&mut out, "general.architecture", "qwen2");
     push_kv_u32(&mut out, "qwen2.block_count", 28);

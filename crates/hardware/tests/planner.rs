@@ -38,6 +38,9 @@ fn model_14b_q4() -> GgufMetadata {
         block_count: 48,
         context_length: 32_768,
         file_size_bytes: 9 * GIB,
+        kv_head_count: None,
+        kv_key_length: None,
+        kv_value_length: None,
     }
 }
 
@@ -49,6 +52,9 @@ fn model_7b_q4() -> GgufMetadata {
         block_count: 32,
         context_length: 8_192,
         file_size_bytes: 4_400 * MIB,
+        kv_head_count: None,
+        kv_key_length: None,
+        kv_value_length: None,
     }
 }
 
@@ -60,7 +66,7 @@ fn cpu_only_profile_offloads_zero_layers() -> Result<(), Box<dyn Error>> {
     plan.validate()?;
 
     assert_eq!(plan.n_gpu_layers, 0);
-    assert_eq!(plan.total_layers, 32);
+    assert_eq!(plan.total_layers, 33);
     assert_eq!(plan.estimated_vram_bytes, 0);
     assert!(!plan.fits_entirely_in_vram);
     Ok(())
@@ -78,11 +84,11 @@ fn vram_8gb_vs_16gb_plans_partial_and_full_offload_for_14b() -> Result<(), Box<d
     plan_16gb.validate()?;
 
     assert!(plan_8gb.n_gpu_layers > 0);
-    assert!(plan_8gb.n_gpu_layers < model.block_count);
+    assert!(plan_8gb.n_gpu_layers < model.block_count + 1);
     assert!(!plan_8gb.fits_entirely_in_vram);
     assert!(plan_8gb.estimated_vram_bytes <= 8 * GIB - 512 * MIB);
 
-    assert_eq!(plan_16gb.n_gpu_layers, model.block_count);
+    assert_eq!(plan_16gb.n_gpu_layers, model.block_count + 1);
     assert!(plan_16gb.fits_entirely_in_vram);
     assert!(plan_16gb.n_gpu_layers > plan_8gb.n_gpu_layers);
     assert!(plan_16gb.estimated_vram_bytes <= 16 * GIB - 512 * MIB);
@@ -97,8 +103,8 @@ fn vram_8gb_fits_compact_7b_q4_at_4k_context() -> Result<(), Box<dyn Error>> {
     let plan = plan_offload(&profile_8gb, &model, 4096)?;
     plan.validate()?;
 
-    assert_eq!(plan.n_gpu_layers, 32);
-    assert_eq!(plan.total_layers, 32);
+    assert_eq!(plan.n_gpu_layers, 33);
+    assert_eq!(plan.total_layers, 33);
     assert!(plan.fits_entirely_in_vram);
     assert!(plan.estimated_vram_bytes <= 8 * GIB - 512 * MIB);
     Ok(())

@@ -99,7 +99,7 @@ impl GgufTestBuilder {
 
 #[test]
 fn parses_valid_gguf_v3_header_without_tensor_weights() -> Result<(), Box<dyn Error>> {
-    let mut builder = GgufTestBuilder::new(3, 291, 9);
+    let mut builder = GgufTestBuilder::new(3, 0, 9);
     builder
         .kv_string("general.name", "Llama 3 8B Instruct")
         .kv_bool("general.finetuned", true)
@@ -127,7 +127,7 @@ fn parses_valid_gguf_v3_header_without_tensor_weights() -> Result<(), Box<dyn Er
 
 #[test]
 fn parses_gguf_v2_and_file_helper() -> Result<(), Box<dyn Error>> {
-    let mut builder = GgufTestBuilder::new(2, 196, 5);
+    let mut builder = GgufTestBuilder::new(2, 0, 5);
     builder
         .kv_string("general.architecture", "qwen2")
         .kv_i32("qwen2.block_count", 28)

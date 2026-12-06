@@ -1,20 +1,22 @@
-use std::collections::HashSet;
 use std::fmt;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use reqwest::header::{AUTHORIZATION, USER_AGENT};
 use yali_core::{
-    CoreError, FitVerdict, HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery,
-    HubSortOrder, validate_relative_filename, validate_repo_id,
+    CoreError, HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery, HubSortOrder,
+    validate_relative_filename, validate_repo_id,
 };
 
+use crate::client_filter::{
+    encode_uri_component, filter_raw_summaries, sort_summaries, truncate_preserving_recommendations,
+};
 use crate::error::HubError;
 use crate::http::{
     DEFAULT_CONNECT_TIMEOUT, MAX_README_RESPONSE_BYTES, YALI_USER_AGENT, build_http_client,
     decode_json_response, is_https_or_loopback_http, read_bounded_bytes,
 };
-use crate::parser::{RawHfModel, parse_model_details, parse_summary_with_fit_hint};
+use crate::parser::{RawHfModel, parse_model_details};
 use crate::recommend::rank_query_results;
 
 pub const DEFAULT_HUB_BASE_URL: &str = "https://huggingface.co";
@@ -126,8 +128,9 @@ impl HubClient {
     ) -> Result<Vec<HubModelSummary>, CoreError> {
         query.validate()?;
         let trimmed = query.query.trim();
-        let used_staff_picks = trimmed.is_empty() && !self.staff_pick_queries.is_empty();
-        let raw_items = if trimmed.is_empty() {
+        let is_browse = trimmed.is_empty();
+        let used_staff_picks = is_browse && !self.staff_pick_queries.is_empty();
+        let raw_items = if is_browse {
             if used_staff_picks {
                 self.fetch_staff_picks(query.sort, query.limit).await?
             } else {
@@ -139,14 +142,21 @@ impl HubClient {
                 .await?
         };
 
-        let mut filtered = filter_raw_summaries(&raw_items, query, hardware);
-        if !trimmed.is_empty() {
+        let mut filtered = filter_raw_summaries(&raw_items, query, hardware, is_browse);
+        if !is_browse {
             rank_query_results(&mut filtered, trimmed);
         } else if used_staff_picks || query.sort != HubSortOrder::Trending {
             sort_summaries(&mut filtered, query.sort);
         }
-        filtered.truncate(usize::try_from(query.limit).unwrap_or(usize::MAX));
-        Ok(filtered)
+        let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
+        if is_browse {
+            Ok(truncate_preserving_recommendations(
+                filtered, limit, hardware,
+            ))
+        } else {
+            filtered.truncate(limit);
+            Ok(filtered)
+        }
     }
 
     pub async fn fetch_model_details(
@@ -218,30 +228,64 @@ impl HubClient {
     ) -> Result<Vec<RawHfModel>, CoreError> {
         let primary_limit = limit.clamp(16, 48);
         let secondary_limit = (limit / 2).clamp(8, 24);
+        let family_limit = 12_u32;
         match sort {
             HubSortOrder::Trending => {
-                let (trending_res, recent_res, downloads_res) = tokio::join!(
+                let (trending_res, recent_res, downloads_res, qwen_res, gemma_res, llama_res) = tokio::join!(
                     self.fetch_search_page(None, HubSortOrder::Trending, primary_limit),
                     self.fetch_search_page(None, HubSortOrder::RecentlyUpdated, secondary_limit),
                     self.fetch_search_page(None, HubSortOrder::MostDownloads, secondary_limit),
+                    self.fetch_search_page(
+                        Some("Qwen3"),
+                        HubSortOrder::MostDownloads,
+                        family_limit
+                    ),
+                    self.fetch_search_page(
+                        Some("gemma-3"),
+                        HubSortOrder::MostDownloads,
+                        family_limit
+                    ),
+                    self.fetch_search_page(
+                        Some("Llama-3"),
+                        HubSortOrder::MostDownloads,
+                        family_limit
+                    ),
                 );
                 let mut combined = trending_res?;
-                if let Ok(mut recent) = recent_res {
-                    combined.append(&mut recent);
-                }
-                if let Ok(mut popular) = downloads_res {
-                    combined.append(&mut popular);
+                for mut batch in [recent_res, downloads_res, qwen_res, gemma_res, llama_res]
+                    .into_iter()
+                    .flatten()
+                {
+                    combined.append(&mut batch);
                 }
                 Ok(combined)
             }
             other => {
-                let (primary_res, trending_res) = tokio::join!(
+                let (primary_res, trending_res, qwen_res, gemma_res, llama_res) = tokio::join!(
                     self.fetch_search_page(None, other, primary_limit),
                     self.fetch_search_page(None, HubSortOrder::Trending, secondary_limit),
+                    self.fetch_search_page(
+                        Some("Qwen3"),
+                        HubSortOrder::MostDownloads,
+                        family_limit
+                    ),
+                    self.fetch_search_page(
+                        Some("gemma-3"),
+                        HubSortOrder::MostDownloads,
+                        family_limit
+                    ),
+                    self.fetch_search_page(
+                        Some("Llama-3"),
+                        HubSortOrder::MostDownloads,
+                        family_limit
+                    ),
                 );
                 let mut combined = primary_res?;
-                if let Ok(mut trending) = trending_res {
-                    combined.append(&mut trending);
+                for mut batch in [trending_res, qwen_res, gemma_res, llama_res]
+                    .into_iter()
+                    .flatten()
+                {
+                    combined.append(&mut batch);
                 }
                 Ok(combined)
             }
@@ -311,78 +355,4 @@ impl HubClient {
             Err(err) => String::from_utf8_lossy(err.as_bytes()).into_owned(),
         })
     }
-}
-
-fn filter_raw_summaries(
-    raw_items: &[RawHfModel],
-    query: &HubSearchQuery,
-    hardware: Option<&HardwareProfile>,
-) -> Vec<HubModelSummary> {
-    let mut seen = HashSet::new();
-    let mut filtered = Vec::with_capacity(raw_items.len());
-    for raw in raw_items {
-        let Ok((summary, min_bytes)) = parse_summary_with_fit_hint(raw) else {
-            continue;
-        };
-        if !seen.insert(summary.repo_id.clone()) {
-            continue;
-        }
-        if let Some(required_cap) = query.capability
-            && !summary.capabilities.contains(&required_cap)
-        {
-            continue;
-        }
-        if query.fits_device_only
-            && let (Some(hw), Some(bytes)) = (hardware, min_bytes)
-            && !FitVerdict::evaluate(hw, bytes, None).fits_on_device()
-        {
-            continue;
-        }
-        filtered.push(summary);
-    }
-    filtered
-}
-
-fn sort_summaries(items: &mut [HubModelSummary], sort: HubSortOrder) {
-    match sort {
-        HubSortOrder::Trending | HubSortOrder::MostDownloads => {
-            items.sort_by(|a, b| {
-                b.downloads
-                    .cmp(&a.downloads)
-                    .then_with(|| b.likes.cmp(&a.likes))
-                    .then_with(|| a.repo_id.cmp(&b.repo_id))
-            });
-        }
-        HubSortOrder::MostLikes => {
-            items.sort_by(|a, b| {
-                b.likes
-                    .cmp(&a.likes)
-                    .then_with(|| b.downloads.cmp(&a.downloads))
-                    .then_with(|| a.repo_id.cmp(&b.repo_id))
-            });
-        }
-        HubSortOrder::RecentlyUpdated => {
-            items.sort_by(|a, b| {
-                b.updated_at
-                    .cmp(&a.updated_at)
-                    .then_with(|| b.downloads.cmp(&a.downloads))
-                    .then_with(|| a.repo_id.cmp(&b.repo_id))
-            });
-        }
-    }
-}
-
-pub(crate) fn encode_uri_component(input: &str) -> String {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut out = String::with_capacity(input.len());
-    for &byte in input.as_bytes() {
-        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
-            out.push(char::from(byte));
-        } else {
-            out.push('%');
-            out.push(char::from(HEX[usize::from(byte >> 4)]));
-            out.push(char::from(HEX[usize::from(byte & 0x0F)]));
-        }
-    }
-    out
 }

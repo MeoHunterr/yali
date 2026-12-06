@@ -211,7 +211,7 @@ async fn unified_provider_spawns_and_streams_local_llama() -> TestResult {
         offload,
     )
     .await?;
-    assert_eq!(local_text, "model=qwen-local ctx=4096 ngl=28");
+    assert_eq!(local_text, "model=qwen-local ctx=4096 ngl=999");
 
     provider.shutdown().await?;
     Ok(())

@@ -108,7 +108,19 @@ impl AppState {
                 self.mutate_model_capabilities(&model_id, |m| m.supports_reasoning = enabled);
             }
             UiMessage::ToggleModelVision { model_id, enabled } => {
-                self.mutate_model_capabilities(&model_id, |m| m.supports_vision = enabled);
+                let needs_mmproj = enabled
+                    && self.models.iter().any(|m| {
+                        m.id == model_id
+                            && m.backend == BackendKind::LlamaServerLocal
+                            && m.mmproj_path.as_deref().is_none_or(|p| p.trim().is_empty())
+                    });
+                if needs_mmproj {
+                    self.show_error(
+                        "Attach a companion vision mmproj.gguf in Library before enabling Vision.",
+                    );
+                } else {
+                    self.mutate_model_capabilities(&model_id, |m| m.supports_vision = enabled);
+                }
             }
             UiMessage::ClearModelMmproj(model_id) => {
                 self.mutate_model_capabilities(&model_id, |m| {

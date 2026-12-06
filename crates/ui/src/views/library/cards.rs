@@ -54,7 +54,7 @@ fn model_row<'a>(state: &'a AppState, model: &'a ModelDescriptor) -> Element<'a,
             .copied()
             .unwrap_or(OffloadPlan {
                 n_gpu_layers: 0,
-                total_layers: gguf.block_count,
+                total_layers: gguf.block_count.saturating_add(1),
                 estimated_vram_bytes: 0,
                 fits_entirely_in_vram: false,
             });
@@ -201,7 +201,10 @@ fn offload_controls<'a>(
         format_bytes_gib(gguf.file_size_bytes),
     );
     let (fit_label, fit_color) = classify_vram_fit(plan, state);
-    let free_vram = state.hardware.as_ref().map_or(0, |h| h.free_vram_bytes());
+    let free_vram = state
+        .hardware
+        .as_ref()
+        .map_or(0, yali_core::HardwareProfile::primary_free_vram_bytes);
     let vram_ratio = if free_vram == 0 {
         0.0
     } else {
@@ -264,7 +267,10 @@ fn layer_row(
 }
 
 fn classify_vram_fit(plan: OffloadPlan, state: &AppState) -> (&'static str, Color) {
-    let free_vram = state.hardware.as_ref().map_or(0, |h| h.free_vram_bytes());
+    let free_vram = state
+        .hardware
+        .as_ref()
+        .map_or(0, yali_core::HardwareProfile::primary_free_vram_bytes);
     if plan.fits_entirely_in_vram {
         ("Full VRAM fit", theme::SUCCESS)
     } else if plan.n_gpu_layers == 0 {

@@ -9,7 +9,7 @@ use yali_core::{
     BackendKind, CoreError, DownloadJob, GgufMetadata, ModelDescriptor, QuantFile,
     StorageRepository, validate_relative_filename,
 };
-use yali_hardware::{parse_gguf_file, verify_gguf_magic_file};
+use yali_hardware::{inspect_mmproj_file, parse_gguf_file, verify_gguf_magic_file};
 
 use crate::downloader::ControlSignal;
 use crate::engine_archive_fs::apply_no_follow_std;
@@ -96,13 +96,16 @@ fn build_registered_descriptor(
         .first()
         .ok_or_else(|| CoreError::Validation("download job has no files to register".to_owned()))?;
     let primary_final = resolve_final_path(&job.target_dir, &primary_file.filename)?;
-    let mmproj_path = job
+    let mmproj_final = job
         .files
         .iter()
         .find(|f| is_mmproj_filename(&f.filename))
         .map(|f| resolve_final_path(&job.target_dir, &f.filename))
-        .transpose()?
-        .map(|p| p.to_string_lossy().into_owned());
+        .transpose()?;
+    let supports_vision = mmproj_final
+        .as_deref()
+        .is_some_and(|path| inspect_mmproj_file(path).is_ok_and(|meta| meta.has_vision_encoder));
+    let mmproj_path = mmproj_final.map(|p| p.to_string_lossy().into_owned());
     if weight_bytes_total > 0 {
         gguf_meta.file_size_bytes = weight_bytes_total;
     }
@@ -116,7 +119,7 @@ fn build_registered_descriptor(
         backend: BackendKind::LlamaServerLocal,
         location: primary_final.to_string_lossy().into_owned(),
         gguf: Some(gguf_meta),
-        supports_vision: mmproj_path.is_some(),
+        supports_vision,
         mmproj_path,
         supports_reasoning: job.supports_reasoning,
     })

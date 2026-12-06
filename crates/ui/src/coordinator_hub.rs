@@ -7,11 +7,12 @@ use tokio::sync::{broadcast, mpsc};
 use yali_core::{
     DownloadId, HardwareProfile, HubModelSummary, HubSearchQuery, OffloadPlan, QuantOption,
 };
-use yali_hardware::plan_offload;
+use yali_hardware::plan_offload_with_mmproj;
 use yali_hub::{DownloadEvent, DownloadManager, HubClient, HubClientConfig};
 use yali_storage::SqliteRepository;
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
+use crate::coordinator_mmproj::mmproj_file_size_if_present;
 use crate::message::{CoordinatorEvent, UiMessage};
 
 pub(crate) fn init_hub_services(
@@ -44,15 +45,26 @@ pub(crate) fn spawn_download_event_bridge(
                     }
                 }
                 Ok(DownloadEvent::ModelRegistered { model, .. }) => {
+                    let mmproj_bytes = if model.is_vision_capable() {
+                        mmproj_file_size_if_present(model.mmproj_path.as_deref()).await
+                    } else {
+                        0
+                    };
                     let offload_plan = model.gguf.as_ref().map(|gguf| {
                         hardware
                             .as_ref()
                             .and_then(|hw| {
-                                plan_offload(hw, gguf, gguf.context_length.min(4096)).ok()
+                                plan_offload_with_mmproj(
+                                    hw,
+                                    gguf,
+                                    gguf.context_length.min(4096),
+                                    mmproj_bytes,
+                                )
+                                .ok()
                             })
                             .unwrap_or(OffloadPlan {
                                 n_gpu_layers: 0,
-                                total_layers: gguf.block_count,
+                                total_layers: gguf.block_count.saturating_add(1),
                                 estimated_vram_bytes: 0,
                                 fits_entirely_in_vram: false,
                             })

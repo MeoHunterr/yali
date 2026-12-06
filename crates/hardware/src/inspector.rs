@@ -2,15 +2,14 @@ use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
-use yali_core::{CoreError, FitVerdict, GgufMetadata, HardwareProfile, OffloadPlan};
+use yali_core::{CoreError, FitVerdict, GgufMetadata, HardwareProfile};
 
 use crate::HardwareResult;
-use crate::planner::plan_offload;
+use crate::planner::{mmproj_vram_overhead, plan_offload_with_mmproj};
 
 const GGUF_MAGIC: [u8; 4] = *b"GGUF";
 const MAX_TENSOR_COUNT: u64 = 1_000_000;
 const MAX_KV_COUNT: u64 = 65_536;
-const OS_VRAM_HEADROOM_BYTES: u64 = 512 * 1024 * 1024;
 const COMPUTE_BUFFER_BYTES: u64 = 256 * 1024 * 1024;
 const DEFAULT_EVAL_CONTEXT: u32 = 4096;
 
@@ -80,30 +79,20 @@ pub fn inspect_quant_fit(
         ));
     }
     let metadata = build_estimated_metadata(input);
-    let plan = plan_offload(profile, &metadata, metadata.context_length)?;
+    let plan = plan_offload_with_mmproj(
+        profile,
+        &metadata,
+        metadata.context_length,
+        input.mmproj_bytes,
+    )?;
     let total_bytes = input.weight_bytes.saturating_add(input.mmproj_bytes);
-    let usable_vram = profile
-        .free_vram_bytes()
-        .saturating_sub(OS_VRAM_HEADROOM_BYTES);
-
-    let adjusted_plan = OffloadPlan {
-        n_gpu_layers: plan.n_gpu_layers,
-        total_layers: plan.total_layers,
-        estimated_vram_bytes: if plan.n_gpu_layers == 0 {
-            0
-        } else {
-            plan.estimated_vram_bytes.saturating_add(input.mmproj_bytes)
-        },
-        fits_entirely_in_vram: plan.fits_entirely_in_vram
-            && plan.estimated_vram_bytes.saturating_add(input.mmproj_bytes) <= usable_vram,
-    };
-    let verdict = FitVerdict::evaluate(profile, total_bytes, Some(&adjusted_plan));
+    let verdict = FitVerdict::evaluate(profile, total_bytes, Some(&plan));
     let reported_vram = match verdict {
-        FitVerdict::FitsInVram | FitVerdict::PartialGpuOffload => {
-            adjusted_plan.estimated_vram_bytes
-        }
+        FitVerdict::FitsInVram | FitVerdict::PartialGpuOffload => plan.estimated_vram_bytes,
         FitVerdict::FitsInSystemRam => 0,
-        FitVerdict::LikelyTooLarge => COMPUTE_BUFFER_BYTES.saturating_add(total_bytes),
+        FitVerdict::LikelyTooLarge => COMPUTE_BUFFER_BYTES
+            .saturating_add(input.weight_bytes)
+            .saturating_add(mmproj_vram_overhead(input.mmproj_bytes)),
     };
     Ok((verdict, reported_vram))
 }
@@ -133,6 +122,9 @@ fn build_estimated_metadata(input: QuantFitInput<'_>) -> GgufMetadata {
         block_count: estimate_block_count(parameter_count),
         context_length: eval_ctx,
         file_size_bytes: input.weight_bytes,
+        kv_head_count: None,
+        kv_key_length: None,
+        kv_value_length: None,
     }
 }
 

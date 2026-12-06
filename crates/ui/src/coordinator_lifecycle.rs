@@ -2,8 +2,11 @@ use std::path::Path;
 
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
+use yali_core::{BackendKind, GenerationParams};
+use yali_hardware::{inspect_mmproj_file, plan_offload_with_mmproj};
 
-use crate::coordinator::{CoordinatorWorker, SETTINGS_KEY};
+use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
+use crate::coordinator_mmproj::mmproj_file_size_if_present;
 use crate::message::{CoordinatorCommand, CoordinatorEvent, UiMessage};
 
 impl CoordinatorWorker {
@@ -110,36 +113,87 @@ impl CoordinatorWorker {
             .await
             .map_err(|e| e.to_string())?
             .ok_or_else(|| format!("Model '{model_id}' not found"))?;
-        let cleaned_mmproj = match mmproj_path
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            Some(raw) => {
-                let p = Path::new(raw);
-                let is_gguf = p
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("gguf"));
-                if !is_gguf {
-                    return Err(format!("Companion mmproj must be a .gguf file: {raw}"));
-                }
-                Some(raw.to_owned())
-            }
-            None => None,
-        };
+        let cleaned_mmproj = validate_mmproj_extension(mmproj_path.as_deref())?;
+        if model.backend == BackendKind::LlamaServerLocal && supports_vision {
+            self.verify_local_vision_mmproj(
+                &mut model,
+                supports_reasoning,
+                cleaned_mmproj.clone(),
+                output,
+            )
+            .await?;
+        }
         model.supports_reasoning = supports_reasoning;
-        model.supports_vision = supports_vision || cleaned_mmproj.is_some();
+        model.supports_vision = supports_vision;
         model.mmproj_path = cleaned_mmproj;
         self.repo
             .upsert_model(&model)
             .await
             .map_err(|e| e.to_string())?;
+        self.recompute_model_offload(&model).await;
         self.emit_models_updated(
             Some(format!("Updated capabilities for '{}'", model.display_name)),
             output,
         )
         .await
+    }
+
+    async fn verify_local_vision_mmproj(
+        &mut self,
+        model: &mut yali_core::ModelDescriptor,
+        supports_reasoning: bool,
+        cleaned_mmproj: Option<String>,
+        output: &mut futures_mpsc::Sender<UiMessage>,
+    ) -> Result<(), String> {
+        let Some(ref mmproj_str) = cleaned_mmproj else {
+            return Err(
+                "Attach a companion vision mmproj.gguf before enabling Vision for a local GGUF model."
+                    .to_owned(),
+            );
+        };
+        if !tokio::fs::try_exists(mmproj_str).await.unwrap_or(false) {
+            return Ok(());
+        }
+        let mmproj_owned = mmproj_str.clone();
+        let inspected =
+            tokio::task::spawn_blocking(move || inspect_mmproj_file(Path::new(&mmproj_owned)))
+                .await
+                .map_err(|e| format!("mmproj inspection task failed: {e}"))?
+                .map_err(|e| e.to_string())?;
+        if inspected.has_vision_encoder {
+            return Ok(());
+        }
+        model.supports_reasoning = supports_reasoning;
+        model.supports_vision = false;
+        model.mmproj_path = cleaned_mmproj;
+        self.repo
+            .upsert_model(model)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.emit_models_updated(None, output).await?;
+        Err("Companion mmproj is audio-only and does not contain a vision encoder.".to_owned())
+    }
+
+    async fn recompute_model_offload(&mut self, model: &yali_core::ModelDescriptor) {
+        let (Some(gguf), Some(hw)) = (model.gguf.as_ref(), self.hardware.as_ref()) else {
+            return;
+        };
+        let mmproj_bytes = if model.is_vision_capable() {
+            mmproj_file_size_if_present(model.mmproj_path.as_deref()).await
+        } else {
+            0
+        };
+        let ctx = GenerationParams::default()
+            .context_length
+            .min(gguf.context_length.max(1));
+        if let Ok(plan) = plan_offload_with_mmproj(hw, gguf, ctx, mmproj_bytes) {
+            self.offload_plans.insert(model.id.clone(), plan);
+            self.sync_shared_offloads();
+            let _ = self
+                .repo
+                .save_setting(OFFLOAD_KEY, &self.offload_plans)
+                .await;
+        }
     }
 
     pub(crate) async fn shutdown_for_exit(
@@ -172,4 +226,18 @@ impl CoordinatorWorker {
             .await;
         Ok(())
     }
+}
+
+fn validate_mmproj_extension(mmproj_path: Option<&str>) -> Result<Option<String>, String> {
+    let Some(raw) = mmproj_path.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let is_gguf = Path::new(raw)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("gguf"));
+    if !is_gguf {
+        return Err(format!("Companion mmproj must be a .gguf file: {raw}"));
+    }
+    Ok(Some(raw.to_owned()))
 }

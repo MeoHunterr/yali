@@ -2,6 +2,7 @@
 
 pub mod brand;
 pub mod client;
+mod client_filter;
 pub mod downloader;
 mod engine_archive;
 mod engine_archive_fs;
@@ -13,6 +14,7 @@ mod engine_matcher;
 mod engine_runtime_env;
 pub mod error;
 mod http;
+mod modality;
 pub mod parser;
 pub mod quants;
 pub mod recommend;
@@ -56,6 +58,8 @@ mod engine_release_tests;
 mod mock_server;
 #[cfg(test)]
 mod mock_storage;
+#[cfg(test)]
+mod modality_tests;
 #[cfg(test)]
 mod recommend_tests;
 #[cfg(test)]

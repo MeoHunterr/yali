@@ -49,6 +49,8 @@ mod multimodal_tests;
 mod process_test_harness;
 #[cfg(test)]
 mod process_tests;
+#[cfg(test)]
+mod wire_and_sse_tests;
 
 pub use api_server::{ApiUpstream, LocalApiServer};
 pub use http_client::{

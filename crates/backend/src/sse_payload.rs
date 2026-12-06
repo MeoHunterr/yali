@@ -10,6 +10,8 @@ pub(crate) struct ChatCompletionChunk {
     pub done: Option<bool>,
     pub usage: Option<RawUsage>,
     pub timings: Option<LlamaTimings>,
+    pub prompt_eval_count: Option<u32>,
+    pub eval_count: Option<u32>,
     pub error: Option<serde_json::Value>,
 }
 
@@ -25,6 +27,7 @@ pub(crate) struct ChoiceDelta {
     pub content: Option<String>,
     pub reasoning_content: Option<String>,
     pub reasoning: Option<String>,
+    pub thinking: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -50,6 +53,8 @@ pub(crate) fn is_complete_json_object(s: &str) -> bool {
 pub(crate) fn append_usage_items(
     usage: Option<RawUsage>,
     timings: Option<LlamaTimings>,
+    prompt_eval_count: Option<u32>,
+    eval_count: Option<u32>,
     items: &mut Vec<ParsedSseItem>,
 ) {
     if let Some(usage) = usage {
@@ -63,6 +68,11 @@ pub(crate) fn append_usage_items(
         items.push(ParsedSseItem::Usage(TokenUsage {
             prompt_tokens: timings.prompt_n.unwrap_or(0),
             completion_tokens: timings.predicted_n.unwrap_or(0),
+        }));
+    } else if prompt_eval_count.is_some() || eval_count.is_some() {
+        items.push(ParsedSseItem::Usage(TokenUsage {
+            prompt_tokens: prompt_eval_count.unwrap_or(0),
+            completion_tokens: eval_count.unwrap_or(0),
         }));
     }
 }

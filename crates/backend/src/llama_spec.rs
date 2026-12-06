@@ -96,7 +96,11 @@ impl LlamaLaunchSpec {
         let n_gpu_layers = match offload_plan {
             Some(plan) => {
                 plan.validate()?;
-                plan.n_gpu_layers
+                if plan.fits_entirely_in_vram {
+                    999
+                } else {
+                    plan.n_gpu_layers
+                }
             }
             None => 0,
         };

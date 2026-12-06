@@ -15,10 +15,11 @@ use yali_core::{
     HardwareProfile, MAX_CONTEXT_LENGTH, ModelDescriptor, OffloadPlan, SamplingProfile,
     SystemPromptPreset,
 };
-use yali_hardware::plan_offload;
+use yali_hardware::plan_offload_with_mmproj;
 use yali_storage::SqliteRepository;
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
+use crate::coordinator_mmproj::mmproj_file_size_if_present;
 use crate::message::{
     BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, StudioSettings, UiMessage,
 };
@@ -222,7 +223,7 @@ pub(crate) fn build_bootstrap_snapshot(
     (snapshot, data.settings, data.offload_plans)
 }
 
-pub(crate) fn seed_missing_offloads(
+pub(crate) async fn seed_missing_offloads(
     models: &[ModelDescriptor],
     hardware: Option<&HardwareProfile>,
     offload_plans: &mut HashMap<String, OffloadPlan>,
@@ -233,11 +234,16 @@ pub(crate) fn seed_missing_offloads(
             && !offload_plans.contains_key(&model.id)
         {
             let ctx = default_ctx.min(gguf.context_length.max(1));
+            let mmproj_bytes = if model.is_vision_capable() {
+                mmproj_file_size_if_present(model.mmproj_path.as_deref()).await
+            } else {
+                0
+            };
             let computed = hardware
-                .and_then(|hw| plan_offload(hw, gguf, ctx).ok())
+                .and_then(|hw| plan_offload_with_mmproj(hw, gguf, ctx, mmproj_bytes).ok())
                 .unwrap_or(OffloadPlan {
                     n_gpu_layers: 0,
-                    total_layers: gguf.block_count,
+                    total_layers: gguf.block_count.saturating_add(1),
                     estimated_vram_bytes: 0,
                     fits_entirely_in_vram: false,
                 });

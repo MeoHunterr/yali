@@ -227,6 +227,19 @@ pub(crate) fn resolve_chat_url(base_url: &str) -> String {
     }
 }
 
+pub(crate) fn resolve_chat_url_for(kind: BackendKind, base_url: &str) -> String {
+    let trimmed = base_url.trim_end_matches('/');
+    if kind == BackendKind::Ollama {
+        if trimmed.ends_with("/api/chat") || trimmed.ends_with("/chat/completions") {
+            return trimmed.to_owned();
+        }
+        if !trimmed.ends_with("/v1") {
+            return format!("{trimmed}/api/chat");
+        }
+    }
+    resolve_chat_url(trimmed)
+}
+
 pub(crate) fn resolve_models_url(kind: BackendKind, base_url: &str) -> String {
     let trimmed = base_url.trim_end_matches('/');
     if kind == BackendKind::Ollama && !trimmed.ends_with("/v1") {

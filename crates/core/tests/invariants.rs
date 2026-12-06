@@ -194,6 +194,9 @@ fn model_gguf_and_inference_request_invariants() {
         block_count: 0,
         context_length: 8192,
         file_size_bytes: 4_000_000_000,
+        kv_head_count: None,
+        kv_key_length: None,
+        kv_value_length: None,
     };
     assert!(matches!(
         invalid_gguf.validate(),

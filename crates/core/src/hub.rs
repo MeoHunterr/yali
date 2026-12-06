@@ -116,7 +116,7 @@ impl FitVerdict {
         offload_plan: Option<&OffloadPlan>,
     ) -> Self {
         let usable_vram = profile
-            .free_vram_bytes()
+            .primary_free_vram_bytes()
             .saturating_sub(OS_VRAM_HEADROOM_BYTES);
         let ram_headroom = if profile.total_system_ram_bytes <= 8 * 1024 * 1024 * 1024 {
             OS_RAM_HEADROOM_BYTES / 2

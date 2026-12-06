@@ -2,8 +2,9 @@ use serde::{Deserialize, Deserializer};
 use yali_core::{CoreError, HardwareProfile, HubModelDetails, HubModelSummary, ModelCapability};
 
 use crate::brand::{infer_model_brand, is_verified_author};
+use crate::modality::infer_capabilities;
 use crate::quants::{
-    RepoScoringMeta, group_quant_options, is_gguf, is_mmproj_filename, sibling_to_quant_file,
+    RepoScoringMeta, group_quant_options, is_mmproj_filename, sibling_to_quant_file,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -149,6 +150,14 @@ impl RawHfModel {
             })
             .unwrap_or_default()
     }
+
+    pub(crate) fn architecture(&self) -> Option<String> {
+        self.gguf
+            .as_ref()
+            .and_then(|g| g.architecture.clone())
+            .or_else(|| self.config.as_ref().and_then(|c| c.model_type.clone()))
+            .filter(|a| !a.trim().is_empty())
+    }
 }
 
 pub(crate) fn parse_summary_with_fit_hint(
@@ -159,12 +168,7 @@ pub(crate) fn parse_summary_with_fit_hint(
         .split_once('/')
         .ok_or_else(|| CoreError::Validation(format!("invalid Hugging Face repo id: {repo_id}")))?;
     let author = parsed_author.trim().to_owned();
-    let architecture = raw
-        .gguf
-        .as_ref()
-        .and_then(|g| g.architecture.clone())
-        .or_else(|| raw.config.as_ref().and_then(|c| c.model_type.clone()))
-        .filter(|a| !a.trim().is_empty());
+    let architecture = raw.architecture();
     let param_count = extract_param_count(raw);
     let parameter_label =
         extract_param_label_from_text(repo_id).or_else(|| param_count.map(format_parameter_count));
@@ -231,93 +235,6 @@ fn extract_param_count(raw: &RawHfModel) -> Option<u64> {
         .filter(|&n| n > 0)
 }
 
-const VISION_TAGS: &[&str] = &["vision", "multimodal", "image-text-to-text", "vlm", "llava"];
-const VISION_ID_HINTS: &[&str] = &[
-    "-vl-",
-    "-vl",
-    "llava",
-    "pixtral",
-    "minicpm-v",
-    "internvl",
-    "moondream",
-];
-const TOOL_TAGS: &[&str] = &[
-    "tool-use",
-    "tool_use",
-    "function-calling",
-    "function_calling",
-    "tools",
-    "agent",
-];
-const TOOL_ID_HINTS: &[&str] = &["hermes", "functionary", "toolace", "watt-tool", "hammer"];
-const REASONING_TAGS: &[&str] = &["reasoning", "thinking", "chain-of-thought", "cot"];
-const REASONING_ID_HINTS: &[&str] = &[
-    "deepseek-r1",
-    "-r1-",
-    "-r1",
-    "qwq",
-    "thinking",
-    "reason",
-    "openthinker",
-    "sky-t1",
-];
-const CODING_TAGS: &[&str] = &["code", "coding", "code-generation"];
-const CODING_ID_HINTS: &[&str] = &[
-    "coder",
-    "codestral",
-    "starcoder",
-    "codellama",
-    "codegemma",
-    "devstral",
-];
-
-fn infer_capabilities(raw: &RawHfModel, architecture: Option<&str>) -> Vec<ModelCapability> {
-    let id_lower = raw.repo_id().to_ascii_lowercase();
-    let arch_lower = architecture.unwrap_or_default().to_ascii_lowercase();
-    let pipe = raw.pipeline_tag.as_deref().unwrap_or_default();
-    let has_mmproj = raw
-        .siblings
-        .iter()
-        .any(|s| is_gguf(&s.rfilename) && is_mmproj_filename(&s.rfilename));
-    let chat_tmpl = raw
-        .gguf
-        .as_ref()
-        .and_then(|g| g.chat_template.as_ref())
-        .map(serde_json::Value::to_string)
-        .unwrap_or_default();
-    let has_tag = |candidates: &[&str]| {
-        raw.tags
-            .iter()
-            .any(|t| candidates.iter().any(|c| t.eq_ignore_ascii_case(c)))
-    };
-
-    let mut caps = Vec::with_capacity(4);
-    if has_mmproj
-        || matches!(
-            pipe,
-            "image-text-to-text" | "visual-question-answering" | "any-to-any"
-        )
-        || has_tag(VISION_TAGS)
-        || contains_any(&id_lower, VISION_ID_HINTS)
-        || contains_any(&arch_lower, &["vl", "llava", "clip", "mllama"])
-    {
-        caps.push(ModelCapability::Vision);
-    }
-    if has_tag(TOOL_TAGS)
-        || contains_any(&chat_tmpl, &["tool_calls", "<tools>", "[AVAILABLE_TOOLS]"])
-        || contains_any(&id_lower, TOOL_ID_HINTS)
-    {
-        caps.push(ModelCapability::ToolUse);
-    }
-    if has_tag(REASONING_TAGS) || contains_any(&id_lower, REASONING_ID_HINTS) {
-        caps.push(ModelCapability::Reasoning);
-    }
-    if has_tag(CODING_TAGS) || contains_any(&id_lower, CODING_ID_HINTS) {
-        caps.push(ModelCapability::Coding);
-    }
-    caps
-}
-
 fn estimate_min_model_bytes(raw: &RawHfModel, param_count: Option<u64>) -> Option<u64> {
     let min_sibling = raw
         .siblings
@@ -365,8 +282,4 @@ fn format_parameter_count(params: u64) -> String {
     } else {
         format!("{}M", (params / 1_000_000).max(1))
     }
-}
-
-fn contains_any(haystack: &str, needles: &[&str]) -> bool {
-    needles.iter().any(|needle| haystack.contains(needle))
 }

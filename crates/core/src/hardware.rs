@@ -72,6 +72,25 @@ impl HardwareProfile {
             .fold(0_u64, |acc, gpu| acc.saturating_add(gpu.free_vram_bytes))
     }
 
+    /// Selects the primary discrete GPU (largest VRAM) for single-GPU offload budgets.
+    pub fn primary_gpu(&self) -> Option<&GpuDevice> {
+        self.gpus.iter().max_by_key(|gpu| {
+            let discrete_rank = match gpu.vendor {
+                GpuVendor::Nvidia | GpuVendor::Amd | GpuVendor::Apple => 1_u8,
+                GpuVendor::Intel | GpuVendor::Unknown => 0_u8,
+            };
+            (gpu.total_vram_bytes, discrete_rank, gpu.free_vram_bytes)
+        })
+    }
+
+    pub fn primary_total_vram_bytes(&self) -> u64 {
+        self.primary_gpu().map_or(0, |gpu| gpu.total_vram_bytes)
+    }
+
+    pub fn primary_free_vram_bytes(&self) -> u64 {
+        self.primary_gpu().map_or(0, |gpu| gpu.free_vram_bytes)
+    }
+
     pub fn validate(&self) -> Result<(), CoreError> {
         if self.available_system_ram_bytes > self.total_system_ram_bytes {
             return Err(CoreError::Validation(

@@ -3,9 +3,10 @@ use std::collections::HashSet;
 use yali_core::{FitVerdict, HardwareProfile, HubModelSummary, ModelBrand, QuantOption};
 
 use crate::brand::{infer_family_brand, is_official_lab_author};
+use crate::modality::is_non_chat_id_or_arch;
 
 const GIB_F64: f64 = 1024.0 * 1024.0 * 1024.0;
-pub const MAX_HARDWARE_RECOMMENDATIONS: usize = 5;
+pub const MAX_HARDWARE_RECOMMENDATIONS: usize = 6;
 
 pub fn estimate_summary_q4_bytes(summary: &HubModelSummary) -> Option<u64> {
     let billions = parse_parameter_billions(summary)?;
@@ -36,7 +37,7 @@ pub fn recommend_models_for_hardware<'a>(
 ) -> Vec<&'a HubModelSummary> {
     let mut scored: Vec<(f64, &'a HubModelSummary)> = candidates
         .iter()
-        .filter(|s| s.is_verified)
+        .filter(|s| s.is_verified && !is_non_chat_id_or_arch(&s.repo_id, s.architecture.as_deref()))
         .filter_map(|summary| {
             let score = score_candidate_for_hardware(summary, hardware)?;
             Some((score, summary))
@@ -145,7 +146,10 @@ fn score_candidate_for_hardware(
 }
 
 fn score_parameter_sweet_spot(params_b: Option<f64>, hw: &HardwareProfile) -> Option<f64> {
-    let vram_gib = (hw.total_vram_bytes().max(hw.free_vram_bytes()) as f64) / GIB_F64;
+    let vram_gib = (hw
+        .primary_total_vram_bytes()
+        .max(hw.primary_free_vram_bytes()) as f64)
+        / GIB_F64;
     let ram_gib = (hw.available_system_ram_bytes as f64) / GIB_F64;
     let Some(b) = params_b else {
         return Some(42.0);
@@ -163,9 +167,11 @@ fn score_parameter_sweet_spot(params_b: Option<f64>, hw: &HardwareProfile) -> Op
         if (3.8..=9.5).contains(&b) {
             Some(118.0)
         } else if (9.5..=14.8).contains(&b) {
-            Some(96.0)
-        } else if (1.5..3.8).contains(&b) {
-            Some(46.0)
+            Some(92.0)
+        } else if (1.0..3.8).contains(&b) {
+            Some(82.0)
+        } else if (0.5..1.0).contains(&b) {
+            Some(48.0)
         } else {
             None
         }

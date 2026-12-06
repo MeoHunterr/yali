@@ -16,7 +16,8 @@ pub(crate) struct WireChatRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<i64>,
     pub stream: bool,
-    pub stream_options: WireStreamOptions,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stream_options: Option<WireStreamOptions>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_template_kwargs: Option<WireChatTemplateKwargs>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -34,6 +35,8 @@ pub(crate) struct WireChatTemplateKwargs {
 pub(crate) struct WireMessage<'a> {
     pub role: &'static str,
     pub content: WireMessageContent<'a>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub images: Option<Vec<&'a str>>,
 }
 
 #[derive(Debug, Serialize)]
@@ -63,58 +66,56 @@ pub(crate) struct WireStreamOptions {
 #[derive(Debug, Serialize)]
 pub(crate) struct WireOllamaOptions {
     pub num_ctx: u32,
+    pub temperature: f32,
+    pub top_p: f32,
+    pub min_p: f32,
+    pub repeat_penalty: f32,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub min_p: Option<f32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub repeat_penalty: Option<f32>,
+    pub num_predict: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<i64>,
 }
 
 impl<'a> WireChatRequest<'a> {
     pub(crate) fn from_request(kind: BackendKind, req: &'a InferenceRequest) -> Self {
-        let messages = collect_wire_messages(req);
-        let min_p_opt = (req.params.min_p > 0.0).then_some(req.params.min_p);
-        let repeat_opt =
-            ((req.params.repeat_penalty - 1.0).abs() > 1e-6).then_some(req.params.repeat_penalty);
+        let messages = collect_wire_messages(kind, req);
         let ollama_think = (kind == BackendKind::Ollama
             && (req.model.supports_reasoning || req.params.thinking_enabled))
             .then_some(req.params.thinking_enabled);
+        let is_llama = kind == BackendKind::LlamaServerLocal;
+        let is_ollama = kind == BackendKind::Ollama;
 
         Self {
             model: &req.model.id,
             messages,
             temperature: req.params.temperature,
             top_p: req.params.top_p,
-            min_p: (kind == BackendKind::LlamaServerLocal)
-                .then_some(min_p_opt)
-                .flatten(),
-            repeat_penalty: (kind == BackendKind::LlamaServerLocal)
-                .then_some(repeat_opt)
-                .flatten(),
-            max_tokens: req.params.max_tokens,
+            min_p: is_llama.then_some(req.params.min_p),
+            repeat_penalty: is_llama.then_some(req.params.repeat_penalty),
+            max_tokens: (!is_ollama).then_some(req.params.max_tokens).flatten(),
             seed: req.params.seed,
             stream: true,
-            stream_options: WireStreamOptions {
+            stream_options: (!is_ollama).then_some(WireStreamOptions {
                 include_usage: true,
-            },
-            chat_template_kwargs: (kind == BackendKind::LlamaServerLocal).then_some(
-                WireChatTemplateKwargs {
-                    enable_thinking: req.params.thinking_enabled,
-                },
-            ),
+            }),
+            chat_template_kwargs: is_llama.then_some(WireChatTemplateKwargs {
+                enable_thinking: req.params.thinking_enabled,
+            }),
             think: ollama_think,
-            options: (kind == BackendKind::Ollama).then_some(WireOllamaOptions {
+            options: is_ollama.then_some(WireOllamaOptions {
                 num_ctx: req.params.context_length,
-                min_p: min_p_opt,
-                repeat_penalty: repeat_opt,
+                temperature: req.params.temperature,
+                top_p: req.params.top_p,
+                min_p: req.params.min_p,
+                repeat_penalty: req.params.repeat_penalty,
+                num_predict: req.params.max_tokens,
                 seed: req.params.seed,
             }),
         }
     }
 }
 
-fn collect_wire_messages(req: &InferenceRequest) -> Vec<WireMessage<'_>> {
+fn collect_wire_messages(kind: BackendKind, req: &InferenceRequest) -> Vec<WireMessage<'_>> {
     let mut messages = Vec::with_capacity(req.messages.len() + 1);
     if let Some(sys) = req.params.system_prompt.as_deref()
         && !sys.trim().is_empty()
@@ -127,11 +128,13 @@ fn collect_wire_messages(req: &InferenceRequest) -> Vec<WireMessage<'_>> {
             messages.push(WireMessage {
                 role: "system",
                 content: WireMessageContent::Text(sys),
+                images: None,
             });
         }
     }
     for msg in &req.messages {
         messages.push(WireMessage::from_chat_message(
+            kind,
             msg,
             req.params.vision_enabled,
         ));
@@ -140,29 +143,47 @@ fn collect_wire_messages(req: &InferenceRequest) -> Vec<WireMessage<'_>> {
 }
 
 impl<'a> WireMessage<'a> {
-    fn from_chat_message(msg: &'a ChatMessage, vision_enabled: bool) -> Self {
+    fn from_chat_message(kind: BackendKind, msg: &'a ChatMessage, vision_enabled: bool) -> Self {
         let role = match msg.role {
             Role::System => "system",
             Role::User => "user",
             Role::Assistant => "assistant",
         };
-        let content = if !vision_enabled || msg.images.is_empty() {
-            WireMessageContent::Text(&msg.content)
-        } else {
-            let mut parts = Vec::with_capacity(msg.images.len() + 1);
-            if !msg.content.is_empty() {
-                parts.push(WireContentPart::Text { text: &msg.content });
-            }
-            for img in &msg.images {
-                parts.push(WireContentPart::ImageUrl {
-                    image_url: WireImageUrl {
-                        url: img.data_url(),
-                    },
-                });
-            }
-            WireMessageContent::Parts(parts)
-        };
-        Self { role, content }
+        if !vision_enabled || msg.images.is_empty() {
+            return Self {
+                role,
+                content: WireMessageContent::Text(&msg.content),
+                images: None,
+            };
+        }
+        if kind == BackendKind::Ollama {
+            let encoded = msg
+                .images
+                .iter()
+                .map(|img| img.data_base64.as_str())
+                .collect();
+            return Self {
+                role,
+                content: WireMessageContent::Text(&msg.content),
+                images: Some(encoded),
+            };
+        }
+        let mut parts = Vec::with_capacity(msg.images.len() + 1);
+        if !msg.content.is_empty() {
+            parts.push(WireContentPart::Text { text: &msg.content });
+        }
+        for img in &msg.images {
+            parts.push(WireContentPart::ImageUrl {
+                image_url: WireImageUrl {
+                    url: img.data_url(),
+                },
+            });
+        }
+        Self {
+            role,
+            content: WireMessageContent::Parts(parts),
+            images: None,
+        }
     }
 }
 
@@ -227,8 +248,20 @@ impl WireModelsPayload {
     }
 }
 
+fn is_non_chat_model_id(lower: &str) -> bool {
+    lower.contains("-asr")
+        || lower.contains("_asr")
+        || lower.contains("whisper")
+        || lower.contains("embed")
+        || lower.contains("rerank")
+        || lower.contains("bge-")
+}
+
 fn looks_like_reasoning_model(model_id: &str) -> bool {
     let lower = model_id.to_ascii_lowercase();
+    if is_non_chat_model_id(&lower) {
+        return false;
+    }
     lower.contains("deepseek-r1")
         || lower.contains("qwq")
         || lower.contains("qwen3")
@@ -239,6 +272,9 @@ fn looks_like_reasoning_model(model_id: &str) -> bool {
 
 pub(crate) fn looks_like_vision_model(model_id: &str) -> bool {
     let lower = model_id.to_ascii_lowercase();
+    if is_non_chat_model_id(&lower) {
+        return false;
+    }
     lower.contains("gpt-4o")
         || lower.contains("gpt-4.1")
         || lower.contains("gpt-4-turbo")
@@ -253,5 +289,19 @@ pub(crate) fn looks_like_vision_model(model_id: &str) -> bool {
         || lower.contains("minicpm-v")
         || lower.contains("internvl")
         || lower.contains("moondream")
-        || lower.contains("gemma-3")
+        || is_gemma3_vision_variant(&lower)
+}
+
+fn is_gemma3_vision_variant(lower: &str) -> bool {
+    if !(lower.contains("gemma-3") || lower.contains("gemma3")) {
+        return false;
+    }
+    if lower.contains("1b") || lower.contains("270m") {
+        return false;
+    }
+    lower.contains("4b")
+        || lower.contains("12b")
+        || lower.contains("27b")
+        || lower == "gemma3"
+        || lower == "gemma3:latest"
 }
