@@ -2,74 +2,75 @@
 
 [![CI](https://github.com/MeoHunterr/yali/actions/workflows/ci.yml/badge.svg)](https://github.com/MeoHunterr/yali/actions/workflows/ci.yml)
 [![Release](https://github.com/MeoHunterr/yali/actions/workflows/release.yml/badge.svg)](https://github.com/MeoHunterr/yali/actions/workflows/release.yml)
+[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 [![Rust 2024](https://img.shields.io/badge/rust-2024_edition-orange.svg)](Cargo.toml)
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
 
-**Pure Rust, native, GPU-rendered Local AI Studio.**  
-`< 30 MB` idle RAM · `< 80 ms` cold start · **24.4 MiB** stripped binary (`10.9 MiB` Linux AppImage) · **Zero Electron · Zero Tauri · Zero WebView** · Rendered directly on Vulkan / DX12 / Metal via `iced` + `wgpu`.
-
-Your RAM and VRAM belong to model weights and KV caches—not a bundled Chromium browser burning 600 MB of memory to draw chat bubbles.
+Pure Rust, native, GPU-rendered Local AI Studio built on `iced 0.14` and `wgpu`. Zero Electron, zero Tauri, zero WebView.
 
 ---
 
-## How `yali` Compares
+## Core Features
 
-| Studio | UI Runtime | Idle RAM | Cold Start | Binary / Install Size | License |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **`yali`** | **Pure Rust (`iced` + `wgpu`)** | **< 30 MB** | **< 80 ms** | **24.4 MiB binary (`10.9 MiB` AppImage)** | **GPL-3.0** |
-| **LM Studio** | Electron (Chromium + Node.js) | ~450–800 MB | ~2–4 s | ~400–600 MB | Proprietary |
-| **Jan** | Electron / WebView | ~350–700 MB | ~2–4 s | ~250–450 MB | AGPL-3.0 |
-| **AnythingLLM** | Electron + Node backend | ~500–900 MB | ~3–5 s | ~450–700 MB | MIT |
-
----
-
-## Technical Highlights
-
-- **Hugging Face GGUF Hub & Resumable Downloader:** Built-in 3-pane Hub browser with per-quant hardware fit inspection, throttled download progress, HTTP Range `206` resumable `.part` transfers, and SHA-256 + GGUF header verification.
-- **1-Click Engine Installer:** Automatically detects your platform and installs prebuilt `llama-server` binaries right from the UI—no manual compilation or `PATH` wrangling required.
-- **Local OpenAI-Compatible API Server:** Built-in local HTTP server exposing `/v1/models` and `/v1/chat/completions` so IDEs, scripts, and CLI tools can talk directly to your active local model.
-- **Direct GGUF Binary Header Inspection:** Bounded streaming parser reads GGUF v2/v3 headers directly from disk without `mmap`-ing multi-gigabyte tensor payloads—extracting architecture, block count, context length, quantization (`Q4_K_M`, `IQ4_XS`, `Q8_0`, `BF16`, …), and parameter counts in microseconds.
-- **Automatic VRAM Layer-Offload Calculator:** Probes NVIDIA (`nvidia-smi`), Linux DRM `sysfs` (`amdgpu` / Intel discrete), and host RAM (`/proc/meminfo`, Win32 CIM, `vm_stat`). Reserves OS compositor + compute-buffer headroom and models SwiGLU/GQA FP16 KV-cache growth across context lengths to compute optimal `--n-gpu-layers` automatically, with live per-model slider overrides.
-- **Single-Active-Model Lifecycle Supervisor:** Deterministic `llama-server` process manager serializes teardown, ephemeral `127.0.0.1` port allocation, bounded `stderr` ring-buffer draining, and `/health` readiness under an async lifecycle lock—preventing dual-model VRAM OOMs and guaranteeing zero leaked subprocesses on exit.
-- **Native Wayland, X11 & Windows Studio:** GPU-accelerated native UI built on `iced 0.14` and `wgpu` with syntax-highlighted Markdown code blocks, one-click snippet copy, collapsible `reasoning_content` / `<think>` traces, conversation branching, prompt presets, context usage meter, multimodal attachments, keyboard-driven navigation (`Enter`, `Shift+Enter`, `Ctrl+N`, `Esc`), and `0%` CPU draw at idle.
-- **Unified OpenAI / Ollama / Local SSE Engine:** Byte-level UTF-8 and split-`CRLF`-safe Server-Sent Events parser with bounded backpressure, delta coalescing, cooperative mid-token cancellation, and live decode `tok/s` telemetry (isolating token decode throughput from prompt-prefill TTFT).
-- **Off-Thread SQLite + FTS5 Persistence:** Bundled SQLite running in `WAL` mode on a dedicated worker thread with FTS5 prefix indexing and substring fallback across titles, system prompts, messages, and reasoning chains.
+- **Native Dark/Light `iced 0.14` (`wgpu`) Studio:** Top-bar workspace navigation (`Chat`, `Model Search`, `Library`, `Model Server`, `Settings`), syntax-highlighted Markdown, keyboard shortcuts, and 120 Hz rendering isolated from all blocking I/O.
+- **1-Click SHA-256-Verified `llama.cpp` Installer:** Downloads official GitHub release archives over an allowlisted HTTPS origin, verifies streaming SHA-256 digests before extraction, and installs `llama-server` atomically.
+- **Hugging Face GGUF Search & Calibrated VRAM Fit:** Built-in Hub browser powered by `yali-hardware` GGUF v2/v3 header inspection, modeling exact GQA/MQA KV-cache growth, multi-shard GGUFs, and `mmproj` encoder overhead against primary GPU VRAM, with HTTP Range `206` resumable downloads and SHA-256 verification.
+- **Real-Time Token Streaming with `Thinking` & `Vision` Toggles:** Coalesced SSE streaming with live decode `tok/s` telemetry, collapsible bounded `<think>` / `reasoning_content` panels, explicit thinking suppression, and decoupled local `mmproj` Vision image attachments.
+- **Zero-Idle VRAM & Zero-Orphan Subprocess Lifecycle:** Cold-starts at `0 MB` model VRAM (`auto_load_last_model = false`) with `0` background `llama-server` processes; terminates supervised child processes cleanly on exit (`eject_model_on_exit = true`) via Linux `PR_SET_PDEATHSIG` and PID executable verification.
+- **Vietnamese-Aware SQLite FTS5 Search:** Off-thread `WAL` SQLite persistence (`0700`/`0600` permissions) with normalized shadow columns (Unicode lowercasing, combining-mark stripping, `đ -> d`) and FTS5 prefix + `INSTR` fallback search across titles, system prompts, messages, and reasoning traces.
+- **Hardened OpenAI-Compatible `Model Server`:** Local loopback HTTP server (`/v1/models`, `/v1/chat/completions`, `/health`) with pre-auth RFC 9112 header guards, constant-time Bearer token verification, CORS disabled by default, bounded connection concurrency, and strict upstream field allowlisting.
 
 ---
 
-## Architecture
+## Measured Footprint (Linux Wayland / Vulkan)
 
-`yali` enforces strict unidirectional crate boundaries so 120 Hz UI rendering is completely isolated from disk, network, and subprocess I/O:
+| Metric | Measured Value |
+| :--- | :--- |
+| Linux AppImage size | `~12 MiB` |
+| Idle private heap (`RssAnon`) | `~31–48 MiB` |
+| Idle total `VmRSS` (incl. Vulkan ICD + Wayland swapchain) | `~200–245 MiB` |
+| Idle `llama-server` processes at cold start | `0` (`0 MB` model VRAM) |
 
-```text
-yali/
-├── crates/
-│   ├── core/       # Pure domain types, validated invariants, commands, events & traits (zero I/O)
-│   ├── hardware/   # Host RAM / GPU VRAM probing & GGUF v2/v3 header + layer-offload planner
-│   ├── hub/        # Hugging Face GGUF discovery, quant fit inspector & resumable downloader
-│   ├── storage/    # Dedicated-thread SQLite (WAL + FTS5) persistence & schema migrations
-│   ├── backend/    # Unified SSE client, llama-server supervisor, 1-click installer & OpenAI server
-│   └── ui/         # Pure Rust iced + wgpu presentation views & async Coordinator runtime
+---
+
+## Installation
+
+Prebuilt binaries and `SHA256SUMS` are published on [GitHub Releases](https://github.com/MeoHunterr/yali/releases/latest).
+
+### Linux AppImage (Bazzite, SteamOS, Arch, Universal `x86_64`)
+
+```bash
+chmod +x Yali-x86_64.AppImage
+./Yali-x86_64.AppImage
 ```
 
-1. **Presentation (`crates/ui/src/views`):** Pure state-to-widget projection with zero direct filesystem, SQLite, HTTP, or process calls.
-2. **Async Coordinator (`crates/ui/src/coordinator*`):** Bridges UI commands (`AppCommand`), `StorageRepository`, `HardwareProbe`, `HubClient`, and `InferenceProvider` over bounded channels, coalescing high-frequency token deltas before frame presentation.
-3. **Zero Panics in Production:** Workspace-wide Clippy lints (`unwrap_used = "deny"`, `expect_used = "deny"`, `panic = "deny"`, `todo = "deny"`) enforce explicit error propagation across every crate.
+Host Vulkan, Wayland, and Mesa/NVIDIA libraries are never bundled inside the AppImage so `wgpu` uses your native graphics stack directly.
 
----
+### Debian / Ubuntu / Linux Mint (`.deb`)
 
-## Download Prebuilt Releases
+```bash
+sudo apt install ./yali_<version>_amd64.deb
+```
 
-Prebuilt release packages and `SHA256SUMS.txt` are published automatically on [GitHub Releases](https://github.com/MeoHunterr/yali/releases/latest):
+### Fedora / RHEL / openSUSE (`.rpm`)
 
-- **Linux (`x86_64` AppImage — GPU-safe for Bazzite, SteamOS, Fedora, Arch, Ubuntu):**
-  ```bash
-  chmod +x Yali-x86_64.AppImage
-  ./Yali-x86_64.AppImage
-  ```
-  Host graphics libraries (`libvulkan`, `libwayland`, `libGL`, `libEGL`, Mesa/NVIDIA drivers) are intentionally never bundled inside the AppImage so `iced` / `wgpu` dynamically loads your system's native Vulkan/Wayland stack across immutable and standard Linux distros. A standalone `yali-linux-x86_64.tar.gz` tarball is also provided.
-- **Windows (`x86_64`):**
-  Download `yali-windows-x86_64.zip`, extract, and run `yali.exe`.
+```bash
+# Fedora / RHEL
+sudo dnf install ./yali-<version>-1.x86_64.rpm
+
+# openSUSE
+sudo zypper install ./yali-<version>-1.x86_64.rpm
+```
+
+### Linux Standalone Tarball (`.tar.gz`)
+
+```bash
+tar -xzf yali-linux-x86_64.tar.gz
+./yali
+```
+
+### Windows (`x86_64` `.zip`)
+
+Download `yali-windows-x86_64.zip`, extract, and launch `yali.exe`.
 
 ---
 
@@ -77,30 +78,28 @@ Prebuilt release packages and `SHA256SUMS.txt` are published automatically on [G
 
 ### Prerequisites
 
-- **Rust 1.85+** (Rust 2024 Edition)
+- **Rust 1.85+** (2024 Edition)
 - **Linux (`Wayland` / `X11` + `Vulkan`):**
   ```bash
-  # Debian / Ubuntu
-  sudo apt-get install -y pkg-config libwayland-dev libxkbcommon-dev libx11-dev libxcursor-dev libxi-dev libxrandr-dev libvulkan-dev
+  sudo apt-get install -y lld pkg-config libwayland-dev libxkbcommon-dev \
+    libx11-dev libxcursor-dev libxi-dev libxrandr-dev libvulkan-dev
   ```
-- **Windows:** MSVC Build Tools (`x86_64-pc-windows-msvc`), DX12 / Vulkan driver (ships standard on Windows 10/11).
-- **Local GGUF Inference (optional):** Install `llama-server` with one click inside **Models & Settings**, place [`llama-server`](https://github.com/ggml-org/llama.cpp) on `PATH`, or point `yali` at an existing **Ollama** / **OpenAI-compatible** endpoint.
+- **Windows:** MSVC Build Tools (`x86_64-pc-windows-msvc`).
 
-### Compile & Launch
+### Compile & Run
 
 ```bash
 git clone https://github.com/MeoHunterr/yali.git
 cd yali
+
+# Fast local release build (lto = false, codegen-units = 16)
 cargo run --release -p yali
+
+# Distribution build (thin LTO, codegen-units = 1, stripped)
+cargo build --profile dist -p yali --locked
 ```
 
-To build a Linux AppImage locally (`dist/Yali-x86_64.AppImage` + `.sha256`):
-
-```bash
-./scripts/build-appimage.sh
-```
-
-By default, `yali` stores its SQLite database in `$XDG_DATA_HOME/yali/yali.db` (`~/.local/share/yali/yali.db` on Linux, `%LOCALAPPDATA%\yali\yali.db` on Windows). Override the path anytime with `YALI_DB_PATH=/path/to/custom.db`.
+Database location defaults to `$XDG_DATA_HOME/yali/yali.db` (`~/.local/share/yali/yali.db` on Linux, `%LOCALAPPDATA%\yali\yali.db` on Windows) and can be overridden via `YALI_DB_PATH`.
 
 ### Verification Suite
 
@@ -112,6 +111,22 @@ cargo test --workspace
 
 ---
 
-## License
+## Architecture
 
-Licensed under the [GNU General Public License v3.0](LICENSE).
+```text
+crates/
+├── core/       # Pure domain types, commands, events, and trait contracts (zero I/O)
+├── hardware/   # RAM/VRAM probing, GGUF v2/v3 header parser, and layer-offload planner
+├── hub/        # Hugging Face GGUF discovery, quant fit inspector, and resumable downloader
+├── storage/    # Dedicated-thread SQLite (WAL + Vietnamese-aware FTS5) persistence
+├── backend/    # Unified SSE client, llama-server supervisor, 1-click installer, and Model Server
+└── ui/         # iced 0.14 + wgpu presentation views and off-render async coordinator
+```
+
+---
+
+## License & Contributions
+
+`yali` is licensed under the [GNU General Public License v3.0 only (`GPL-3.0-only`)](LICENSE).
+
+All pull requests require acceptance of the short [Contributor License Agreement (CLA)](CONTRIBUTING.md#contributor-license-agreement-cla), certifying original work and granting maintainer `MeoHunterr` a perpetual, worldwide, non-exclusive, irrevocable, royalty-free license to use, modify, distribute, and relicense contributions under `GPL-3.0-only` or alternative terms.

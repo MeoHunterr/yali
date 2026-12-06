@@ -16,19 +16,17 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
-  CARGO_PROFILE_DEV_DEBUG: "0"
-  CARGO_PROFILE_TEST_DEBUG: "0"
   RUST_BACKTRACE: "1"
 
 jobs:
-  linux-x86_64:
+  build-linux:
     name: Build Linux (x86_64)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Install Linux graphics & windowing headers
+      - name: Install Linux build & packaging dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -41,126 +39,174 @@ jobs:
             libxi-dev \
             libxrandr-dev \
             libvulkan-dev \
-            librsvg2-bin
+            rpm
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          components: rustfmt, clippy
 
       - name: Cache Cargo build artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
-          shared-key: yali-workspace
+          shared-key: yali-dist
 
       - name: Cache appimagetool
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: target/tools
           key: appimagetool-x86_64-v1
 
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - name: Install prebuilt cargo-deb & cargo-generate-rpm
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        with:
+          tool: cargo-deb, cargo-generate-rpm
 
-      - name: Run Clippy lints
-        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Build dist binary (single compile)
+        run: cargo build --profile dist -p yali --locked
 
-      - name: Run workspace test suite
-        run: cargo test --workspace
-
-      - name: Build Linux AppImage
-        run: ./scripts/build-appimage.sh
-
-      - name: Package Linux tarball
+      - name: Resolve package version
+        id: meta
         run: |
+          VERSION="$(cargo metadata --no-deps --format-version 1 | python3 -c "import sys, json; pkgs = json.load(sys.stdin)['packages']; print(next(p['version'] for p in pkgs if p['name'] == 'yali'))")"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved yali version: ${VERSION}"
+
+      - name: Package AppImage, .deb, .rpm, and .tar.gz
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          mkdir -p dist
+
+          ./scripts/build-appimage.sh --skip-build
+
+          DEB_FILE="dist/yali_${VERSION}_amd64.deb"
+          cargo deb -p yali --profile dist --no-build --no-strip -o "${DEB_FILE}"
+          dpkg-deb --info "${DEB_FILE}"
+          dpkg-deb --contents "${DEB_FILE}"
+
+          RPM_FILE="dist/yali-${VERSION}-1.x86_64.rpm"
+          cargo generate-rpm -p crates/ui --profile dist --auto-req builtin -o "${RPM_FILE}"
+          rpm -qip "${RPM_FILE}"
+          rpm -qlp "${RPM_FILE}"
+
           rm -rf target/release-pkg
-          mkdir -p target/release-pkg dist
+          mkdir -p target/release-pkg
           install -m 0755 target/dist/yali target/release-pkg/yali
           install -m 0644 LICENSE README.md target/release-pkg/
           tar -C target/release-pkg -czf dist/yali-linux-x86_64.tar.gz yali LICENSE README.md
 
+          (
+            cd dist
+            for f in \
+              "Yali-x86_64.AppImage" \
+              "yali_${VERSION}_amd64.deb" \
+              "yali-${VERSION}-1.x86_64.rpm" \
+              "yali-linux-x86_64.tar.gz"; do
+              sha256sum "${f}" > "${f}.sha256"
+            done
+            sha256sum \
+              "Yali-x86_64.AppImage" \
+              "yali_${VERSION}_amd64.deb" \
+              "yali-${VERSION}-1.x86_64.rpm" \
+              "yali-linux-x86_64.tar.gz" \
+              > SHA256SUMS.linux
+            ls -lh
+          )
+
       - name: Upload Linux release artifacts
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-linux-x86_64
           path: |
             dist/Yali-x86_64.AppImage
             dist/Yali-x86_64.AppImage.sha256
+            dist/yali_*_amd64.deb
+            dist/yali_*_amd64.deb.sha256
+            dist/yali-*-1.x86_64.rpm
+            dist/yali-*-1.x86_64.rpm.sha256
             dist/yali-linux-x86_64.tar.gz
+            dist/yali-linux-x86_64.tar.gz.sha256
           if-no-files-found: error
 
-  windows-x86_64:
+  build-windows:
     name: Build Windows (x86_64)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - name: Cache Cargo build artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
-          shared-key: yali-workspace
+          shared-key: yali-dist
 
       - name: Build dist binary
-        run: cargo build --profile dist -p yali
+        run: cargo build --profile dist -p yali --locked
 
-      - name: Package Windows archive
+      - name: Package Windows archive & SHA-256
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path target\dist\yali.exe, LICENSE, README.md -DestinationPath dist\yali-windows-x86_64.zip -Force
+          $zip = "dist\yali-windows-x86_64.zip"
+          Compress-Archive -Path target\dist\yali.exe, LICENSE, README.md -DestinationPath $zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
+          "$hash  yali-windows-x86_64.zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii -NoNewline
+          "`n" | Out-File -FilePath "$zip.sha256" -Encoding ascii -Append -NoNewline
+          Get-Item $zip, "$zip.sha256" | Format-Table Name, Length
 
       - name: Upload Windows release artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-windows-x86_64
-          path: dist/yali-windows-x86_64.zip
+          path: |
+            dist/yali-windows-x86_64.zip
+            dist/yali-windows-x86_64.zip.sha256
           if-no-files-found: error
 
   publish:
-    name: Publish Release
+    name: Publish GitHub Release
     runs-on: ubuntu-latest
-    needs: [linux-x86_64, windows-x86_64]
+    needs: [build-linux, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
     steps:
       - name: Download build artifacts
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: release-assets
           merge-multiple: true
 
-      - name: Generate SHA256SUMS.txt
+      - name: Generate combined SHA256SUMS
         run: |
           chmod +x release-assets/Yali-x86_64.AppImage
           cd release-assets
           sha256sum \
             Yali-x86_64.AppImage \
+            yali_*_amd64.deb \
+            yali-*-1.x86_64.rpm \
             yali-linux-x86_64.tar.gz \
             yali-windows-x86_64.zip \
-            > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-
-      - name: Upload combined release bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: yali-release-assets
-          path: release-assets
-          if-no-files-found: error
+            > SHA256SUMS
+          cat SHA256SUMS
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           generate_release_notes: true
           files: |
             release-assets/Yali-x86_64.AppImage
             release-assets/Yali-x86_64.AppImage.sha256
+            release-assets/yali_*_amd64.deb
+            release-assets/yali_*_amd64.deb.sha256
+            release-assets/yali-*-1.x86_64.rpm
+            release-assets/yali-*-1.x86_64.rpm.sha256
             release-assets/yali-linux-x86_64.tar.gz
+            release-assets/yali-linux-x86_64.tar.gz.sha256
             release-assets/yali-windows-x86_64.zip
-            release-assets/SHA256SUMS.txt
+            release-assets/yali-windows-x86_64.zip.sha256
+            release-assets/SHA256SUMS

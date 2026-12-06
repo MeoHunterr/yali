@@ -7,3 +7,5 @@ appimagetool*
 *.gguf
 *.db*
 *AUDIT_REPORT*.md
+GEMINI.md
+gemini.md

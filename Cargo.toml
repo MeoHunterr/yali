@@ -12,6 +12,8 @@ members = [
 [workspace.package]
 version = "0.3.0"
 edition = "2024"
+license = "GPL-3.0-only"
+description = "Yet Another LLM Inference — Pure Rust native LLM studio"
 repository = "https://github.com/MeoHunterr/yali"
 
 [workspace.dependencies]

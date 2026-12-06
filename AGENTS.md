@@ -6,6 +6,12 @@ Pure Rust, native, GPU-rendered Local AI Studio. Zero Electron, zero Tauri, zero
 - **ALWAYS read `RULES.md` before modifying any code.** Every invariant in `RULES.md` is non-negotiable.
 - Whenever a new systemic bug class is fixed and live-verified, codify the concise `NEVER X -> ALWAYS Y` invariant in BOTH `RULES.md` and `.agent/rules/anti-regression.md` in lockstep.
 
+## 0.5. Rule & Prompt Authoring Discipline (Context-Budget Law)
+1. **Hard File Budget:** `RULES.md` (mirrored identically to `.agent/rules/anti-regression.md`) MUST stay `<= 110` lines total.
+2. **Telegraphic Density (`<= 30` words per bullet):** Every rule MUST follow `- **<Tag>:** NEVER <anti-pattern> -> ALWAYS <exact technical invariant>.` Strip historical post-mortems, filler prose, and redundant explanations.
+3. **Merge, Never Blindly Append:** Fold new invariants into existing domain bullets instead of appending multi-sentence paragraphs.
+4. **Terse Task/Sub-Agent Prompting:** Write plans, sub-agent delegations, and rule updates as imperative, token-dense checklists (`target file` + `hard constraint` + `verification command`) with zero conversational padding.
+
 ## 1. Verification Commands (Run Verbatim Before Completing Any Task)
 1. `cargo fmt --all -- --check`
 2. `cargo clippy --workspace --all-targets -- -D warnings`

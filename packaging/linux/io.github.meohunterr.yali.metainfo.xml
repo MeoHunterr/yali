@@ -7,7 +7,7 @@
   <summary>Pure Rust, native, GPU-rendered Local AI Studio</summary>
   <description>
     <p>
-      Yali (Yet Another Local Inference) is a native, GPU-accelerated Local AI Studio built in pure Rust with iced and wgpu — zero Electron, zero Tauri, and zero WebView.
+      Yali (Yet Another LLM Inference) is a native, GPU-accelerated Local AI Studio built in pure Rust with iced and wgpu — zero Electron, zero Tauri, and zero WebView.
     </p>
     <p>
       Run local GGUF models with automatic VRAM layer-offload calculation, browse and download quantizations from Hugging Face with hardware fit checks, install llama-server with one click, and expose a local OpenAI-compatible HTTP API server.

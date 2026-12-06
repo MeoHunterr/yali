@@ -17,8 +17,24 @@ APPIMAGETOOL_BIN="${CACHE_DIR}/appimagetool-${APPIMAGETOOL_VERSION}-x86_64.AppIm
 APPIMAGETOOL_URL="https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
 APPIMAGETOOL_SHA256="ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"
 
+SKIP_BUILD=0
+for arg in "$@"; do
+  case "${arg}" in
+    --skip-build) SKIP_BUILD=1 ;;
+    *)
+      echo "Usage: $0 [--skip-build]" >&2
+      exit 2
+      ;;
+  esac
+done
+
 cd "${REPO_ROOT}"
-cargo build --profile dist -p yali
+if [[ "${SKIP_BUILD}" -eq 0 ]]; then
+  cargo build --profile dist -p yali
+elif [[ ! -x "${REPO_ROOT}/target/dist/yali" ]]; then
+  echo "error: --skip-build specified but ${REPO_ROOT}/target/dist/yali is missing" >&2
+  exit 1
+fi
 
 rm -rf "${APPDIR}"
 mkdir -p \
@@ -54,8 +70,15 @@ render_png() {
   fi
 }
 
-if render_png 256 "${APPDIR}/${APP_ID}.png"; then
-  for size in 32 48 64 128 256; do
+if [[ -f "${PACKAGING_DIR}/icons/256x256/${APP_ID}.png" ]]; then
+  install -m 0644 "${PACKAGING_DIR}/icons/256x256/${APP_ID}.png" "${APPDIR}/${APP_ID}.png"
+  install -m 0644 "${PACKAGING_DIR}/icons/256x256/${APP_ID}.png" "${APPDIR}/.DirIcon"
+  for size in 48 128 256; do
+    mkdir -p "${APPDIR}/usr/share/icons/hicolor/${size}x${size}/apps"
+    install -m 0644 "${PACKAGING_DIR}/icons/${size}x${size}/${APP_ID}.png" "${APPDIR}/usr/share/icons/hicolor/${size}x${size}/apps/${APP_ID}.png"
+  done
+elif render_png 256 "${APPDIR}/${APP_ID}.png"; then
+  for size in 48 128 256; do
     mkdir -p "${APPDIR}/usr/share/icons/hicolor/${size}x${size}/apps"
     if [[ "${size}" -eq 256 ]]; then
       install -m 0644 "${APPDIR}/${APP_ID}.png" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/${APP_ID}.png"

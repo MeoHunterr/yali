@@ -2,6 +2,8 @@
 name = "yali"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+description.workspace = true
 repository.workspace = true
 
 [dependencies]
@@ -30,3 +32,40 @@ winresource = { version = "0.1", default-features = false }
 
 [lints]
 workspace = true
+
+[package.metadata.deb]
+name = "yali"
+maintainer = "MeoHunterr <MeoHunterr@users.noreply.github.com>"
+copyright = "2026, MeoHunterr"
+license-file = ["../../LICENSE", "0"]
+extended-description = "Yet Another LLM Inference — Pure Rust, native, GPU-rendered Local AI Studio built with iced and wgpu."
+section = "utils"
+priority = "optional"
+revision = ""
+depends = "$auto, ca-certificates"
+recommends = "libvulkan1, xdg-desktop-portal"
+assets = [
+    ["target/release/yali", "usr/bin/yali", "755"],
+    ["../../packaging/linux/io.github.meohunterr.yali.desktop", "usr/share/applications/io.github.meohunterr.yali.desktop", "644"],
+    ["../../packaging/linux/io.github.meohunterr.yali.metainfo.xml", "usr/share/metainfo/io.github.meohunterr.yali.metainfo.xml", "644"],
+    ["../../packaging/linux/io.github.meohunterr.yali.svg", "usr/share/icons/hicolor/scalable/apps/io.github.meohunterr.yali.svg", "644"],
+    ["../../packaging/linux/icons/48x48/io.github.meohunterr.yali.png", "usr/share/icons/hicolor/48x48/apps/io.github.meohunterr.yali.png", "644"],
+    ["../../packaging/linux/icons/128x128/io.github.meohunterr.yali.png", "usr/share/icons/hicolor/128x128/apps/io.github.meohunterr.yali.png", "644"],
+    ["../../packaging/linux/icons/256x256/io.github.meohunterr.yali.png", "usr/share/icons/hicolor/256x256/apps/io.github.meohunterr.yali.png", "644"],
+]
+
+[package.metadata.generate-rpm]
+require-sh = false
+assets = [
+    { source = "target/release/yali", dest = "/usr/bin/yali", mode = "755" },
+    { source = "packaging/linux/io.github.meohunterr.yali.desktop", dest = "/usr/share/applications/io.github.meohunterr.yali.desktop", mode = "644" },
+    { source = "packaging/linux/io.github.meohunterr.yali.metainfo.xml", dest = "/usr/share/metainfo/io.github.meohunterr.yali.metainfo.xml", mode = "644" },
+    { source = "packaging/linux/io.github.meohunterr.yali.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.meohunterr.yali.svg", mode = "644" },
+    { source = "packaging/linux/icons/48x48/io.github.meohunterr.yali.png", dest = "/usr/share/icons/hicolor/48x48/apps/io.github.meohunterr.yali.png", mode = "644" },
+    { source = "packaging/linux/icons/128x128/io.github.meohunterr.yali.png", dest = "/usr/share/icons/hicolor/128x128/apps/io.github.meohunterr.yali.png", mode = "644" },
+    { source = "packaging/linux/icons/256x256/io.github.meohunterr.yali.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.meohunterr.yali.png", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/licenses/yali/LICENSE", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+ca-certificates = "*"
