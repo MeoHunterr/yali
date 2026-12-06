@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use yali_core::{
     ApiServerStatus, BackendKind, GgufMetadata, GpuDevice, GpuVendor, HardwareProfile,
     KvCacheQuant, ModelDescriptor, PendingAttachment, TextAttachment,
@@ -276,7 +274,7 @@ async fn attachment_loader_extracts_pdf_and_rejects_bad_magic_and_symlinks() -> 
 
     #[cfg(unix)]
     {
-        let link: PathBuf = dir.join("symlink.pdf");
+        let link = dir.join("symlink.pdf");
         let _ = std::fs::remove_file(&link);
         std::os::unix::fs::symlink(&valid_pdf, &link)?;
         assert!(load_attachment_from_disk(&link).await.is_err());
