@@ -1,6 +1,6 @@
 const TOP_RGB: [f32; 3] = [251.0, 191.0, 36.0];
 const LEFT_RGB: [f32; 3] = [245.0, 158.0, 11.0];
-const RIGHT_RGB: [f32; 3] = [180.0, 83.0, 9.0];
+const RIGHT_RGB: [f32; 3] = [217.0, 119.0, 6.0];
 const RIM_RGB: [f32; 3] = [252.0, 211.0, 77.0];
 const RIM_ALPHA: f32 = 0.55;
 const RIM_HALF_WIDTH_SQ: f32 = 0.16;
@@ -117,15 +117,17 @@ fn sample_subpixel(ux: f32, uy: f32) -> [f32; 4] {
     }
 }
 
+pub fn encode_png(size: u32) -> Vec<u8> {
+    let rgba = rasterize_rgba(size);
+    encode_png_rgba(size, &rgba)
+}
+
 pub fn encode_ico(sizes: &[u32]) -> Vec<u8> {
     let frames: Vec<(u32, Vec<u8>)> = sizes
         .iter()
         .copied()
         .filter(|&size| size > 0)
-        .map(|size| {
-            let rgba = rasterize_rgba(size);
-            (size, encode_png_rgba(size, &rgba))
-        })
+        .map(|size| (size, encode_png(size)))
         .collect();
 
     let mut ico = Vec::new();

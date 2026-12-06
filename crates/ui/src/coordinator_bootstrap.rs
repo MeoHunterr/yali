@@ -19,6 +19,9 @@ use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
 use crate::message::{CoordinatorEvent, StudioSettings, UiMessage};
 
 pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMessage>) {
+    #[cfg(target_os = "linux")]
+    tokio::task::spawn_blocking(crate::linux_desktop::ensure_xdg_integration);
+
     let (cmd_tx, mut cmd_rx) = mpsc::channel(256);
     let _ = output
         .send(UiMessage::Coordinator(CoordinatorEvent::Ready(cmd_tx)))

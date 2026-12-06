@@ -15,6 +15,8 @@ pub mod hub_state;
 mod icon_raster;
 pub mod icons;
 pub mod layout_state;
+#[cfg(target_os = "linux")]
+pub mod linux_desktop;
 pub mod message;
 mod message_types;
 mod model_state;

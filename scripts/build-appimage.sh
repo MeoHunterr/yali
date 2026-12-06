@@ -38,17 +38,29 @@ install -m 0644 "${PACKAGING_DIR}/${APP_ID}.desktop" "${APPDIR}/usr/share/applic
 install -m 0644 "${PACKAGING_DIR}/${APP_ID}.svg" "${APPDIR}/${APP_ID}.svg"
 install -m 0644 "${PACKAGING_DIR}/${APP_ID}.svg" "${APPDIR}/usr/share/icons/hicolor/scalable/apps/${APP_ID}.svg"
 
-if command -v rsvg-convert >/dev/null 2>&1; then
-  rsvg-convert -w 256 -h 256 "${PACKAGING_DIR}/${APP_ID}.svg" -o "${APPDIR}/${APP_ID}.png"
-elif command -v magick >/dev/null 2>&1; then
-  magick -background none "${PACKAGING_DIR}/${APP_ID}.svg" -resize 256x256 "${APPDIR}/${APP_ID}.png"
-elif command -v convert >/dev/null 2>&1; then
-  convert -background none "${PACKAGING_DIR}/${APP_ID}.svg" -resize 256x256 "${APPDIR}/${APP_ID}.png"
-fi
+render_png() {
+  local size="$1"
+  local output="$2"
+  if command -v rsvg-convert >/dev/null 2>&1; then
+    rsvg-convert -w "${size}" -h "${size}" "${PACKAGING_DIR}/${APP_ID}.svg" -o "${output}"
+  elif command -v magick >/dev/null 2>&1; then
+    magick -background none "${PACKAGING_DIR}/${APP_ID}.svg" -resize "${size}x${size}" "PNG32:${output}"
+  elif command -v convert >/dev/null 2>&1; then
+    convert -background none "${PACKAGING_DIR}/${APP_ID}.svg" -resize "${size}x${size}" "PNG32:${output}"
+  else
+    return 1
+  fi
+}
 
-if [[ -f "${APPDIR}/${APP_ID}.png" ]]; then
-  mkdir -p "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
-  install -m 0644 "${APPDIR}/${APP_ID}.png" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/${APP_ID}.png"
+if render_png 256 "${APPDIR}/${APP_ID}.png"; then
+  for size in 32 48 64 128 256; do
+    mkdir -p "${APPDIR}/usr/share/icons/hicolor/${size}x${size}/apps"
+    if [[ "${size}" -eq 256 ]]; then
+      install -m 0644 "${APPDIR}/${APP_ID}.png" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/${APP_ID}.png"
+    else
+      render_png "${size}" "${APPDIR}/usr/share/icons/hicolor/${size}x${size}/apps/${APP_ID}.png"
+    fi
+  done
   install -m 0644 "${APPDIR}/${APP_ID}.png" "${APPDIR}/.DirIcon"
 else
   install -m 0644 "${PACKAGING_DIR}/${APP_ID}.svg" "${APPDIR}/.DirIcon"

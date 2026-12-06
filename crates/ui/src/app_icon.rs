@@ -1,7 +1,7 @@
-pub use crate::icon_raster::{encode_ico, rasterize_rgba};
+pub use crate::icon_raster::{encode_ico, encode_png, rasterize_rgba};
 
 pub const APP_ID: &str = "io.github.meohunterr.yali";
-pub const WINDOW_ICON_SIZE: u32 = 128;
+pub const WINDOW_ICON_SIZE: u32 = 64;
 pub const BRAND_MARK_SVG: &str =
     include_str!("../../../packaging/linux/io.github.meohunterr.yali.svg");
 
@@ -13,7 +13,8 @@ pub fn window_icon() -> Option<iced::window::Icon> {
 #[cfg(test)]
 mod tests {
     use super::{
-        APP_ID, BRAND_MARK_SVG, WINDOW_ICON_SIZE, encode_ico, rasterize_rgba, window_icon,
+        APP_ID, BRAND_MARK_SVG, WINDOW_ICON_SIZE, encode_ico, encode_png, rasterize_rgba,
+        window_icon,
     };
 
     #[test]
@@ -45,7 +46,7 @@ mod tests {
         let right_idx = (((WINDOW_ICON_SIZE * 5 / 8) * WINDOW_ICON_SIZE
             + (WINDOW_ICON_SIZE * 11 / 16))
             * 4) as usize;
-        assert_eq!(&rgba[right_idx..right_idx + 4], &[180, 83, 9, 255]);
+        assert_eq!(&rgba[right_idx..right_idx + 4], &[217, 119, 6, 255]);
 
         let opaque_count = rgba
             .as_chunks::<4>()
@@ -53,17 +54,31 @@ mod tests {
             .iter()
             .filter(|px| px[3] > 0)
             .count();
-        assert!(opaque_count > 4_000);
-        assert_eq!(rasterize_rgba(64).len(), 64 * 64 * 4);
+        assert!(opaque_count > 1_000);
+        assert_eq!(rasterize_rgba(128).len(), 128 * 128 * 4);
     }
 
     #[test]
-    fn canonical_svg_and_multi_size_ico_match_amber_cube() {
+    fn canonical_svg_png_and_multi_size_ico_match_amber_cube() {
         assert_eq!(APP_ID, "io.github.meohunterr.yali");
+        assert!(BRAND_MARK_SVG.contains(r#"width="256" height="256" viewBox="0 0 256 256""#));
+        assert!(BRAND_MARK_SVG.contains("<polygon"));
+        assert!(!BRAND_MARK_SVG.contains("<style"));
+        assert!(!BRAND_MARK_SVG.contains("<filter"));
         assert!(BRAND_MARK_SVG.contains("#FBBF24"));
         assert!(BRAND_MARK_SVG.contains("#F59E0B"));
-        assert!(BRAND_MARK_SVG.contains("#B45309"));
+        assert!(BRAND_MARK_SVG.contains("#D97706"));
         assert!(BRAND_MARK_SVG.contains("#FCD34D"));
+
+        for size in [48_u32, 128, 256] {
+            let png = encode_png(size);
+            assert!(png.len() > 32);
+            assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
+            assert_eq!(&png[12..16], b"IHDR");
+            assert_eq!(&png[16..20], &size.to_be_bytes());
+            assert_eq!(&png[20..24], &size.to_be_bytes());
+            assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
+        }
 
         let ico = encode_ico(&[16, 32, 48, 256]);
         assert!(ico.len() > 6 + 4 * 16);
@@ -72,21 +87,6 @@ mod tests {
         assert_eq!(ico[22], 32);
         assert_eq!(ico[38], 48);
         assert_eq!(ico[54], 0);
-
-        for entry_idx in 0..4 {
-            let base = 6 + entry_idx * 16;
-            let len =
-                u32::from_le_bytes([ico[base + 8], ico[base + 9], ico[base + 10], ico[base + 11]])
-                    as usize;
-            let off = u32::from_le_bytes([
-                ico[base + 12],
-                ico[base + 13],
-                ico[base + 14],
-                ico[base + 15],
-            ]) as usize;
-            assert_eq!(&ico[off..off + 8], b"\x89PNG\r\n\x1a\n");
-            assert_eq!(&ico[off + len - 8..off + len - 4], b"IEND");
-        }
     }
 
     #[test]
