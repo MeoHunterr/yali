@@ -23,6 +23,7 @@ pub(crate) fn prepare_database_path(path: &Path) -> Result<(), StorageError> {
     reject_symlink(&sidecar_path(path, "-wal"))?;
     reject_symlink(&sidecar_path(path, "-shm"))?;
     create_or_tighten_file(path)?;
+    tighten_database_sidecars(path)?;
     Ok(())
 }
 
@@ -59,7 +60,8 @@ fn reject_symlink(path: &Path) -> Result<(), StorageError> {
 
 #[cfg(unix)]
 fn restrict_dir_permissions(dir: &Path) -> Result<(), StorageError> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
     if is_shared_root_dir(dir) {
         return Ok(());
@@ -77,12 +79,24 @@ fn restrict_dir_permissions(dir: &Path) -> Result<(), StorageError> {
         ))
         .into());
     }
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).map_err(|err| {
-        CoreError::Storage(format!(
-            "failed setting 0700 permissions on {}: {err}",
-            dir.display()
-        ))
-    })?;
+    let handle = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(dir)
+        .map_err(|err| {
+            CoreError::Storage(format!(
+                "failed opening database directory {}: {err}",
+                dir.display()
+            ))
+        })?;
+    handle
+        .set_permissions(std::fs::Permissions::from_mode(0o700))
+        .map_err(|err| {
+            CoreError::Storage(format!(
+                "failed setting 0700 permissions on {}: {err}",
+                dir.display()
+            ))
+        })?;
     Ok(())
 }
 

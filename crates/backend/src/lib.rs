@@ -9,6 +9,7 @@ mod endpoint_guard;
 pub mod http_client;
 mod http_stream;
 mod llama_auth;
+mod llama_boot;
 mod llama_child;
 mod llama_lease;
 pub mod llama_process;
@@ -31,6 +32,8 @@ mod api_server_tests;
 mod cancel_tests;
 #[cfg(test)]
 mod http_tests;
+#[cfg(test)]
+mod lifecycle_edge_tests;
 #[cfg(test)]
 mod lifecycle_security_tests;
 #[cfg(test)]

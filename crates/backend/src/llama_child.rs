@@ -32,6 +32,7 @@ pub(crate) struct RunningInstance {
     pub stderr_path: Option<PathBuf>,
     pub runtime_dir: PathBuf,
     pub eject_on_exit: Arc<AtomicBool>,
+    pub promoted: bool,
 }
 
 impl fmt::Debug for RunningInstance {
@@ -64,7 +65,9 @@ impl RunningInstance {
 
 impl Drop for RunningInstance {
     fn drop(&mut self) {
-        if self.eject_on_exit.load(Ordering::Acquire) {
+        // Always reap an unpromoted child if its boot future was dropped early, even when
+        // `eject_on_exit == false`, so half-booted instances never orphan VRAM.
+        if !self.promoted || self.eject_on_exit.load(Ordering::Acquire) {
             match &self.process {
                 ManagedProcess::Spawned(child) => {
                     let _ = lock_child(child).start_kill();
@@ -74,7 +77,9 @@ impl Drop for RunningInstance {
             if let Some(path) = &self.stderr_path {
                 let _ = std::fs::remove_file(path);
             }
-            remove_warm_lease_sync(&self.runtime_dir);
+            if self.promoted {
+                remove_warm_lease_sync(&self.runtime_dir);
+            }
         }
     }
 }
@@ -207,15 +212,18 @@ pub(crate) async fn spawn_llama_child(
         stderr_stdio,
         eject_on_exit.load(Ordering::Acquire),
     );
-    let child = cmd.spawn().map_err(|err| {
-        if let Some(path) = &stderr_path {
-            let _ = std::fs::remove_file(path);
+    let child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(err) => {
+            if let Some(path) = &stderr_path {
+                let _ = tokio::fs::remove_file(path).await;
+            }
+            return Err(CoreError::Backend {
+                kind: BackendKind::LlamaServerLocal,
+                message: format!("failed to spawn {}: {err}", resolved_bin.display()),
+            });
         }
-        CoreError::Backend {
-            kind: BackendKind::LlamaServerLocal,
-            message: format!("failed to spawn {}: {err}", resolved_bin.display()),
-        }
-    })?;
+    };
 
     Ok(RunningInstance {
         spec,
@@ -225,6 +233,7 @@ pub(crate) async fn spawn_llama_child(
         stderr_path,
         runtime_dir,
         eject_on_exit,
+        promoted: false,
     })
 }
 

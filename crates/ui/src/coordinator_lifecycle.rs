@@ -165,7 +165,7 @@ impl CoordinatorWorker {
             }
         }
         if let Some(notify) = &self.shutdown_done {
-            notify.notify_waiters();
+            notify.notify_one();
         }
         let _ = output
             .send(UiMessage::Coordinator(CoordinatorEvent::ExitReady))

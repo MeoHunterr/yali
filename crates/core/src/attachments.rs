@@ -126,16 +126,12 @@ impl TextAttachment {
     }
 
     pub fn validate(&self) -> Result<(), CoreError> {
-        if self.filename.trim().is_empty() || self.filename.bytes().any(|b| b < 0x20 || b == 0x7F) {
+        if self.filename.trim().is_empty() || self.filename.chars().any(char::is_control) {
             return Err(CoreError::Validation(
                 "text attachment filename must be non-empty without control characters".to_owned(),
             ));
         }
-        if self
-            .language
-            .bytes()
-            .any(|b| b == b'`' || b < 0x20 || b == 0x7F)
-        {
+        if self.language.chars().any(|ch| ch == '`' || ch.is_control()) {
             return Err(CoreError::Validation(
                 "text attachment language must not contain backticks or control characters"
                     .to_owned(),

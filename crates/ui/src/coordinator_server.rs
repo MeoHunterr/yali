@@ -155,13 +155,15 @@ impl CoordinatorWorker {
 
         let llama = match &self.unified_provider {
             Some(unified) => Arc::clone(unified.llama_manager()),
-            None => Arc::new(
-                LlamaServerManager::new(LlamaServerConfig {
+            None => {
+                let mgr = LlamaServerManager::new(LlamaServerConfig {
                     binary_path: PathBuf::from(&self.settings.llama_binary_path),
                     ..LlamaServerConfig::default()
                 })
-                .map_err(|e| e.to_string())?,
-            ),
+                .map_err(|e| e.to_string())?;
+                mgr.set_eject_on_exit(self.settings.eject_model_on_exit);
+                Arc::new(mgr)
+            }
         };
         let srv = LocalApiServer::start(
             config,

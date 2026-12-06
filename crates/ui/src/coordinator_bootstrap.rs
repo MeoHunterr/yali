@@ -78,13 +78,30 @@ fn spawn_os_signal_handler(cmd_tx: mpsc::Sender<CoordinatorCommand>, shutdown_do
         if !wait_for_os_shutdown_signal().await {
             return;
         }
-        let notified = shutdown_done.notified();
-        let _ = cmd_tx.send(CoordinatorCommand::ShutdownForExit).await;
-        let _ = tokio::time::timeout(Duration::from_secs(6), notified).await;
+        trigger_graceful_shutdown(&cmd_tx, &shutdown_done, Duration::from_secs(6)).await;
         // Allow `iced::exit()` a short window to close cleanly before enforcing process termination.
         tokio::time::sleep(Duration::from_millis(500)).await;
         std::process::exit(0);
     });
+}
+
+pub(crate) async fn trigger_graceful_shutdown(
+    cmd_tx: &mpsc::Sender<CoordinatorCommand>,
+    shutdown_done: &Notify,
+    wait_timeout: Duration,
+) {
+    // Enable `Notified` BEFORE sending `ShutdownForExit` so a fast coordinator completion
+    // cannot wake before registration and stall until `wait_timeout`.
+    let notified = shutdown_done.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    if cmd_tx
+        .send(CoordinatorCommand::ShutdownForExit)
+        .await
+        .is_ok()
+    {
+        let _ = tokio::time::timeout(wait_timeout, notified).await;
+    }
 }
 
 #[cfg(unix)]
@@ -249,13 +266,27 @@ fn resolve_database_path() -> Option<PathBuf> {
     {
         return Some(Path::new(&xdg).join("yali").join("yali.db"));
     }
-    if cfg!(target_os = "windows")
-        && let Ok(appdata) = std::env::var("LOCALAPPDATA")
-        && !appdata.trim().is_empty()
-    {
-        return Some(Path::new(&appdata).join("yali").join("yali.db"));
+    if cfg!(target_os = "windows") {
+        if let Ok(appdata) = std::env::var("LOCALAPPDATA")
+            && !appdata.trim().is_empty()
+        {
+            return Some(Path::new(&appdata).join("yali").join("yali.db"));
+        }
+        if let Ok(profile) = std::env::var("USERPROFILE")
+            && !profile.trim().is_empty()
+        {
+            return Some(
+                Path::new(&profile)
+                    .join("AppData")
+                    .join("Local")
+                    .join("yali")
+                    .join("yali.db"),
+            );
+        }
     }
-    let home = std::env::var("HOME").ok()?;
+    let home = std::env::var("HOME")
+        .ok()
+        .filter(|h| !h.trim().is_empty())?;
     if cfg!(target_os = "macos") {
         Some(Path::new(&home).join("Library/Application Support/yali/yali.db"))
     } else {

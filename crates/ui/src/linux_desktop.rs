@@ -141,7 +141,7 @@ fn render_desktop_entry(exec_path: &str, icon_value: &str) -> io::Result<String>
 }
 
 fn contains_control_chars(value: &str) -> bool {
-    value.bytes().any(|b| b < 0x20 || b == 0x7F)
+    value.chars().any(char::is_control)
 }
 
 fn escape_desktop_exec_arg(exec_path: &str) -> String {

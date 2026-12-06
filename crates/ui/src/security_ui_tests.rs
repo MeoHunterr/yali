@@ -88,6 +88,7 @@ fn markdown_link_sanitization_blocks_control_chars_and_non_http_schemes() {
     assert_eq!(sanitize_copyable_url("file:///etc/passwd"), None);
     assert_eq!(sanitize_copyable_url("https://ok.com\nrm -rf /"), None);
     assert_eq!(sanitize_copyable_url("https://ok.com\r\nevil"), None);
+    assert_eq!(sanitize_copyable_url("https://ok.com\u{009B}31m"), None);
     assert_eq!(sanitize_copyable_url("https://ok.com with space"), None);
     assert_eq!(sanitize_copyable_url("https://"), None);
 
@@ -166,6 +167,9 @@ fn desktop_entry_rejects_newlines_and_escapes_special_exec_chars() -> TestResult
         crate::linux_desktop::ensure_xdg_integration_in(&root, "/opt/yali\nExec=evil").is_err()
     );
     assert!(crate::linux_desktop::ensure_xdg_integration_in(&root, "/opt/yali\revil").is_err());
+    assert!(
+        crate::linux_desktop::ensure_xdg_integration_in(&root, "/opt/yali\u{009B}evil").is_err()
+    );
 
     let tricky = "/opt/my $dir/yali 100% \"v1\" `cmd`\\bin";
     let changed = crate::linux_desktop::ensure_xdg_integration_in(&root, tricky)?;
@@ -244,5 +248,48 @@ async fn export_enforces_0700_dir_and_0600_file_permissions() -> TestResult {
     assert_eq!(file_mode, 0o600);
 
     let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[tokio::test]
+async fn os_signal_graceful_shutdown_wakes_immediately_without_notify_lost_wakeup() -> TestResult {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use tokio::sync::{Notify, mpsc};
+
+    let (cmd_tx, mut cmd_rx) = mpsc::channel(4);
+    let shutdown_done = Arc::new(Notify::new());
+    let done_bg = Arc::clone(&shutdown_done);
+    let worker = tokio::spawn(async move {
+        if let Some(CoordinatorCommand::ShutdownForExit) = cmd_rx.recv().await {
+            done_bg.notify_one();
+        }
+    });
+
+    let started = Instant::now();
+    crate::coordinator_bootstrap::trigger_graceful_shutdown(
+        &cmd_tx,
+        &shutdown_done,
+        Duration::from_secs(5),
+    )
+    .await;
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "graceful shutdown notification was lost and stalled for {:?}",
+        started.elapsed()
+    );
+    worker.await?;
+
+    let (closed_tx, closed_rx) = mpsc::channel(1);
+    drop(closed_rx);
+    let closed_started = Instant::now();
+    crate::coordinator_bootstrap::trigger_graceful_shutdown(
+        &closed_tx,
+        &Notify::new(),
+        Duration::from_secs(5),
+    )
+    .await;
+    assert!(closed_started.elapsed() < Duration::from_millis(200));
     Ok(())
 }

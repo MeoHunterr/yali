@@ -269,16 +269,21 @@ impl UnifiedInferenceProvider {
     }
 }
 
-fn build_local_launch_spec(request: &InferenceRequest) -> Result<LlamaLaunchSpec, CoreError> {
-    LlamaLaunchSpec::new(
-        &request.model.location,
-        request.params.context_length,
-        request.offload_plan,
-    )?
-    .with_mmproj_if_enabled(
-        request.model.mmproj_path.as_deref(),
-        request.params.vision_enabled,
-    )
+pub(crate) fn build_local_launch_spec(
+    request: &InferenceRequest,
+) -> Result<LlamaLaunchSpec, CoreError> {
+    let ctx_size = request
+        .model
+        .gguf
+        .as_ref()
+        .map_or(request.params.context_length, |g| {
+            request.params.context_length.min(g.context_length.max(1))
+        });
+    LlamaLaunchSpec::new(&request.model.location, ctx_size, request.offload_plan)?
+        .with_mmproj_if_enabled(
+            request.model.mmproj_path.as_deref(),
+            request.params.vision_enabled,
+        )
 }
 
 async fn probe_llama_binary_version(resolved_bin: PathBuf) -> Result<(), CoreError> {
@@ -290,6 +295,7 @@ async fn probe_llama_binary_version(resolved_bin: PathBuf) -> Result<(), CoreErr
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     scrub_sensitive_env(&mut cmd);
+    cmd.env_remove("LLAMA_API_KEY");
     if let Some((env_key, joined)) = lib_env {
         cmd.env(env_key, joined);
     }

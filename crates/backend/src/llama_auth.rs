@@ -75,36 +75,33 @@ pub(crate) async fn read_stderr_tail(path: &Path) -> String {
     String::from_utf8_lossy(&bytes).trim().to_owned()
 }
 
+fn derive_wrong_probe_key(api_key: &str) -> String {
+    let prefix = if api_key.starts_with('0') { '1' } else { '0' };
+    format!("{prefix}-invalid-probe-{:x}", api_key.len())
+}
+
 pub(crate) async fn verify_authenticated_server(
     http_client: &reqwest::Client,
     port: u16,
     api_key: &str,
 ) -> bool {
-    let health_url = format!("http://127.0.0.1:{port}/health");
-    let Ok(health_resp) = http_client
-        .get(&health_url)
-        .bearer_auth(api_key)
-        .timeout(HEALTH_PROBE_TIMEOUT)
-        .send()
-        .await
-    else {
-        return false;
-    };
-    if !health_resp.status().is_success() {
-        return false;
-    }
     let props_url = format!("http://127.0.0.1:{port}/props");
-    let Ok(unauth_resp) = http_client
+    // Probe with a guaranteed-wrong Bearer token BEFORE sending the real key so an unauthenticated
+    // or accept-any-token port-squatter is rejected without ever receiving `LLAMA_API_KEY`.
+    let wrong_key = derive_wrong_probe_key(api_key);
+    let Ok(wrong_resp) = http_client
         .get(&props_url)
+        .bearer_auth(&wrong_key)
         .timeout(HEALTH_PROBE_TIMEOUT)
         .send()
         .await
     else {
         return false;
     };
-    if unauth_resp.status() != reqwest::StatusCode::UNAUTHORIZED {
+    if wrong_resp.status() != reqwest::StatusCode::UNAUTHORIZED {
         return false;
     }
+
     let Ok(auth_resp) = http_client
         .get(&props_url)
         .bearer_auth(api_key)
@@ -126,7 +123,21 @@ pub(crate) async fn verify_authenticated_server(
     else {
         return false;
     };
-    serde_json::from_slice::<serde_json::Value>(&bytes).is_ok()
+    let Ok(parsed) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+        return false;
+    };
+    if !parsed.is_object() {
+        return false;
+    }
+
+    let health_url = format!("http://127.0.0.1:{port}/health");
+    http_client
+        .get(&health_url)
+        .bearer_auth(api_key)
+        .timeout(HEALTH_PROBE_TIMEOUT)
+        .send()
+        .await
+        .is_ok_and(|resp| resp.status().is_success())
 }
 
 pub(crate) async fn wait_until_healthy(

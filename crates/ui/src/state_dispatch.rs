@@ -118,7 +118,7 @@ impl AppState {
 }
 
 pub(crate) fn sanitize_copyable_url(raw: &str) -> Option<String> {
-    if raw.is_empty() || raw.bytes().any(|b| b <= 0x20 || b == 0x7F) {
+    if raw.is_empty() || raw.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
         return None;
     }
     let bytes = raw.as_bytes();

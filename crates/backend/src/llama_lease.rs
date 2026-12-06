@@ -2,13 +2,16 @@ use std::fmt;
 use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 #[cfg(unix)]
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use crate::llama_auth::verify_authenticated_server;
+use crate::llama_child::{ManagedProcess, RunningInstance};
 use crate::llama_spec::LlamaLaunchSpec;
 
 const WARM_ENGINE_FILENAME: &str = "warm-engine.json";
@@ -87,24 +90,32 @@ pub(crate) fn ensure_private_dir_sync(dir: &Path) -> io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-
-        let meta = std::fs::symlink_metadata(dir)?;
-        if meta.file_type().is_symlink() {
-            return Err(io::Error::new(
-                ErrorKind::InvalidInput,
-                format!("refusing to use symlink runtime dir {}", dir.display()),
-            ));
-        }
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+        set_dir_mode_0700_nofollow(dir)?;
         if let Some(parent) = dir.parent()
             && parent.file_name().and_then(|n| n.to_str()) == Some("yali")
-            && std::fs::symlink_metadata(parent).is_ok_and(|m| m.is_dir())
         {
-            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+            let _ = set_dir_mode_0700_nofollow(parent);
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn set_dir_mode_0700_nofollow(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let meta = std::fs::symlink_metadata(dir)?;
+    if meta.file_type().is_symlink() {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            format!("refusing to use symlink runtime dir {}", dir.display()),
+        ));
+    }
+    let handle = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(dir)?;
+    handle.set_permissions(std::fs::Permissions::from_mode(0o700))
 }
 
 pub(crate) async fn write_warm_lease(
@@ -194,6 +205,39 @@ fn read_warm_lease_sync(runtime_dir: &Path) -> Option<WarmEngineLease> {
 pub(crate) async fn remove_warm_lease(runtime_dir: &Path) {
     let path = warm_lease_path(runtime_dir);
     let _ = tokio::fs::remove_file(path).await;
+}
+
+pub(crate) async fn remove_stale_stderr(runtime_dir: &Path, stderr_path: Option<&Path>) {
+    if let Some(path) = stderr_path
+        && path.parent() == Some(runtime_dir)
+    {
+        let _ = tokio::fs::remove_file(path).await;
+    }
+}
+
+pub(crate) async fn probe_and_adopt_warm_lease(
+    http_client: &reqwest::Client,
+    runtime_dir: &Path,
+    eject_on_exit: &Arc<AtomicBool>,
+) -> Option<RunningInstance> {
+    let lease = read_warm_lease(runtime_dir.to_path_buf()).await?;
+    if is_pid_alive_owned(lease.pid)
+        && verify_authenticated_server(http_client, lease.port, &lease.llama_api_key).await
+    {
+        return Some(RunningInstance {
+            spec: lease.spec,
+            port: lease.port,
+            api_key: lease.llama_api_key,
+            process: ManagedProcess::Adopted { pid: lease.pid },
+            stderr_path: lease.stderr_path,
+            runtime_dir: runtime_dir.to_path_buf(),
+            eject_on_exit: Arc::clone(eject_on_exit),
+            promoted: true,
+        });
+    }
+    remove_stale_stderr(runtime_dir, lease.stderr_path.as_deref()).await;
+    remove_warm_lease(runtime_dir).await;
+    None
 }
 
 pub(crate) fn remove_warm_lease_sync(runtime_dir: &Path) {

@@ -16,6 +16,7 @@ const SCRUBBED_CHILD_ENV_VARS: &[&str] = &[
     "GITHUB_TOKEN",
     "GH_TOKEN",
     "SSH_AUTH_SOCK",
+    "LLAMA_API_KEY",
 ];
 
 pub async fn verify_llama_server_binary(
@@ -165,13 +166,26 @@ fn is_trusted_library_dir(dir: &Path) -> bool {
 #[cfg(unix)]
 fn current_unix_uid() -> Option<u32> {
     use std::os::unix::fs::MetadataExt;
+    use std::sync::OnceLock;
 
-    if let Ok(meta) = std::fs::metadata("/proc/self") {
-        return Some(meta.uid());
-    }
-    std::env::var_os("HOME")
-        .and_then(|home| std::fs::metadata(home).ok())
-        .map(|meta| meta.uid())
+    static CACHED_UID: OnceLock<Option<u32>> = OnceLock::new();
+    *CACHED_UID.get_or_init(|| {
+        if let Ok(meta) = std::fs::metadata("/proc/self") {
+            return Some(meta.uid());
+        }
+        let output = std::process::Command::new("id")
+            .arg("-u")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8(output.stdout).ok())
+            .flatten()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+    })
 }
 
 #[cfg(not(unix))]
