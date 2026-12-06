@@ -58,13 +58,19 @@ pub(crate) fn create_unique_staging_dir(
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let candidate = parent_dir.join(format!(".{prefix}-{pid}-{nanos}-{seq}"));
-        match fs::create_dir(&candidate) {
+        let created = {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                fs::DirBuilder::new().mode(0o700).create(&candidate)
+            }
+            #[cfg(not(unix))]
+            {
+                fs::create_dir(&candidate)
+            }
+        };
+        match created {
             Ok(()) => {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700));
-                }
                 return Ok(StagingDirGuard {
                     path: candidate,
                     committed: false,

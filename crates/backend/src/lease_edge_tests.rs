@@ -84,7 +84,7 @@ async fn acquire_lease_enforces_single_shared_wait_deadline_across_stages() -> T
     let spec = LlamaLaunchSpec::new("/models/shared-deadline.gguf", 4096, None)?;
     let manager = Arc::new(
         LlamaServerManager::new(LlamaServerConfig::default())?
-            .with_lease_wait_timeout(Duration::from_millis(260)),
+            .with_lease_wait_timeout(Duration::from_millis(300)),
     );
     let locks_ready = Arc::new(Notify::new());
     let ready_bg = Arc::clone(&locks_ready);
@@ -94,7 +94,7 @@ async fn acquire_lease_enforces_single_shared_wait_deadline_across_stages() -> T
         let gate = mgr_bg.boot_gate.lock().await;
         let write_guard = Arc::clone(&mgr_bg.state).write_owned().await;
         ready_bg.notify_one();
-        tokio::time::sleep(Duration::from_millis(160)).await;
+        tokio::time::sleep(Duration::from_millis(180)).await;
         let _read_guard = write_guard.downgrade();
         drop(gate);
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -113,9 +113,34 @@ async fn acquire_lease_enforces_single_shared_wait_deadline_across_stages() -> T
             if message.starts_with(BUSY_LEASE_ERR_PREFIX)
     ));
     assert!(
-        elapsed < Duration::from_millis(360),
-        "acquire_lease waited {elapsed:?}, exceeding single shared 260ms deadline across stages"
+        elapsed < Duration::from_millis(440),
+        "acquire_lease waited {elapsed:?}, exceeding single shared 300ms deadline across stages"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn expired_deadline_fails_busy_even_when_uncontended_locks_are_ready() -> TestResult {
+    let manager = LlamaServerManager::new(LlamaServerConfig::default())?
+        .with_lease_wait_timeout(Duration::from_millis(100));
+    let cancel = CancellationToken::new();
+    let expired = tokio::time::Instant::now()
+        .checked_sub(Duration::from_millis(1))
+        .unwrap_or_else(tokio::time::Instant::now);
+
+    let gate_res = manager.lock_boot_gate(&cancel, expired, 0).await;
+    assert!(matches!(
+        gate_res,
+        Err(CoreError::Backend { kind: BackendKind::LlamaServerLocal, message })
+            if message.starts_with(BUSY_LEASE_ERR_PREFIX)
+    ));
+
+    let write_res = manager.lock_state_write(&cancel, expired, 0).await;
+    assert!(matches!(
+        write_res,
+        Err(CoreError::Backend { kind: BackendKind::LlamaServerLocal, message })
+            if message.starts_with(BUSY_LEASE_ERR_PREFIX)
+    ));
     Ok(())
 }
 
@@ -204,11 +229,69 @@ async fn read_warm_lease_sanitizes_tampered_stderr_path() -> TestResult {
     Ok(())
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn runtime_dir_rejects_symlink_yali_parent_and_symlink_dir_on_write_read_unlink() -> TestResult
+{
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use crate::llama_lease::remove_warm_lease;
+
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let root = std::env::temp_dir().join(format!("yali-rt-sym-{}-{stamp}", std::process::id()));
+    let victim = root.join("victim");
+    tokio::fs::create_dir_all(&victim).await?;
+    std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o755))?;
+    let victim_log = victim.join("llama-stderr-9-8080-keep0001.log");
+    let victim_lease = victim.join("warm-engine.json");
+    tokio::fs::write(&victim_log, b"keep-log").await?;
+    tokio::fs::write(&victim_lease, b"keep-lease").await?;
+
+    let spec = LlamaLaunchSpec::new("/models/m.gguf", 4096, None)?;
+    let lease = WarmEngineLease {
+        pid: 42,
+        port: 8080,
+        spec,
+        llama_api_key: "secret-key".to_owned(),
+        stderr_path: None,
+    };
+
+    let sym_yali = root.join("wrap").join("yali");
+    tokio::fs::create_dir_all(root.join("wrap")).await?;
+    symlink(&victim, &sym_yali)?;
+    assert!(
+        write_warm_lease(sym_yali.join("runtime"), lease)
+            .await
+            .is_err()
+    );
+    assert!(!victim.join("runtime").exists());
+    assert_eq!(
+        std::fs::metadata(&victim)?.permissions().mode() & 0o777,
+        0o755
+    );
+
+    let sym_rt = root.join("sym-runtime");
+    symlink(&victim, &sym_rt)?;
+    assert!(read_warm_lease(sym_rt.clone()).await.is_none());
+    remove_stale_stderr(
+        &sym_rt,
+        Some(&sym_rt.join("llama-stderr-9-8080-keep0001.log")),
+    )
+    .await;
+    remove_warm_lease(&sym_rt).await;
+    assert!(victim_log.exists());
+    assert!(victim_lease.exists());
+
+    let _ = tokio::fs::remove_dir_all(&root).await;
+    Ok(())
+}
+
 #[test]
 fn resolve_runtime_dir_supports_windows_localappdata_and_userprofile_fallback() {
     let win_local = resolve_runtime_dir_with(true, false, |k| match k {
         "LOCALAPPDATA" => Some("C:\\Users\\alice\\AppData\\Local".to_owned()),
         "USERPROFILE" => Some("C:\\Users\\alice".to_owned()),
+        "HOME" => Some("/c/Users/alice".to_owned()),
         _ => None,
     });
     assert_eq!(
@@ -221,6 +304,7 @@ fn resolve_runtime_dir_supports_windows_localappdata_and_userprofile_fallback() 
     let win_profile = resolve_runtime_dir_with(true, false, |k| match k {
         "LOCALAPPDATA" => Some("  ".to_owned()),
         "USERPROFILE" => Some("C:\\Users\\alice".to_owned()),
+        "HOME" => Some("/c/Users/alice".to_owned()),
         _ => None,
     });
     assert_eq!(

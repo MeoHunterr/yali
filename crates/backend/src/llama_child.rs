@@ -10,9 +10,11 @@ use tokio::net::TcpListener;
 use tokio::process::{Child, Command};
 use yali_core::{BackendKind, CoreError};
 
-use crate::llama_auth::{generate_internal_api_key, open_stderr_log_file, read_stderr_tail};
+use crate::llama_auth::{
+    generate_internal_api_key, generate_stderr_nonce, open_stderr_log_file, read_stderr_tail,
+};
 use crate::llama_lease::{
-    remove_stale_stderr, remove_warm_lease, remove_warm_lease_sync, validated_stderr_path,
+    remove_stale_stderr, remove_stale_stderr_sync, remove_warm_lease, remove_warm_lease_sync,
 };
 use crate::llama_pid::{is_pid_alive_owned, terminate_pid, terminate_pid_now};
 use crate::llama_spec::{LlamaLaunchSpec, LlamaServerConfig};
@@ -75,14 +77,7 @@ impl Drop for RunningInstance {
                 }
                 ManagedProcess::Adopted { pid } => terminate_pid_now(*pid),
             }
-            if let Some(candidate) = self
-                .stderr_path
-                .as_deref()
-                .and_then(|p| validated_stderr_path(&self.runtime_dir, p))
-                && std::fs::symlink_metadata(&candidate).is_ok_and(|m| m.is_file())
-            {
-                let _ = std::fs::remove_file(candidate);
-            }
+            remove_stale_stderr_sync(&self.runtime_dir, self.stderr_path.as_deref());
             if self.promoted {
                 remove_warm_lease_sync(&self.runtime_dir);
             }
@@ -120,9 +115,7 @@ pub(crate) async fn check_child_alive(
                 Some(path) => read_stderr_tail(path).await,
                 None => String::new(),
             };
-            if let Some(path) = &instance.stderr_path {
-                let _ = tokio::fs::remove_file(path).await;
-            }
+            remove_stale_stderr(&instance.runtime_dir, instance.stderr_path.as_deref()).await;
             let detail = if stderr.is_empty() {
                 format!("llama-server exited early with {status}")
             } else {
@@ -221,9 +214,7 @@ pub(crate) async fn spawn_llama_child(
     let child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {
-            if let Some(path) = &stderr_path {
-                let _ = tokio::fs::remove_file(path).await;
-            }
+            remove_stale_stderr(&runtime_dir, stderr_path.as_deref()).await;
             return Err(CoreError::Backend {
                 kind: BackendKind::LlamaServerLocal,
                 message: format!("failed to spawn {}: {err}", resolved_bin.display()),
@@ -259,7 +250,8 @@ fn prepare_spawn(
     })?;
     let lib_env = resolve_companion_library_env(&resolved_bin);
     let api_key = generate_internal_api_key()?;
-    let (stderr_path, stderr_stdio) = open_stderr_log_file(runtime_dir, port, &api_key[..8]);
+    let stderr_nonce = generate_stderr_nonce()?;
+    let (stderr_path, stderr_stdio) = open_stderr_log_file(runtime_dir, port, &stderr_nonce);
     Ok(SpawnPrep {
         resolved_bin,
         lib_env,

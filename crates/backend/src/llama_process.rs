@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
 use std::time::Duration;
 
-use tokio::sync::{Mutex as AsyncMutex, RwLock as AsyncRwLock};
+use tokio::sync::{Mutex as AsyncMutex, Notify, RwLock as AsyncRwLock};
 use yali_core::{BackendKind, CancellationToken, CoreError};
 
 use crate::llama_auth::{HEALTH_PROBE_TIMEOUT, verify_authenticated_server};
@@ -29,6 +29,7 @@ pub struct LlamaServerManager {
     active_boot_cancel: StdMutex<Option<CancellationToken>>,
     pub(crate) shutdown_pending: AtomicUsize,
     pub(crate) shutdown_epoch: AtomicU64,
+    pub(crate) shutdown_notify: Notify,
     pub(crate) eject_on_exit: Arc<AtomicBool>,
     pub(crate) active_pid_atomic: AtomicU32,
     pub(crate) lease_wait_timeout: Duration,
@@ -65,6 +66,7 @@ impl LlamaServerManager {
             active_boot_cancel: StdMutex::new(None),
             shutdown_pending: AtomicUsize::new(0),
             shutdown_epoch: AtomicU64::new(0),
+            shutdown_notify: Notify::new(),
             eject_on_exit: Arc::new(AtomicBool::new(true)),
             active_pid_atomic: AtomicU32::new(0),
             lease_wait_timeout: DEFAULT_LEASE_WAIT_TIMEOUT,

@@ -286,12 +286,16 @@ pub(crate) fn ensure_safe_parent_dirs(root_dir: &Path, clean_rel: &Path) -> Resu
             }
             Ok(_) => {}
             Err(err) if err.kind() == ErrorKind::NotFound => {
-                fs::create_dir(&cur).map_err(HubError::Io)?;
                 #[cfg(unix)]
                 {
-                    use std::os::unix::fs::PermissionsExt;
-                    let _ = fs::set_permissions(&cur, fs::Permissions::from_mode(0o700));
+                    use std::os::unix::fs::DirBuilderExt;
+                    fs::DirBuilder::new()
+                        .mode(0o700)
+                        .create(&cur)
+                        .map_err(HubError::Io)?;
                 }
+                #[cfg(not(unix))]
+                fs::create_dir(&cur).map_err(HubError::Io)?;
             }
             Err(err) => return Err(HubError::Io(err).into()),
         }

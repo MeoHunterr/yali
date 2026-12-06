@@ -74,7 +74,9 @@ pub(crate) async fn terminate_pid(pid: u32, timeout: Duration) {
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
-    signal_pid_sync(pid, libc::SIGKILL);
+    if is_pid_alive_owned(pid) {
+        signal_pid_sync(pid, libc::SIGKILL);
+    }
     let kill_deadline = Instant::now() + Duration::from_secs(1);
     while Instant::now() < kill_deadline && is_pid_alive_owned(pid) {
         tokio::time::sleep(Duration::from_millis(25)).await;

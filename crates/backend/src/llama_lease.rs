@@ -107,17 +107,75 @@ pub(crate) fn warm_lease_path(runtime_dir: &Path) -> PathBuf {
 }
 
 pub(crate) fn ensure_private_dir_sync(dir: &Path) -> io::Result<()> {
-    std::fs::create_dir_all(dir)?;
+    reject_symlink_dir_sync(dir)?;
+    if let Some(parent) = dir.parent()
+        && parent.file_name().and_then(|n| n.to_str()) == Some("yali")
+    {
+        reject_symlink_dir_sync(parent)?;
+    }
     #[cfg(unix)]
     {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
         set_dir_mode_0700_nofollow(dir)?;
         if let Some(parent) = dir.parent()
             && parent.file_name().and_then(|n| n.to_str()) == Some("yali")
         {
-            let _ = set_dir_mode_0700_nofollow(parent);
+            set_dir_mode_0700_nofollow(parent)?;
         }
     }
+    #[cfg(not(unix))]
+    std::fs::create_dir_all(dir)?;
     Ok(())
+}
+
+fn reject_symlink_dir_sync(dir: &Path) -> io::Result<()> {
+    if let Ok(meta) = std::fs::symlink_metadata(dir)
+        && meta.file_type().is_symlink()
+    {
+        return Err(io::Error::new(
+            ErrorKind::InvalidInput,
+            format!("refusing to use symlink runtime dir {}", dir.display()),
+        ));
+    }
+    Ok(())
+}
+
+fn is_real_dir_sync(dir: &Path) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(dir) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return false;
+    }
+    if let Some(parent) = dir.parent()
+        && parent.file_name().and_then(|n| n.to_str()) == Some("yali")
+        && std::fs::symlink_metadata(parent).is_ok_and(|m| m.file_type().is_symlink())
+    {
+        return false;
+    }
+    true
+}
+
+async fn is_real_dir_async(dir: &Path) -> bool {
+    let Ok(meta) = tokio::fs::symlink_metadata(dir).await else {
+        return false;
+    };
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return false;
+    }
+    if let Some(parent) = dir.parent()
+        && parent.file_name().and_then(|n| n.to_str()) == Some("yali")
+        && tokio::fs::symlink_metadata(parent)
+            .await
+            .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        return false;
+    }
+    true
 }
 
 #[cfg(unix)]
@@ -195,6 +253,9 @@ pub(crate) async fn read_warm_lease(runtime_dir: PathBuf) -> Option<WarmEngineLe
 }
 
 fn read_warm_lease_sync(runtime_dir: &Path) -> Option<WarmEngineLease> {
+    if !is_real_dir_sync(runtime_dir) {
+        return None;
+    }
     let path = warm_lease_path(runtime_dir);
     let meta = std::fs::symlink_metadata(&path).ok()?;
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -227,8 +288,16 @@ fn read_warm_lease_sync(runtime_dir: &Path) -> Option<WarmEngineLease> {
 }
 
 pub(crate) async fn remove_warm_lease(runtime_dir: &Path) {
+    if !is_real_dir_async(runtime_dir).await {
+        return;
+    }
     let path = warm_lease_path(runtime_dir);
-    let _ = tokio::fs::remove_file(path).await;
+    if tokio::fs::symlink_metadata(&path)
+        .await
+        .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
+    {
+        let _ = tokio::fs::remove_file(path).await;
+    }
 }
 
 pub(crate) fn validated_stderr_path(runtime_dir: &Path, path: &Path) -> Option<PathBuf> {
@@ -250,12 +319,27 @@ pub(crate) fn validated_stderr_path(runtime_dir: &Path, path: &Path) -> Option<P
 }
 
 pub(crate) async fn remove_stale_stderr(runtime_dir: &Path, stderr_path: Option<&Path>) {
+    if !is_real_dir_async(runtime_dir).await {
+        return;
+    }
     if let Some(candidate) = stderr_path.and_then(|p| validated_stderr_path(runtime_dir, p))
         && tokio::fs::symlink_metadata(&candidate)
             .await
-            .is_ok_and(|m| m.is_file())
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
     {
         let _ = tokio::fs::remove_file(candidate).await;
+    }
+}
+
+pub(crate) fn remove_stale_stderr_sync(runtime_dir: &Path, stderr_path: Option<&Path>) {
+    if !is_real_dir_sync(runtime_dir) {
+        return;
+    }
+    if let Some(candidate) = stderr_path.and_then(|p| validated_stderr_path(runtime_dir, p))
+        && std::fs::symlink_metadata(&candidate)
+            .is_ok_and(|m| !m.file_type().is_symlink() && m.is_file())
+    {
+        let _ = std::fs::remove_file(candidate);
     }
 }
 
@@ -285,5 +369,11 @@ pub(crate) async fn probe_and_adopt_warm_lease(
 }
 
 pub(crate) fn remove_warm_lease_sync(runtime_dir: &Path) {
-    let _ = std::fs::remove_file(warm_lease_path(runtime_dir));
+    if !is_real_dir_sync(runtime_dir) {
+        return;
+    }
+    let path = warm_lease_path(runtime_dir);
+    if std::fs::symlink_metadata(&path).is_ok_and(|m| !m.file_type().is_symlink() && m.is_file()) {
+        let _ = std::fs::remove_file(path);
+    }
 }

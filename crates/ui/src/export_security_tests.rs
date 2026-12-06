@@ -124,6 +124,7 @@ fn resolve_exports_dir_supports_windows_localappdata_and_userprofile_fallback() 
     let win_profile = resolve_exports_dir_with(true, false, |k| match k {
         "LOCALAPPDATA" => Some("   ".to_owned()),
         "USERPROFILE" => Some("C:\\Users\\alice".to_owned()),
+        "HOME" => Some("/c/Users/alice".to_owned()),
         _ => None,
     });
     assert_eq!(

@@ -10,7 +10,15 @@ pub(crate) fn prepare_database_path(path: &Path) -> Result<(), StorageError> {
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(parent).map_err(|err| {
+        reject_symlink(parent)?;
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(parent).map_err(|err| {
             CoreError::Storage(format!(
                 "failed to create database directory {}: {err}",
                 parent.display()

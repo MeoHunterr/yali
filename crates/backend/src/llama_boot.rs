@@ -31,10 +31,11 @@ impl LlamaServerManager {
 
         // Lock ordering is strictly `boot_gate` -> `state` so concurrent same-model cold starts
         // parallelize immediately after boot while cross-model switches drain in-flight readers.
-        let _gate = self.lock_boot_gate(cancel, deadline).await?;
-        if self.is_shutdown_requested(entry_epoch) {
+        let _gate = self.lock_boot_gate(cancel, deadline, entry_epoch).await?;
+        if cancel.is_cancelled() || self.is_shutdown_requested(entry_epoch) {
             return Err(CoreError::Cancelled);
         }
+        self.ensure_deadline_remaining(deadline, "timed out waiting for model server")?;
         if let Some(lease) = self
             .try_fast_read_lease(&spec, cancel, deadline, entry_epoch)
             .await?
@@ -53,21 +54,29 @@ impl LlamaServerManager {
         deadline: tokio::time::Instant,
         entry_epoch: u64,
     ) -> Result<UpstreamLease, CoreError> {
-        let mut write_guard = self.lock_state_write(cancel, deadline).await?;
-        if self.is_shutdown_requested(entry_epoch) {
+        let mut write_guard = self.lock_state_write(cancel, deadline, entry_epoch).await?;
+        if cancel.is_cancelled() || self.is_shutdown_requested(entry_epoch) {
             return Err(CoreError::Cancelled);
         }
-        if write_guard.is_none()
-            && let Some(adopted) = probe_and_adopt_warm_lease(
-                &self.http_client,
-                &self.runtime_dir,
-                &self.eject_on_exit,
-            )
-            .await
-        {
-            self.active_pid_atomic
-                .store(adopted.pid().unwrap_or(0), Ordering::Release);
-            *write_guard = Some(adopted);
+        if write_guard.is_none() {
+            let adopted = tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err(CoreError::Cancelled),
+                () = self.wait_for_shutdown(entry_epoch) => return Err(CoreError::Cancelled),
+                res = probe_and_adopt_warm_lease(
+                    &self.http_client,
+                    &self.runtime_dir,
+                    &self.eject_on_exit,
+                ) => res,
+            };
+            if let Some(adopted) = adopted {
+                self.active_pid_atomic
+                    .store(adopted.pid().unwrap_or(0), Ordering::Release);
+                *write_guard = Some(adopted);
+            }
+        }
+        if cancel.is_cancelled() || self.is_shutdown_requested(entry_epoch) {
+            return Err(CoreError::Cancelled);
         }
 
         let cfg = self.config_snapshot();
@@ -104,11 +113,12 @@ impl LlamaServerManager {
         let read_guard = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(CoreError::Cancelled),
+            () = self.wait_for_shutdown(entry_epoch) => return Err(CoreError::Cancelled),
             res = tokio::time::timeout_at(deadline, Arc::clone(&self.state).read_owned()) => {
                 res.map_err(|_| busy_lease_error("timed out waiting for model server"))?
             }
         };
-        if self.is_shutdown_requested(entry_epoch) {
+        if cancel.is_cancelled() || self.is_shutdown_requested(entry_epoch) {
             return Err(CoreError::Cancelled);
         }
         if let Some(running) = read_guard.as_ref()
@@ -122,31 +132,60 @@ impl LlamaServerManager {
         Ok(None)
     }
 
-    async fn lock_boot_gate(
+    pub(crate) async fn lock_boot_gate(
         &self,
         cancel: &CancellationToken,
         deadline: tokio::time::Instant,
+        entry_epoch: u64,
     ) -> Result<tokio::sync::MutexGuard<'_, ()>, CoreError> {
+        self.ensure_deadline_remaining(deadline, "timed out waiting in model queue")?;
         tokio::select! {
             biased;
             () = cancel.cancelled() => Err(CoreError::Cancelled),
+            () = self.wait_for_shutdown(entry_epoch) => Err(CoreError::Cancelled),
             res = tokio::time::timeout_at(deadline, self.boot_gate.lock()) => {
                 res.map_err(|_| busy_lease_error("timed out waiting in model queue"))
             }
         }
     }
 
-    async fn lock_state_write(
+    pub(crate) async fn lock_state_write(
         &self,
         cancel: &CancellationToken,
         deadline: tokio::time::Instant,
+        entry_epoch: u64,
     ) -> Result<tokio::sync::OwnedRwLockWriteGuard<Option<RunningInstance>>, CoreError> {
+        self.ensure_deadline_remaining(deadline, "timed out waiting for active streams to finish")?;
         tokio::select! {
             biased;
             () = cancel.cancelled() => Err(CoreError::Cancelled),
+            () = self.wait_for_shutdown(entry_epoch) => Err(CoreError::Cancelled),
             res = tokio::time::timeout_at(deadline, Arc::clone(&self.state).write_owned()) => {
                 res.map_err(|_| busy_lease_error("timed out waiting for active streams to finish"))
             }
+        }
+    }
+
+    fn ensure_deadline_remaining(
+        &self,
+        deadline: tokio::time::Instant,
+        detail: &str,
+    ) -> Result<(), CoreError> {
+        if !self.lease_wait_timeout.is_zero() && tokio::time::Instant::now() >= deadline {
+            return Err(busy_lease_error(detail));
+        }
+        Ok(())
+    }
+
+    async fn wait_for_shutdown(&self, entry_epoch: u64) {
+        loop {
+            let notified = self.shutdown_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.is_shutdown_requested(entry_epoch) {
+                return;
+            }
+            notified.await;
         }
     }
 
@@ -161,7 +200,12 @@ impl LlamaServerManager {
         // Register `boot_token` BEFORE re-checking `shutdown_pending`/`shutdown_epoch` so a
         // concurrent `shutdown()` either cancels `boot_token` or is observed immediately here.
         let _boot_guard = BootTokenGuard::register(self, boot_token.clone());
-        if cancel.is_cancelled() || self.is_shutdown_requested(entry_epoch) {
+        let aborted = || {
+            cancel.is_cancelled()
+                || boot_token.is_cancelled()
+                || self.is_shutdown_requested(entry_epoch)
+        };
+        if aborted() {
             return Err(CoreError::Cancelled);
         }
         verify_gguf_exists(&spec.model_path).await?;
@@ -169,10 +213,7 @@ impl LlamaServerManager {
             verify_gguf_exists(mmproj).await?;
         }
         let port = allocate_localhost_port().await?;
-        if cancel.is_cancelled()
-            || boot_token.is_cancelled()
-            || self.is_shutdown_requested(entry_epoch)
-        {
+        if aborted() {
             return Err(CoreError::Cancelled);
         }
         let mut instance = spawn_llama_child(
@@ -185,7 +226,20 @@ impl LlamaServerManager {
         .await?;
 
         wait_until_healthy(&self.http_client, cfg, &mut instance, cancel, &boot_token).await?;
+        if aborted() {
+            abort_child(&mut instance, cfg.shutdown_timeout).await;
+            return Err(CoreError::Cancelled);
+        }
+        self.persist_warm_lease(&instance).await;
+        if aborted() {
+            abort_child(&mut instance, cfg.shutdown_timeout).await;
+            return Err(CoreError::Cancelled);
+        }
+        instance.promoted = true;
+        Ok(instance)
+    }
 
+    async fn persist_warm_lease(&self, instance: &RunningInstance) {
         if let Some(pid) = instance.pid() {
             let lease = WarmEngineLease {
                 pid,
@@ -196,8 +250,6 @@ impl LlamaServerManager {
             };
             let _ = write_warm_lease(self.runtime_dir.clone(), lease).await;
         }
-        instance.promoted = true;
-        Ok(instance)
     }
 
     pub(crate) fn is_shutdown_requested(&self, entry_epoch: u64) -> bool {
@@ -219,6 +271,7 @@ impl<'a> ShutdownGuard<'a> {
     pub(crate) fn enter(mgr: &'a LlamaServerManager) -> Self {
         mgr.shutdown_pending.fetch_add(1, Ordering::SeqCst);
         mgr.shutdown_epoch.fetch_add(1, Ordering::SeqCst);
+        mgr.shutdown_notify.notify_waiters();
         Self(mgr)
     }
 }

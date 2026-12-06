@@ -217,16 +217,18 @@ pub(crate) async fn write_conversation_export_to_dir(
 }
 
 async fn prepare_private_export_dir(dir: &Path) -> Result<(), String> {
-    #[cfg(unix)]
+    reject_symlink_dir(dir).await?;
+    if let Some(parent) = dir.parent()
+        && parent.file_name().and_then(|n| n.to_str()) == Some("yali")
     {
-        reject_symlink_dir(dir).await?;
-        if let Some(parent) = dir.parent()
-            && parent.file_name().and_then(|n| n.to_str()) == Some("yali")
-        {
-            reject_symlink_dir(parent).await?;
-        }
+        reject_symlink_dir(parent).await?;
     }
-    tokio::fs::create_dir_all(dir)
+    let mut builder = tokio::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder
+        .create(dir)
         .await
         .map_err(|e| format!("Failed creating exports directory {}: {e}", dir.display()))?;
     #[cfg(unix)]
@@ -241,7 +243,6 @@ async fn prepare_private_export_dir(dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(unix)]
 async fn reject_symlink_dir(dir: &Path) -> Result<(), String> {
     if let Ok(meta) = tokio::fs::symlink_metadata(dir).await
         && meta.file_type().is_symlink()

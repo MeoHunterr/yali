@@ -58,6 +58,9 @@ pub(crate) async fn read_stderr_tail(path: &Path) -> String {
     let Ok(meta) = file.metadata().await else {
         return String::new();
     };
+    if !meta.is_file() {
+        return String::new();
+    }
     let tail_len = meta.len().min(MAX_STDERR_TAIL_BYTES as u64);
     let seek_offset = i64::try_from(tail_len).unwrap_or(MAX_STDERR_TAIL_BYTES as i64);
     if file.seek(SeekFrom::End(-seek_offset)).await.is_err() {
@@ -217,12 +220,25 @@ pub(crate) fn generate_internal_api_key() -> Result<String, CoreError> {
         kind: BackendKind::LlamaServerLocal,
         message: format!("failed to generate internal LLAMA_API_KEY: {err}"),
     })?;
-    let mut hex = String::with_capacity(64);
+    Ok(encode_lower_hex(&bytes))
+}
+
+pub(crate) fn generate_stderr_nonce() -> Result<String, CoreError> {
+    let mut bytes = [0_u8; 8];
+    fill_os_random(&mut bytes).map_err(|err| CoreError::Backend {
+        kind: BackendKind::LlamaServerLocal,
+        message: format!("failed to generate stderr log nonce: {err}"),
+    })?;
+    Ok(encode_lower_hex(&bytes))
+}
+
+fn encode_lower_hex(bytes: &[u8]) -> String {
+    let mut hex = String::with_capacity(bytes.len() * 2);
     for b in bytes {
         use std::fmt::Write as _;
         let _ = write!(&mut hex, "{b:02x}");
     }
-    Ok(hex)
+    hex
 }
 
 #[cfg(unix)]

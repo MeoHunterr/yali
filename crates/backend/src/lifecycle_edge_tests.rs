@@ -231,3 +231,140 @@ async fn dropped_unpromoted_boot_future_reaps_child_even_when_eject_on_exit_fals
     let _ = std::fs::remove_dir_all(&rt_dir);
     Ok(())
 }
+
+#[tokio::test]
+async fn shutdown_wakes_queued_lock_waiter_immediately() -> TestResult {
+    use std::time::Duration;
+
+    use yali_core::{CancellationToken, CoreError};
+
+    use crate::llama_process::{LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager};
+
+    let spec = LlamaLaunchSpec::new("/models/wake.gguf", 4096, None)?;
+    let manager = Arc::new(
+        LlamaServerManager::new(LlamaServerConfig::default())?
+            .with_lease_wait_timeout(Duration::from_secs(60)),
+    );
+    let reader = Arc::clone(&manager.state).read_owned().await;
+    let mgr_wait = Arc::clone(&manager);
+    let waiter = tokio::spawn(async move {
+        mgr_wait
+            .acquire_lease(spec, &CancellationToken::new())
+            .await
+    });
+    tokio::time::sleep(Duration::from_millis(40)).await;
+
+    let mgr_sd = Arc::clone(&manager);
+    let sd_task = tokio::spawn(async move { mgr_sd.shutdown().await });
+    let waiter_res = tokio::time::timeout(Duration::from_secs(1), waiter).await??;
+    assert!(matches!(waiter_res, Err(CoreError::Cancelled)));
+    drop(reader);
+    sd_task.await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_cancels_stalled_warm_lease_probe_immediately() -> TestResult {
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+    use yali_core::{CancellationToken, CoreError};
+
+    use crate::llama_lease::{WarmEngineLease, write_warm_lease};
+    use crate::llama_process::{LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager};
+
+    let stalled_listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let stalled_port = stalled_listener.local_addr()?.port();
+    let accept_hold = tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((sock, _)) = stalled_listener.accept().await {
+            held.push(sock);
+        }
+    });
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let rt_dir = std::env::temp_dir().join(format!("yali-rt-stall-{}-{stamp}", std::process::id()));
+    let spec = LlamaLaunchSpec::new("/models/stalled-adopt.gguf", 4096, None)?;
+    write_warm_lease(
+        rt_dir.clone(),
+        WarmEngineLease {
+            pid: std::process::id(),
+            port: stalled_port,
+            spec: spec.clone(),
+            llama_api_key: "secret-key-for-stalled-probe".to_owned(),
+            stderr_path: None,
+        },
+    )
+    .await?;
+
+    let mgr = Arc::new(
+        LlamaServerManager::new(LlamaServerConfig::default())?.with_runtime_dir(rt_dir.clone()),
+    );
+    let mgr_bg = Arc::clone(&mgr);
+    let probe_task =
+        tokio::spawn(async move { mgr_bg.acquire_lease(spec, &CancellationToken::new()).await });
+    tokio::time::sleep(Duration::from_millis(60)).await;
+
+    let started = Instant::now();
+    let mgr_sd = Arc::clone(&mgr);
+    let sd_task = tokio::spawn(async move { mgr_sd.shutdown().await });
+    let probe_res = tokio::time::timeout(Duration::from_millis(500), probe_task).await??;
+    assert!(matches!(probe_res, Err(CoreError::Cancelled)));
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "warm lease probe took {:?} to cancel on shutdown",
+        started.elapsed()
+    );
+    accept_hold.abort();
+    sd_task.await??;
+    let _ = tokio::fs::remove_dir_all(&rt_dir).await;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn stderr_log_filename_never_leaks_internal_api_key_prefix() -> TestResult {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use yali_core::CancellationToken;
+
+    use crate::llama_lease::read_warm_lease;
+    use crate::llama_process::{LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager};
+    use crate::process_test_harness::{create_dummy_gguf, ensure_mock_launcher};
+
+    let launcher = ensure_mock_launcher()?;
+    let model = create_dummy_gguf("nonce-check.gguf")?;
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let rt_dir = std::env::temp_dir().join(format!("yali-rt-nonce-{}-{stamp}", std::process::id()));
+    let manager = LlamaServerManager::new(LlamaServerConfig {
+        binary_path: launcher,
+        startup_timeout: Duration::from_secs(5),
+        health_poll_interval: Duration::from_millis(25),
+        shutdown_timeout: Duration::from_secs(2),
+        extra_args: Vec::new(),
+    })?
+    .with_runtime_dir(rt_dir.clone());
+
+    let spec = LlamaLaunchSpec::new(&model, 4096, None)?;
+    let lease = manager
+        .acquire_lease(spec, &CancellationToken::new())
+        .await?;
+    let api_key = lease.api_key.clone().ok_or("missing api_key")?;
+    let warm = read_warm_lease(rt_dir.clone())
+        .await
+        .ok_or("missing warm lease")?;
+    let stderr_name = warm
+        .stderr_path
+        .as_deref()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        .ok_or("missing stderr filename")?;
+    assert!(stderr_name.starts_with("llama-stderr-") && stderr_name.ends_with(".log"));
+    assert!(
+        !stderr_name.contains(&api_key[..8]),
+        "stderr filename {stderr_name} must not leak LLAMA_API_KEY prefix"
+    );
+
+    drop(lease);
+    manager.shutdown().await?;
+    let _ = tokio::fs::remove_dir_all(&rt_dir).await;
+    Ok(())
+}
