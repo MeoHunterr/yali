@@ -147,6 +147,8 @@ fn write_warm_lease_sync(runtime_dir: &Path, lease: &WarmEngineLease) -> io::Res
     file.write_all(&payload)?;
     file.sync_all()?;
     drop(file);
+    #[cfg(windows)]
+    let _ = std::fs::remove_file(&target);
     if let Err(err) = std::fs::rename(&tmp, &target) {
         let _ = std::fs::remove_file(&tmp);
         return Err(err);

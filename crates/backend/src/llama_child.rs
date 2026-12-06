@@ -20,7 +20,7 @@ use crate::process_env::{
 };
 
 pub(crate) enum ManagedProcess {
-    Spawned(StdMutex<Child>),
+    Spawned(Box<StdMutex<Child>>),
     Adopted { pid: u32 },
 }
 
@@ -221,7 +221,7 @@ pub(crate) async fn spawn_llama_child(
         spec,
         port,
         api_key,
-        process: ManagedProcess::Spawned(StdMutex::new(child)),
+        process: ManagedProcess::Spawned(Box::new(StdMutex::new(child))),
         stderr_path,
         runtime_dir,
         eject_on_exit,
@@ -326,12 +326,12 @@ fn configure_linux_pdeathsig(cmd: &mut Command) {
 pub(crate) async fn abort_child(instance: &mut RunningInstance, timeout: Duration) {
     match &instance.process {
         ManagedProcess::Spawned(child_lock) => {
-            let pid = lock_child(child_lock).id();
             #[cfg(unix)]
-            if let Some(pid) = pid {
+            if let Some(pid) = lock_child(child_lock).id() {
                 crate::llama_lease::signal_pid_sync(pid, libc::SIGTERM);
             }
-            let _ = pid;
+            #[cfg(not(unix))]
+            let _ = lock_child(child_lock).start_kill();
             if !wait_spawned_exit(child_lock, timeout).await {
                 let _ = lock_child(child_lock).start_kill();
                 let _ = wait_spawned_exit(child_lock, Duration::from_secs(1)).await;

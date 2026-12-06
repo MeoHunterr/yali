@@ -209,7 +209,7 @@ pub(crate) fn run_command_stdout_with_timeout(
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
-                    let _ = reader.join();
+                    // Detach reader instead of joining: a grandchild holding stdout open must not bypass the timeout.
                     return None;
                 }
                 std::thread::sleep(SUBPROCESS_POLL_INTERVAL);
@@ -217,7 +217,6 @@ pub(crate) fn run_command_stdout_with_timeout(
             Err(_) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
                 return None;
             }
         }

@@ -222,8 +222,10 @@ fn fill_os_random(buf: &mut [u8]) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
 fn fill_os_random(buf: &mut [u8]) -> std::io::Result<()> {
     const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    // SAFETY: `BCryptGenRandom` is a standard Windows CNG symbol exported by `bcrypt.dll`.
     #[link(name = "bcrypt")]
     unsafe extern "system" {
         fn BCryptGenRandom(
@@ -237,7 +239,6 @@ fn fill_os_random(buf: &mut [u8]) -> std::io::Result<()> {
         .map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidInput, "buffer too large"))?;
     // SAFETY: `buf` is a valid mutable slice of `len` bytes and `BCRYPT_USE_SYSTEM_PREFERRED_RNG`
     // explicitly permits a null `h_algorithm` handle per Microsoft CNG documentation.
-    #[allow(unsafe_code)]
     let status = unsafe {
         BCryptGenRandom(
             std::ptr::null_mut(),

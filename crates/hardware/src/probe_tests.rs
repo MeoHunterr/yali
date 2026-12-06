@@ -149,9 +149,18 @@ fn subprocess_probe_enforces_timeout_and_kills_stalled_child() {
     let start = Instant::now();
     let res = crate::probe_gpu::run_command_stdout_with_timeout(
         "sh",
-        &["-c", "sleep 10"],
+        &["-c", "exec sleep 10"],
         Duration::from_millis(120),
     );
     assert!(res.is_none());
     assert!(start.elapsed() < Duration::from_secs(2));
+
+    let grandchild_start = Instant::now();
+    let grandchild_res = crate::probe_gpu::run_command_stdout_with_timeout(
+        "sh",
+        &["-c", "sleep 2; echo late"],
+        Duration::from_millis(120),
+    );
+    assert!(grandchild_res.is_none());
+    assert!(grandchild_start.elapsed() < Duration::from_secs(1));
 }
