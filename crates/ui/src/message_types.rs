@@ -53,8 +53,9 @@ pub enum FilePickerTarget {
     ChatAttachment { allow_images: bool },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum LibraryTab {
+    #[default]
     Installed,
     Downloads,
 }

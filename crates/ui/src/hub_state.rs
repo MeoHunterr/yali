@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use iced::Task;
@@ -6,14 +7,16 @@ use yali_core::{
     AppCommand, DownloadId, DownloadJob, DownloadState, FitVerdict, HardwareProfile,
     HubModelDetails, HubModelSummary, HubSearchQuery, HubSortOrder, ModelCapability, QuantOption,
 };
+use yali_hub::{estimate_summary_q4_bytes, pick_default_quant, recommend_models_for_hardware};
 
 use crate::message::{ActiveView, CoordinatorCommand, CoordinatorEvent, LibraryTab, UiMessage};
 use crate::state::{AppState, now_unix_ms};
 
 const HUB_SEARCH_DEBOUNCE_MS: u64 = 320;
-const HUB_SEARCH_LIMIT: u32 = 30;
+const HUB_SEARCH_LIMIT: u32 = 36;
+pub const COLLAPSED_RECOMMENDATION_COUNT: usize = 3;
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct HubState {
     pub search_query: String,
     pub search_revision: u64,
@@ -21,6 +24,7 @@ pub struct HubState {
     pub fits_device_only: bool,
     pub capability_filter: Option<ModelCapability>,
     pub results: Vec<HubModelSummary>,
+    pub recommendations_expanded: bool,
     pub search_loading: bool,
     pub initial_search_requested: bool,
     pub selected_repo_id: Option<String>,
@@ -33,31 +37,6 @@ pub struct HubState {
     pub library_tab: LibraryTab,
     pub copied_repo_id: Option<String>,
     pub hf_token_configured: bool,
-}
-
-impl Default for HubState {
-    fn default() -> Self {
-        Self {
-            search_query: String::new(),
-            search_revision: 0,
-            sort_order: HubSortOrder::Trending,
-            fits_device_only: false,
-            capability_filter: None,
-            results: Vec::new(),
-            search_loading: false,
-            initial_search_requested: false,
-            selected_repo_id: None,
-            selected_details: None,
-            selected_quant_label: None,
-            readme_markdown: None,
-            details_loading: false,
-            downloads: Vec::new(),
-            download_drawer_open: false,
-            library_tab: LibraryTab::Installed,
-            copied_repo_id: None,
-            hf_token_configured: false,
-        }
-    }
 }
 
 impl HubState {
@@ -74,20 +53,62 @@ impl HubState {
     pub fn visible_results(&self, hardware: Option<&HardwareProfile>) -> Vec<&HubModelSummary> {
         self.results
             .iter()
-            .filter(|summary| {
-                if let Some(cap) = self.capability_filter
-                    && !summary.capabilities.contains(&cap)
-                {
-                    return false;
-                }
-                if self.fits_device_only
-                    && let (Some(hw), Some(bytes)) = (hardware, estimate_summary_q4_bytes(summary))
-                {
-                    return FitVerdict::evaluate(hw, bytes, None).fits_on_device();
-                }
-                true
-            })
+            .filter(|summary| self.matches_local_filters(summary, hardware))
             .collect()
+    }
+
+    pub fn grouped_browse_results(
+        &self,
+        hardware: Option<&HardwareProfile>,
+    ) -> (Vec<&HubModelSummary>, usize, Vec<&HubModelSummary>) {
+        let filtered: Vec<HubModelSummary> = self
+            .visible_results(hardware)
+            .into_iter()
+            .cloned()
+            .collect();
+        let ranked_ids: Vec<String> = recommend_models_for_hardware(&filtered, hardware)
+            .into_iter()
+            .map(|s| s.repo_id.clone())
+            .collect();
+        let total_rec = ranked_ids.len();
+        let limit = if self.recommendations_expanded {
+            total_rec
+        } else {
+            total_rec.min(COLLAPSED_RECOMMENDATION_COUNT)
+        };
+        let shown_ids: HashSet<&str> = ranked_ids.iter().take(limit).map(String::as_str).collect();
+        let recommended = ranked_ids
+            .iter()
+            .take(limit)
+            .filter_map(|id| self.results.iter().find(|s| &s.repo_id == id))
+            .collect();
+        let rest = self
+            .visible_results(hardware)
+            .into_iter()
+            .filter(|s| !shown_ids.contains(s.repo_id.as_str()))
+            .collect();
+        (recommended, total_rec, rest)
+    }
+
+    fn matches_local_filters(
+        &self,
+        summary: &HubModelSummary,
+        hardware: Option<&HardwareProfile>,
+    ) -> bool {
+        if self
+            .capability_filter
+            .is_some_and(|cap| !summary.capabilities.contains(&cap))
+        {
+            return false;
+        }
+        match (
+            self.fits_device_only,
+            hardware,
+            estimate_summary_q4_bytes(summary),
+        ) {
+            (true, Some(hw), Some(bytes)) => FitVerdict::evaluate(hw, bytes, None).fits_on_device(),
+            _ => true,
+        }
     }
 
     pub fn active_download_count(&self) -> usize {
@@ -110,15 +131,15 @@ impl HubState {
 
     pub fn selected_quant(&self) -> Option<&QuantOption> {
         let details = self.selected_details.as_ref()?;
-        if let Some(label) = self.selected_quant_label.as_deref()
-            && let Some(opt) = details
-                .quant_options
-                .iter()
-                .find(|q| q.quant_label == label)
-        {
-            return Some(opt);
-        }
-        details.quant_options.first()
+        self.selected_quant_label
+            .as_deref()
+            .and_then(|label| {
+                details
+                    .quant_options
+                    .iter()
+                    .find(|q| q.quant_label == label)
+            })
+            .or_else(|| details.quant_options.first())
     }
 }
 
@@ -192,8 +213,12 @@ impl AppState {
             UiMessage::HubClearFilters => {
                 self.hub.fits_device_only = false;
                 self.hub.capability_filter = None;
+                self.hub.recommendations_expanded = false;
                 self.hub.sort_order = HubSortOrder::Trending;
                 self.trigger_hub_search();
+            }
+            UiMessage::HubToggleRecommendationsExpanded => {
+                self.hub.recommendations_expanded = !self.hub.recommendations_expanded;
             }
             UiMessage::HubSelectModel(repo_id) => self.select_hub_model(repo_id),
             UiMessage::HubSelectQuant(label) => self.hub.selected_quant_label = Some(label),
@@ -362,35 +387,4 @@ fn upsert_local_download(downloads: &mut Vec<DownloadJob>, job: DownloadJob) {
     } else {
         downloads.insert(0, job);
     }
-}
-
-fn pick_default_quant(options: &[QuantOption]) -> Option<String> {
-    options
-        .iter()
-        .find(|q| q.quant_label == "Q4_K_M")
-        .or_else(|| {
-            options
-                .iter()
-                .find(|q| matches!(q.fit_verdict, FitVerdict::FitsInVram))
-        })
-        .or_else(|| options.first())
-        .map(|q| q.quant_label.clone())
-}
-
-fn estimate_summary_q4_bytes(summary: &HubModelSummary) -> Option<u64> {
-    let label = summary.parameter_label.as_deref()?;
-    let upper = label.trim().to_ascii_uppercase();
-    let (num_str, multiplier) = if let Some(b) = upper.strip_suffix('B') {
-        (b, 1_000_000_000.0_f64)
-    } else {
-        let m = upper.strip_suffix('M')?;
-        (m, 1_000_000.0_f64)
-    };
-    let count = if let Some((a, b)) = num_str.split_once('X') {
-        a.parse::<f64>().ok()? * b.parse::<f64>().ok()?
-    } else {
-        num_str.parse::<f64>().ok()?
-    };
-    let approx_q4_bytes = (count * multiplier * 0.6).round().max(1.0) as u64;
-    Some(approx_q4_bytes)
 }

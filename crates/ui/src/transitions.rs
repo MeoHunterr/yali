@@ -28,6 +28,7 @@ impl AppState {
         self.conversations.insert(0, conv.clone());
         self.active_conversation_id = Some(id);
         self.active_entries.clear();
+        self.layout.chat_pinned_to_bottom = true;
         self.studio.editing_message_id = None;
         self.studio.sync_inputs_from_params(&params);
         self.switch_view(ActiveView::Chat);
@@ -37,6 +38,7 @@ impl AppState {
 
     pub(crate) fn select_conversation(&mut self, id: ConversationId) {
         self.active_conversation_id = Some(id.clone());
+        self.layout.chat_pinned_to_bottom = true;
         self.switch_view(ActiveView::Chat);
         self.studio.editing_message_id = None;
         if let Some(conv) = self.conversations.iter().find(|c| c.id == id) {
@@ -84,11 +86,24 @@ impl AppState {
             self.active_entries.clear();
             return;
         };
+        let live_asst = self
+            .active_stream
+            .as_ref()
+            .filter(|s| &s.conversation_id == active_id)
+            .map(|s| (&s.assistant_message_id, s.reasoning_expanded));
         self.active_entries = conv
             .messages
             .iter()
             .cloned()
-            .map(MessageEntry::from_message)
+            .map(|msg| {
+                let mut entry = MessageEntry::from_message(msg);
+                if let Some((live_id, expanded)) = live_asst
+                    && &entry.message.id == live_id
+                {
+                    entry.reasoning_expanded = expanded;
+                }
+                entry
+            })
             .collect();
     }
 

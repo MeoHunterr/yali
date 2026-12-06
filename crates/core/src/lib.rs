@@ -1,5 +1,6 @@
 pub mod api_server;
 pub mod attachments;
+pub mod brand;
 pub mod chat;
 pub mod download;
 pub mod engine;
@@ -18,6 +19,7 @@ pub use attachments::{
     ImageAttachment, PendingAttachment, TextAttachment, format_prompt_with_attachments,
     infer_fence_language, infer_image_mime_type,
 };
+pub use brand::ModelBrand;
 pub use chat::{
     ChatMessage, Conversation, ConversationId, GenerationParams, MessageId, Role, TokenMetrics,
 };

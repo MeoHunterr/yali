@@ -1,3 +1,4 @@
+pub mod brand_icons;
 pub mod coordinator;
 mod coordinator_bootstrap;
 mod coordinator_hub;

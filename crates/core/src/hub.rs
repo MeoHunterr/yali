@@ -3,6 +3,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::brand::ModelBrand;
 use crate::error::CoreError;
 use crate::hardware::{HardwareProfile, OffloadPlan};
 
@@ -165,6 +166,10 @@ pub struct HubModelSummary {
     pub parameter_label: Option<String>,
     pub architecture: Option<String>,
     pub capabilities: Vec<ModelCapability>,
+    #[serde(default)]
+    pub is_verified: bool,
+    #[serde(default)]
+    pub brand_kind: ModelBrand,
 }
 
 impl HubModelSummary {

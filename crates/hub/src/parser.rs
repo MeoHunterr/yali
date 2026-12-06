@@ -1,6 +1,7 @@
 use serde::{Deserialize, Deserializer};
 use yali_core::{CoreError, HardwareProfile, HubModelDetails, HubModelSummary, ModelCapability};
 
+use crate::brand::{infer_model_brand, is_verified_author};
 use crate::quants::{
     RepoScoringMeta, group_quant_options, is_gguf, is_mmproj_filename, sibling_to_quant_file,
 };
@@ -174,6 +175,8 @@ pub(crate) fn parse_summary_with_fit_hint(
     let parameter_label =
         extract_param_label_from_text(repo_id).or_else(|| param_count.map(format_parameter_count));
     let capabilities = infer_capabilities(raw, architecture.as_deref());
+    let is_verified = is_verified_author(&author);
+    let brand_kind = infer_model_brand(&author, parsed_name, architecture.as_deref());
 
     let summary = HubModelSummary {
         repo_id: repo_id.to_owned(),
@@ -185,6 +188,8 @@ pub(crate) fn parse_summary_with_fit_hint(
         parameter_label,
         architecture,
         capabilities,
+        is_verified,
+        brand_kind,
     };
     summary.validate()?;
     let min_bytes_hint = estimate_min_model_bytes(raw, param_count);

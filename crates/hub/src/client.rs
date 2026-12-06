@@ -13,6 +13,7 @@ use crate::http::{
     DEFAULT_CONNECT_TIMEOUT, YALI_USER_AGENT, build_http_client, decode_json_response,
 };
 use crate::parser::{RawHfModel, parse_model_details, parse_summary_with_fit_hint};
+use crate::recommend::rank_query_results;
 
 pub const DEFAULT_HUB_BASE_URL: &str = "https://huggingface.co";
 pub const STAFF_PICK_QUERIES: &[&str] = &[
@@ -36,7 +37,7 @@ impl Default for HubClientConfig {
             base_url: DEFAULT_HUB_BASE_URL.to_owned(),
             hf_token: None,
             timeout: Duration::from_secs(30),
-            staff_pick_queries: STAFF_PICK_QUERIES.iter().map(|q| (*q).to_owned()).collect(),
+            staff_pick_queries: Vec::new(),
         }
     }
 }
@@ -64,18 +65,13 @@ impl HubClient {
             .hf_token
             .map(|t| t.trim().to_owned())
             .filter(|t| !t.is_empty());
-        let picks = if config.staff_pick_queries.is_empty() {
-            STAFF_PICK_QUERIES.iter().map(|q| (*q).to_owned()).collect()
-        } else {
-            config.staff_pick_queries
-        };
 
         Ok(Self {
             http,
             request_timeout: config.timeout,
             base_url: trimmed_url,
             hf_token: Arc::new(RwLock::new(clean_token)),
-            staff_pick_queries: picks,
+            staff_pick_queries: config.staff_pick_queries,
         })
     }
 
@@ -107,37 +103,23 @@ impl HubClient {
     ) -> Result<Vec<HubModelSummary>, CoreError> {
         query.validate()?;
         let trimmed = query.query.trim();
+        let used_staff_picks = trimmed.is_empty() && !self.staff_pick_queries.is_empty();
         let raw_items = if trimmed.is_empty() {
-            self.fetch_staff_picks(query.sort, query.limit).await?
+            if used_staff_picks {
+                self.fetch_staff_picks(query.sort, query.limit).await?
+            } else {
+                self.fetch_live_browse_feed(query.sort, query.limit).await?
+            }
         } else {
-            self.fetch_search_page(Some(trimmed), query.sort, query.limit)
+            let fetch_limit = query.limit.clamp(1, 100).max(query.limit.min(60));
+            self.fetch_search_page(Some(trimmed), query.sort, fetch_limit)
                 .await?
         };
 
-        let mut seen = HashSet::new();
-        let mut filtered = Vec::with_capacity(raw_items.len());
-        for raw in &raw_items {
-            let Ok((summary, min_bytes)) = parse_summary_with_fit_hint(raw) else {
-                continue;
-            };
-            if !seen.insert(summary.repo_id.clone()) {
-                continue;
-            }
-            if let Some(required_cap) = query.capability
-                && !summary.capabilities.contains(&required_cap)
-            {
-                continue;
-            }
-            if query.fits_device_only
-                && let (Some(hw), Some(bytes)) = (hardware, min_bytes)
-                && !FitVerdict::evaluate(hw, bytes, None).fits_on_device()
-            {
-                continue;
-            }
-            filtered.push(summary);
-        }
-
-        if trimmed.is_empty() {
+        let mut filtered = filter_raw_summaries(&raw_items, query, hardware);
+        if !trimmed.is_empty() {
+            rank_query_results(&mut filtered, trimmed);
+        } else if used_staff_picks || query.sort != HubSortOrder::Trending {
             sort_summaries(&mut filtered, query.sort);
         }
         filtered.truncate(usize::try_from(query.limit).unwrap_or(usize::MAX));
@@ -172,8 +154,7 @@ impl HubClient {
             self.get_optional_text(&readme_url)
         );
         let raw_model = meta_res?;
-        let raw_readme = readme_res;
-        parse_model_details(raw_model, raw_readme.as_deref(), hardware)
+        parse_model_details(raw_model, readme_res.as_deref(), hardware)
     }
 
     pub fn resolve_download_url(&self, repo_id: &str, filename: &str) -> Result<String, CoreError> {
@@ -202,6 +183,43 @@ impl HubClient {
             builder.header(AUTHORIZATION, format!("Bearer {token}"))
         } else {
             builder
+        }
+    }
+
+    async fn fetch_live_browse_feed(
+        &self,
+        sort: HubSortOrder,
+        limit: u32,
+    ) -> Result<Vec<RawHfModel>, CoreError> {
+        let primary_limit = limit.clamp(16, 48);
+        let secondary_limit = (limit / 2).clamp(8, 24);
+        match sort {
+            HubSortOrder::Trending => {
+                let (trending_res, recent_res, downloads_res) = tokio::join!(
+                    self.fetch_search_page(None, HubSortOrder::Trending, primary_limit),
+                    self.fetch_search_page(None, HubSortOrder::RecentlyUpdated, secondary_limit),
+                    self.fetch_search_page(None, HubSortOrder::MostDownloads, secondary_limit),
+                );
+                let mut combined = trending_res?;
+                if let Ok(mut recent) = recent_res {
+                    combined.append(&mut recent);
+                }
+                if let Ok(mut popular) = downloads_res {
+                    combined.append(&mut popular);
+                }
+                Ok(combined)
+            }
+            other => {
+                let (primary_res, trending_res) = tokio::join!(
+                    self.fetch_search_page(None, other, primary_limit),
+                    self.fetch_search_page(None, HubSortOrder::Trending, secondary_limit),
+                );
+                let mut combined = primary_res?;
+                if let Ok(mut trending) = trending_res {
+                    combined.append(&mut trending);
+                }
+                Ok(combined)
+            }
         }
     }
 
@@ -262,6 +280,36 @@ impl HubClient {
         }
         resp.text().await.ok()
     }
+}
+
+fn filter_raw_summaries(
+    raw_items: &[RawHfModel],
+    query: &HubSearchQuery,
+    hardware: Option<&HardwareProfile>,
+) -> Vec<HubModelSummary> {
+    let mut seen = HashSet::new();
+    let mut filtered = Vec::with_capacity(raw_items.len());
+    for raw in raw_items {
+        let Ok((summary, min_bytes)) = parse_summary_with_fit_hint(raw) else {
+            continue;
+        };
+        if !seen.insert(summary.repo_id.clone()) {
+            continue;
+        }
+        if let Some(required_cap) = query.capability
+            && !summary.capabilities.contains(&required_cap)
+        {
+            continue;
+        }
+        if query.fits_device_only
+            && let (Some(hw), Some(bytes)) = (hardware, min_bytes)
+            && !FitVerdict::evaluate(hw, bytes, None).fits_on_device()
+        {
+            continue;
+        }
+        filtered.push(summary);
+    }
+    filtered
 }
 
 fn sort_summaries(items: &mut [HubModelSummary], sort: HubSortOrder) {

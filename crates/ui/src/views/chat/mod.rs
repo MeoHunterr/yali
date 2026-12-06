@@ -16,6 +16,7 @@ use crate::views::chat::cards::{StudioMarkdownViewer, render_entry};
 use crate::views::engine_card;
 use crate::views::widgets::{Tone, icon_label_button, wrapped};
 
+pub const CHAT_FEED_SCROLL_ID: &str = "chat-feed";
 pub(crate) const FEED_MAX_WIDTH: f32 = 780.0;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
@@ -79,9 +80,16 @@ fn feed(state: &AppState) -> Element<'_, UiMessage> {
         .center_x(Fill)
         .padding([theme::SPACE_XL, theme::SPACE_XL]),
     )
+    .id(CHAT_FEED_SCROLL_ID)
+    .on_scroll(|viewport| {
+        let max_y = (viewport.content_bounds().height - viewport.bounds().height).max(0.0);
+        let dist_from_bottom = (max_y - viewport.absolute_offset().y).max(0.0);
+        UiMessage::ChatFeedScrolled {
+            pinned_to_bottom: max_y <= 1.0 || dist_from_bottom <= 36.0,
+        }
+    })
     .width(Fill)
     .height(Fill)
-    .anchor_bottom()
     .style(theme::studio_scrollable)
     .into()
 }

@@ -8,7 +8,7 @@ use crate::icons::{Icon, icon};
 use crate::message::UiMessage;
 use crate::state::{AppState, MessageEntry};
 use crate::theme;
-use crate::views::widgets::{Tone, icon_button, icon_tag, text_button, with_tooltip};
+use crate::views::widgets::{Tone, icon_button, icon_tag, text_button, with_tooltip, wrapped};
 
 const ACTION_STRIP_HEIGHT: f32 = 28.0;
 
@@ -202,8 +202,57 @@ fn render_assistant_message<'a>(
         .as_ref()
         .filter(|s| s.assistant_message_id == entry.message.id);
     let is_live = live_stream.is_some();
+    let header = assistant_header(entry, live_stream);
 
+    let live_reasoning = live_stream
+        .map(|s| s.live_reasoning.as_str())
+        .filter(|r| !r.is_empty())
+        .or_else(|| {
+            entry
+                .message
+                .reasoning_content
+                .as_deref()
+                .filter(|r| !r.is_empty())
+        });
+    let live_text = live_stream.map_or(entry.message.content.as_str(), |s| s.live_content.as_str());
+    let reasoning_expanded = live_stream.map_or(entry.reasoning_expanded, |s| s.reasoning_expanded);
+
+    let mut items = column![header].spacing(theme::SPACE_SM).width(Fill);
+    if let Some(reasoning) = live_reasoning {
+        items = items.push(render_reasoning_block(
+            &entry.message.id,
+            reasoning,
+            reasoning_expanded,
+            is_live && live_text.is_empty(),
+        ));
+    }
+    if live_text.is_empty() && is_live {
+        items = items.push(text("Generating…").size(13.5).color(theme::p().text_muted));
+    } else if !entry.markdown.items().is_empty() {
+        items = items.push(markdown::view_with(
+            entry.markdown.items(),
+            md_settings,
+            viewer,
+        ));
+    } else if !live_text.is_empty() {
+        items = items.push(wrapped(live_text).size(14.5).color(theme::p().text));
+    }
+
+    if is_live {
+        return items.into();
+    }
+    with_hover_actions(items.into(), assistant_actions(state, entry), false)
+}
+
+fn assistant_header<'a>(
+    entry: &'a MessageEntry,
+    live_stream: Option<&'a crate::state::ActiveStream>,
+) -> Element<'a, UiMessage> {
     let metrics = match live_stream {
+        Some(s) if s.delta_chunks > 0 => Some((
+            format!("{:.1} tok/s · {} tok", s.live_tps, s.delta_chunks),
+            theme::p().accent,
+        )),
         Some(s) => Some((format!("{:.1} tok/s", s.live_tps), theme::p().accent)),
         None => entry.message.metrics.as_ref().map(|m| {
             (
@@ -224,30 +273,7 @@ fn render_assistant_message<'a>(
     if let Some((label, tint)) = metrics {
         header = header.push(text(label).size(11).font(Font::MONOSPACE).color(tint));
     }
-
-    let mut items = column![header].spacing(theme::SPACE_SM).width(Fill);
-    if let Some(reasoning) = entry
-        .message
-        .reasoning_content
-        .as_deref()
-        .filter(|r| !r.is_empty())
-    {
-        items = items.push(render_reasoning_block(entry, reasoning, is_live));
-    }
-    if entry.message.content.is_empty() && is_live {
-        items = items.push(text("Generating…").size(13.5).color(theme::p().text_muted));
-    } else if !entry.markdown.items().is_empty() {
-        items = items.push(markdown::view_with(
-            entry.markdown.items(),
-            md_settings,
-            viewer,
-        ));
-    }
-
-    if is_live {
-        return items.into();
-    }
-    with_hover_actions(items.into(), assistant_actions(state, entry), false)
+    header.into()
 }
 
 fn assistant_actions<'a>(state: &AppState, entry: &'a MessageEntry) -> Element<'a, UiMessage> {
@@ -270,16 +296,17 @@ fn assistant_actions<'a>(state: &AppState, entry: &'a MessageEntry) -> Element<'
 }
 
 fn render_reasoning_block<'a>(
-    entry: &'a MessageEntry,
+    message_id: &yali_core::MessageId,
     reasoning: &'a str,
-    is_live: bool,
+    expanded: bool,
+    actively_thinking: bool,
 ) -> Element<'a, UiMessage> {
-    let chevron = if entry.reasoning_expanded {
+    let chevron = if expanded {
         Icon::ChevronDown
     } else {
         Icon::ChevronRight
     };
-    let status = if is_live && entry.message.content.is_empty() {
+    let status = if actively_thinking {
         "Thinking…"
     } else {
         "Thought process"
@@ -294,16 +321,16 @@ fn render_reasoning_block<'a>(
     )
     .padding([4, 8])
     .style(theme::ghost_button)
-    .on_press(UiMessage::ToggleReasoning(entry.message.id.clone()));
+    .on_press(UiMessage::ToggleReasoning(message_id.clone()));
     let toggle = with_tooltip(toggle, "Show / hide reasoning", tooltip::Position::Right);
 
-    if !entry.reasoning_expanded {
+    if !expanded {
         return toggle;
     }
     column![
         toggle,
         container(
-            text(reasoning)
+            wrapped(reasoning)
                 .size(12.5)
                 .font(Font::MONOSPACE)
                 .color(theme::p().text_secondary),

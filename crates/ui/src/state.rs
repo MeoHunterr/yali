@@ -48,6 +48,9 @@ pub struct ActiveStream {
     pub first_token_at: Option<Instant>,
     pub delta_chunks: u32,
     pub live_tps: f64,
+    pub live_content: String,
+    pub live_reasoning: String,
+    pub reasoning_expanded: bool,
 }
 
 impl ActiveStream {
@@ -64,6 +67,9 @@ impl ActiveStream {
             first_token_at: None,
             delta_chunks: 0,
             live_tps: 0.0,
+            live_content: String::new(),
+            live_reasoning: String::new(),
+            reasoning_expanded: true,
         }
     }
 }
@@ -270,9 +276,11 @@ impl AppState {
                 Task::none()
             }
             UiMessage::SubmitPrompt => {
+                self.layout.chat_pinned_to_bottom = true;
                 self.submit_prompt();
-                Task::none()
+                self.snap_chat_to_bottom()
             }
+            UiMessage::Stream(ev) => self.handle_stream_event_task(ev),
             UiMessage::CancelStream => {
                 self.cancel_active_stream();
                 Task::none()
@@ -307,6 +315,13 @@ impl AppState {
             }
             UiMessage::DismissBanner => self.clear_toast(),
             UiMessage::ToggleReasoning(msg_id) => {
+                if let Some(stream) = self
+                    .active_stream
+                    .as_mut()
+                    .filter(|s| s.assistant_message_id == msg_id)
+                {
+                    stream.reasoning_expanded = !stream.reasoning_expanded;
+                }
                 if let Some(entry) = self
                     .active_entries
                     .iter_mut()
@@ -325,7 +340,6 @@ impl AppState {
                 self.apply_loaded_theme_mode(mode);
             }
             UiMessage::Coordinator(ev) => self.handle_coordinator_event(ev),
-            UiMessage::Stream(ev) => self.handle_stream_event(ev),
             other => {
                 if !self.handle_layout_message(other.clone())
                     && !self.handle_model_ui_message(other.clone())

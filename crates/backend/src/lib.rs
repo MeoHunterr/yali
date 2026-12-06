@@ -7,6 +7,7 @@ pub mod llama_process;
 mod process_env;
 pub mod provider;
 pub mod sse;
+mod think;
 mod wire;
 mod wire_payload;
 

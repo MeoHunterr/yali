@@ -86,6 +86,7 @@ impl LocalApiServer {
         })?;
         let http = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(15))
+            .tcp_nodelay(true)
             .build()
             .map_err(|err| CoreError::Backend {
                 kind: BackendKind::LlamaServerLocal,

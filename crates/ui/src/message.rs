@@ -184,6 +184,9 @@ pub enum UiMessage {
     ToggleInspector,
     ToggleModelSwitcher,
     CloseModelSwitcher,
+    ChatFeedScrolled {
+        pinned_to_bottom: bool,
+    },
     EjectModel,
     ReloadLastModel,
     EscapePressed,
@@ -240,6 +243,7 @@ pub enum UiMessage {
     HubCapabilityToggled(ModelCapability),
     HubSortChanged(HubSortOption),
     HubClearFilters,
+    HubToggleRecommendationsExpanded,
     HubSelectModel(String),
     HubSelectQuant(String),
     HubCopyRepoId(String),

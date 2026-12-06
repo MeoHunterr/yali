@@ -1,16 +1,55 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use futures::SinkExt;
+use futures::channel::mpsc as futures_mpsc;
+use tokio::sync::mpsc;
 use yali_backend::{
-    BackendConfig, EndpointConfig, LlamaServerConfig, UnifiedInferenceProvider,
+    BackendConfig, EndpointConfig, LlamaServerConfig, MpscEventSink, UnifiedInferenceProvider,
     resolve_llama_server_binary,
 };
 use yali_core::{BackendKind, CoreError, HardwareProfile, ModelDescriptor, OffloadPlan};
 use yali_hardware::plan_offload;
 use yali_storage::SqliteRepository;
 
-use crate::coordinator::{OFFLOAD_KEY, SETTINGS_KEY};
-use crate::message::StudioSettings;
+use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
+use crate::message::{CoordinatorEvent, StudioSettings, UiMessage};
+
+pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMessage>) {
+    let (cmd_tx, mut cmd_rx) = mpsc::channel(256);
+    let _ = output
+        .send(UiMessage::Coordinator(CoordinatorEvent::Ready(cmd_tx)))
+        .await;
+
+    let (stream_tx, mut stream_rx) = mpsc::channel(512);
+    let (hub_tx, mut hub_rx) = mpsc::channel(256);
+    let sink: Arc<MpscEventSink> = Arc::new(MpscEventSink::new(stream_tx));
+
+    let mut worker = match CoordinatorWorker::bootstrap(sink, hub_tx).await {
+        Ok((worker, snapshot)) => {
+            let _ = output
+                .send(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
+                    Box::new(snapshot),
+                )))
+                .await;
+            let mode = worker.repo.load_theme_mode().await.unwrap_or_default();
+            let loaded = CoordinatorEvent::ThemeModeLoaded(mode);
+            let _ = output.send(UiMessage::Coordinator(loaded)).await;
+            worker
+        }
+        Err(err) => {
+            let _ = output
+                .send(UiMessage::Coordinator(CoordinatorEvent::Error(err)))
+                .await;
+            return;
+        }
+    };
+
+    worker
+        .run_loop(&mut cmd_rx, &mut stream_rx, &mut hub_rx, &mut output)
+        .await;
+}
 
 pub(crate) async fn load_bootstrap_repo_data(
     repo: &SqliteRepository,

@@ -1,3 +1,5 @@
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Instant;
 
 use futures::SinkExt;
@@ -6,9 +8,46 @@ use tokio::sync::mpsc;
 use yali_core::{ChatMessage, ConversationId, MessageId, Role, StreamEvent, TokenMetrics};
 
 use crate::coordinator::CoordinatorWorker;
+use crate::coordinator_bootstrap::run_coordinator_task;
 use crate::message::UiMessage;
 
-const MAX_COALESCED_DELTAS: usize = 64;
+const MAX_COALESCED_DELTAS: usize = 8;
+
+pub(crate) struct SubscriptionStream {
+    rx: futures_mpsc::Receiver<UiMessage>,
+    pending_tx: Option<futures_mpsc::Sender<UiMessage>>,
+    worker_task: Option<tokio::task::JoinHandle<()>>,
+}
+
+impl SubscriptionStream {
+    pub(crate) fn new(capacity: usize) -> Self {
+        let (tx, rx) = futures_mpsc::channel(capacity);
+        Self {
+            rx,
+            pending_tx: Some(tx),
+            worker_task: None,
+        }
+    }
+}
+
+impl Drop for SubscriptionStream {
+    fn drop(&mut self) {
+        if let Some(task) = self.worker_task.take() {
+            task.abort();
+        }
+    }
+}
+
+impl futures::Stream for SubscriptionStream {
+    type Item = UiMessage;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        if let Some(output) = self.pending_tx.take() {
+            self.worker_task = Some(tokio::spawn(run_coordinator_task(output)));
+        }
+        Pin::new(&mut self.rx).poll_next(cx)
+    }
+}
 
 pub(crate) struct InFlightTurn {
     conversation_id: ConversationId,
@@ -97,8 +136,8 @@ impl CoordinatorWorker {
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) {
         let mut pending = first;
-        // Drain queued chunks in a bounded batch so high-throughput streams merge adjacent text
-        // deltas without starving incoming cancellation or UI commands.
+        // Drain only already-queued chunks in a small batch so live tokens render per frame
+        // without starving cancellation or UI events.
         for _ in 0..MAX_COALESCED_DELTAS {
             let Ok(next) = rx.try_recv() else {
                 break;

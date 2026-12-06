@@ -251,6 +251,14 @@ impl CoordinatorWorker {
         request: InferenceRequest,
         sync_messages: bool,
     ) -> Result<(), String> {
+        let cancel = CancellationToken::new();
+        self.active_cancels
+            .insert(request.request_id, cancel.clone());
+        let provider = Arc::clone(&self.provider);
+        let sink: Arc<dyn EventSink> = Arc::clone(&self.stream_sink) as Arc<dyn EventSink>;
+        tokio::spawn(async move {
+            let _ = provider.stream_chat(request, sink, cancel).await;
+        });
         if sync_messages {
             self.repo
                 .sync_conversation_messages(&conversation)
@@ -262,14 +270,6 @@ impl CoordinatorWorker {
                 .await
                 .map_err(|e| e.to_string())?;
         }
-        let cancel = CancellationToken::new();
-        self.active_cancels
-            .insert(request.request_id, cancel.clone());
-        let provider = Arc::clone(&self.provider);
-        let sink: Arc<dyn EventSink> = Arc::clone(&self.stream_sink) as Arc<dyn EventSink>;
-        tokio::spawn(async move {
-            let _ = provider.stream_chat(request, sink, cancel).await;
-        });
         Ok(())
     }
 }

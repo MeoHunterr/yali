@@ -4,8 +4,8 @@ use std::path::PathBuf;
 use tokio::sync::mpsc;
 use yali_core::{
     AppCommand, BackendKind, DownloadId, DownloadJob, DownloadState, FitVerdict, GpuDevice,
-    GpuVendor, HardwareProfile, HubModelDetails, HubModelSummary, HubSortOrder, ModelCapability,
-    ModelDescriptor, QuantFile, QuantOption,
+    GpuVendor, HardwareProfile, HubModelDetails, HubModelSummary, HubSortOrder, ModelBrand,
+    ModelCapability, ModelDescriptor, QuantFile, QuantOption,
 };
 
 use crate::message::{
@@ -63,6 +63,8 @@ fn sample_summaries() -> Vec<HubModelSummary> {
             parameter_label: Some("7B".to_owned()),
             architecture: Some("qwen2".to_owned()),
             capabilities: vec![ModelCapability::Coding, ModelCapability::ToolUse],
+            is_verified: true,
+            brand_kind: ModelBrand::Bartowski,
         },
         HubModelSummary {
             repo_id: "unsloth/DeepSeek-R1-70B-GGUF".to_owned(),
@@ -74,6 +76,8 @@ fn sample_summaries() -> Vec<HubModelSummary> {
             parameter_label: Some("70B".to_owned()),
             architecture: Some("llama".to_owned()),
             capabilities: vec![ModelCapability::Reasoning],
+            is_verified: true,
+            brand_kind: ModelBrand::Unsloth,
         },
     ]
 }
@@ -304,5 +308,58 @@ fn hub_settings_dispatches_token_and_default_models_dir() -> anyhow::Result<()> 
     }));
     assert!(state.hub.hf_token_configured);
     assert_eq!(state.settings.default_models_dir, "/data/yali/models");
+    Ok(())
+}
+
+#[test]
+fn grouped_browse_recommendations_expand_and_collapse_cleanly() -> anyhow::Result<()> {
+    let (mut state, _rx) = booted_hub_state();
+    let models = ["3B", "4B", "7B", "8B", "12B"]
+        .into_iter()
+        .enumerate()
+        .map(|(i, p)| HubModelSummary {
+            repo_id: format!("bartowski/Model-{i}-{p}-GGUF"),
+            author: "bartowski".to_owned(),
+            display_name: format!("Model-{i}-{p}-GGUF"),
+            downloads: 50_000 + (i as u64) * 1_000,
+            likes: 200,
+            updated_at: Some("2026-12-04T00:00:00Z".to_owned()),
+            parameter_label: Some(p.to_owned()),
+            architecture: Some("qwen2".to_owned()),
+            capabilities: vec![ModelCapability::Coding],
+            is_verified: true,
+            brand_kind: ModelBrand::Bartowski,
+        })
+        .chain([HubModelSummary {
+            repo_id: "alice/Community-7B-GGUF".to_owned(),
+            author: "alice".to_owned(),
+            display_name: "Community-7B-GGUF".to_owned(),
+            downloads: 5_000,
+            likes: 12,
+            updated_at: None,
+            parameter_label: Some("7B".to_owned()),
+            architecture: None,
+            capabilities: Vec::new(),
+            is_verified: false,
+            brand_kind: ModelBrand::Community,
+        }])
+        .collect();
+
+    let query = state.hub.current_query();
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::HubSearchResults {
+        query,
+        results: models,
+    }));
+
+    let (collapsed, total_rec, rest) = state.hub.grouped_browse_results(state.hardware.as_ref());
+    assert_eq!(collapsed.len(), 3);
+    assert_eq!(total_rec, 5);
+    assert_eq!(rest.len(), 3);
+
+    let _ = state.update(UiMessage::HubToggleRecommendationsExpanded);
+    let (expanded, _, rest_after) = state.hub.grouped_browse_results(state.hardware.as_ref());
+    assert_eq!(expanded.len(), 5);
+    assert_eq!(rest_after.len(), 1);
+    assert_eq!(rest_after[0].repo_id, "alice/Community-7B-GGUF");
     Ok(())
 }

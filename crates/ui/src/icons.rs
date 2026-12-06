@@ -3,6 +3,8 @@ use std::sync::LazyLock;
 use iced::widget::{Svg, svg};
 use iced::{Color, Theme};
 
+pub use crate::brand_icons::{brand_badge, verified_badge};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Chat,

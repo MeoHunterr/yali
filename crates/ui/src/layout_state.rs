@@ -10,6 +10,7 @@ pub struct LayoutState {
     pub inspector_open: bool,
     pub model_switcher_open: bool,
     pub ejected_model_id: Option<String>,
+    pub chat_pinned_to_bottom: bool,
 }
 
 impl Default for LayoutState {
@@ -19,6 +20,7 @@ impl Default for LayoutState {
             inspector_open: false,
             model_switcher_open: false,
             ejected_model_id: None,
+            chat_pinned_to_bottom: true,
         }
     }
 }
@@ -85,6 +87,9 @@ impl AppState {
             UiMessage::SetThemeMode(mode) => self.change_theme_mode(mode),
             UiMessage::ToggleModelSwitcher => self.toggle_model_switcher(),
             UiMessage::CloseModelSwitcher => self.layout.model_switcher_open = false,
+            UiMessage::ChatFeedScrolled { pinned_to_bottom } => {
+                self.layout.chat_pinned_to_bottom = pinned_to_bottom;
+            }
             UiMessage::EjectModel => self.eject_active_model(),
             UiMessage::ReloadLastModel => {
                 if let Some(id) = self.reloadable_model().map(|m| m.id.clone()) {

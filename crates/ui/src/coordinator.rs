@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
-use iced::{Subscription, stream};
+use iced::Subscription;
 use tokio::sync::mpsc;
 use yali_backend::{MpscEventSink, UnifiedInferenceProvider};
 use yali_core::{
@@ -19,7 +19,7 @@ use crate::coordinator_bootstrap::{
 };
 use crate::coordinator_hub::{init_hub_services, spawn_download_event_bridge};
 use crate::coordinator_server::{ServerRuntime, init_server_runtime};
-use crate::coordinator_turns::InFlightTurn;
+use crate::coordinator_turns::{InFlightTurn, SubscriptionStream};
 use crate::message::{
     BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, StudioSettings, UiMessage,
 };
@@ -69,40 +69,7 @@ pub fn subscription() -> Subscription<UiMessage> {
 }
 
 fn connect() -> impl futures::Stream<Item = UiMessage> {
-    stream::channel(256, async |mut output| {
-        let (cmd_tx, mut cmd_rx) = mpsc::channel(256);
-        let _ = output
-            .send(UiMessage::Coordinator(CoordinatorEvent::Ready(cmd_tx)))
-            .await;
-
-        let (stream_tx, mut stream_rx) = mpsc::channel(512);
-        let (hub_tx, mut hub_rx) = mpsc::channel(256);
-        let sink: Arc<MpscEventSink> = Arc::new(MpscEventSink::new(stream_tx));
-
-        let mut worker = match CoordinatorWorker::bootstrap(sink, hub_tx).await {
-            Ok((worker, snapshot)) => {
-                let _ = output
-                    .send(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
-                        Box::new(snapshot),
-                    )))
-                    .await;
-                let mode = worker.repo.load_theme_mode().await.unwrap_or_default();
-                let loaded = CoordinatorEvent::ThemeModeLoaded(mode);
-                let _ = output.send(UiMessage::Coordinator(loaded)).await;
-                worker
-            }
-            Err(err) => {
-                let _ = output
-                    .send(UiMessage::Coordinator(CoordinatorEvent::Error(err)))
-                    .await;
-                return;
-            }
-        };
-
-        worker
-            .run_loop(&mut cmd_rx, &mut stream_rx, &mut hub_rx, &mut output)
-            .await;
-    })
+    SubscriptionStream::new(512)
 }
 
 pub(crate) struct CoordinatorWorker {
@@ -133,7 +100,7 @@ impl Drop for CoordinatorWorker {
 }
 
 impl CoordinatorWorker {
-    async fn bootstrap(
+    pub(crate) async fn bootstrap(
         sink: Arc<MpscEventSink>,
         hub_events_tx: mpsc::Sender<CoordinatorEvent>,
     ) -> Result<(Self, BootstrapSnapshot), String> {
@@ -236,7 +203,7 @@ impl CoordinatorWorker {
         })
     }
 
-    async fn run_loop(
+    pub(crate) async fn run_loop(
         &mut self,
         cmd_rx: &mut mpsc::Receiver<CoordinatorCommand>,
         stream_rx: &mut mpsc::Receiver<StreamEvent>,

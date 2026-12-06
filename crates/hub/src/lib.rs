@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+pub mod brand;
 pub mod client;
 pub mod downloader;
 mod engine_archive;
@@ -9,9 +10,11 @@ pub mod error;
 mod http;
 pub mod parser;
 pub mod quants;
+pub mod recommend;
 mod transfer;
 pub mod verify;
 
+pub use brand::{VERIFIED_AUTHORS, infer_model_brand, is_verified_author};
 pub use client::{DEFAULT_HUB_BASE_URL, HubClient, HubClientConfig, STAFF_PICK_QUERIES};
 pub use downloader::{
     DEFAULT_PROGRESS_INTERVAL, DownloadEvent, DownloadManager, DownloadManagerConfig,
@@ -26,6 +29,10 @@ pub use error::HubError;
 pub use http::YALI_USER_AGENT;
 pub use parser::strip_yaml_frontmatter;
 pub use quants::{extract_quant_label, parse_shard_filename};
+pub use recommend::{
+    MAX_HARDWARE_RECOMMENDATIONS, estimate_summary_q4_bytes, parse_parameter_billions,
+    pick_default_quant, rank_query_results, recommend_models_for_hardware,
+};
 
 #[cfg(test)]
 mod client_schema_tests;
@@ -43,3 +50,5 @@ mod engine_release_tests;
 mod mock_server;
 #[cfg(test)]
 mod mock_storage;
+#[cfg(test)]
+mod recommend_tests;

@@ -285,6 +285,7 @@ impl AppState {
         let request_id = RequestId::new(self.allocate_request_seq());
         let offload_plan = self.offload_plans.get(&model.id).copied();
         self.clear_toast();
+        self.layout.chat_pinned_to_bottom = true;
         self.active_stream = Some(ActiveStream::new(request_id, conv_id, asst_id));
         self.dispatch(CoordinatorCommand::StartChatStream {
             conversation: Box::new(conv_for_storage),

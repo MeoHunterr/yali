@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
@@ -289,5 +290,85 @@ async fn surfaces_http_4xx_and_5xx_error_bodies() -> TestResult {
         drain_events(&mut rx_503).await.as_slice(),
         [StreamEvent::Failed { .. }]
     ));
+    Ok(())
+}
+
+async fn spawn_gated_sse_server(
+    release_server: Arc<tokio::sync::Notify>,
+) -> Result<(String, tokio::task::JoinHandle<std::io::Result<()>>), std::io::Error> {
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::TcpListener;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
+    let port = listener.local_addr()?.port();
+    let task = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await?;
+        let _ = socket.set_nodelay(true);
+        let req = crate::mock_server::read_http_request(&mut socket).await?;
+        assert!(req.body.contains("\"stream\":true"));
+        assert_eq!(req.header("accept-encoding"), Some("identity"));
+
+        let frames: [&[u8]; 3] = [
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"<think>\\nplan\"}}]}\n",
+            b"data: {\"choices\":[{\"delta\":{\"content\":\"</think>\\nFirst\"}}]}\n",
+            b"data: {\"choices\":[{\"delta\":{\"content\":\" token\"}}]}\n",
+        ];
+        for frame in frames {
+            socket.write_all(frame).await?;
+            socket.flush().await?;
+            release_server.notified().await;
+        }
+        socket
+            .write_all(
+                b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\ndata: [DONE]\n",
+            )
+            .await?;
+        socket.flush().await
+    });
+    Ok((format!("http://127.0.0.1:{port}"), task))
+}
+
+#[tokio::test]
+async fn flushes_single_newline_sse_and_think_tags_before_stream_completes() -> TestResult {
+    let release_next = Arc::new(tokio::sync::Notify::new());
+    let (base_url, server_task) = spawn_gated_sse_server(Arc::clone(&release_next)).await?;
+    let client = HttpStreamClient::new()?;
+    let endpoint = EndpointConfig::new(&base_url);
+    let request = build_request(BackendKind::LlamaServerLocal, "qwen3-8b", &base_url)?;
+    let (tx, mut rx) = mpsc::channel(16);
+    let stream_task = tokio::spawn(async move {
+        client
+            .stream_chat_mpsc(
+                BackendKind::LlamaServerLocal,
+                &endpoint,
+                request,
+                tx,
+                CancellationToken::new(),
+            )
+            .await
+    });
+
+    let ev1 = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await?;
+    assert!(matches!(ev1, Some(StreamEvent::ReasoningDelta { delta, .. }) if delta == "plan"));
+    assert!(!stream_task.is_finished());
+
+    release_next.notify_one();
+    let ev2 = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await?;
+    assert!(matches!(ev2, Some(StreamEvent::TokenDelta { delta, .. }) if delta == "First"));
+    assert!(!stream_task.is_finished());
+
+    release_next.notify_one();
+    let ev3 = tokio::time::timeout(Duration::from_secs(2), rx.recv()).await?;
+    assert!(matches!(ev3, Some(StreamEvent::TokenDelta { delta, .. }) if delta == " token"));
+    assert!(!stream_task.is_finished());
+
+    release_next.notify_one();
+    let rest = drain_events(&mut rx).await;
+    assert!(
+        rest.iter()
+            .any(|e| matches!(e, StreamEvent::Completed { .. }))
+    );
+    stream_task.await??;
+    server_task.await??;
     Ok(())
 }

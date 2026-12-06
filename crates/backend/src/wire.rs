@@ -164,6 +164,19 @@ impl StreamTimingTracker {
         now: Instant,
     ) -> UsageStats {
         self.emitted_usage = true;
+        self.compute_stats(prompt_tokens, completion_tokens, now)
+    }
+
+    pub(crate) fn build_live_stats(&self, now: Instant) -> UsageStats {
+        self.compute_stats(0, self.observed_deltas, now)
+    }
+
+    fn compute_stats(
+        &self,
+        prompt_tokens: u32,
+        completion_tokens: u32,
+        now: Instant,
+    ) -> UsageStats {
         let total_elapsed = now.saturating_duration_since(self.started_at);
         let elapsed_ms = u64::try_from(total_elapsed.as_millis()).unwrap_or(u64::MAX);
 

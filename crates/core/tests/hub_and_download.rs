@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use yali_core::{
     CoreError, DownloadId, DownloadJob, DownloadState, FitVerdict, GpuDevice, GpuVendor,
-    HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery, HubSortOrder,
+    HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery, HubSortOrder, ModelBrand,
     ModelCapability, QuantFile, QuantOption,
 };
 
@@ -59,6 +59,8 @@ fn hub_model_details_roundtrip_and_reject_traversal() -> Result<(), Box<dyn Erro
             parameter_label: Some("7B".to_owned()),
             architecture: Some("qwen2".to_owned()),
             capabilities: vec![ModelCapability::Coding, ModelCapability::ToolUse],
+            is_verified: true,
+            brand_kind: ModelBrand::Qwen,
         },
         context_length: Some(32768),
         quant_options: vec![option],

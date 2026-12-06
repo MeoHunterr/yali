@@ -1,11 +1,37 @@
 use std::time::Instant;
 
+use iced::Task;
+use iced::widget::{markdown, operation};
 use yali_core::{ConversationId, MessageId, RequestId, StreamEvent, TokenMetrics};
 
-use crate::message::CoordinatorCommand;
+use crate::message::{ActiveView, CoordinatorCommand, UiMessage};
 use crate::state::{ActiveStream, AppState, now_unix_ms};
+use crate::views::chat::CHAT_FEED_SCROLL_ID;
 
 impl AppState {
+    pub(crate) fn snap_chat_to_bottom(&self) -> Task<UiMessage> {
+        if self.active_view == ActiveView::Chat && self.layout.chat_pinned_to_bottom {
+            operation::snap_to_end(CHAT_FEED_SCROLL_ID)
+        } else {
+            Task::none()
+        }
+    }
+
+    pub(crate) fn handle_stream_event_task(&mut self, event: StreamEvent) -> Task<UiMessage> {
+        let should_scroll = matches!(
+            event,
+            StreamEvent::TokenDelta { .. }
+                | StreamEvent::ReasoningDelta { .. }
+                | StreamEvent::Completed { .. }
+        );
+        self.handle_stream_event(event);
+        if should_scroll {
+            self.snap_chat_to_bottom()
+        } else {
+            Task::none()
+        }
+    }
+
     pub(crate) fn handle_stream_event(&mut self, event: StreamEvent) {
         match event {
             StreamEvent::TokenDelta { request_id, delta } => {
@@ -61,7 +87,7 @@ impl AppState {
         if delta.is_empty() {
             return;
         }
-        let Some((conv_id, msg_id)) = self.record_stream_activity(request_id) else {
+        let Some((conv_id, msg_id)) = self.record_stream_activity(request_id, delta, false) else {
             return;
         };
         if let Some(conv) = self.conversations.iter_mut().find(|c| c.id == conv_id) {
@@ -79,6 +105,9 @@ impl AppState {
         {
             entry.message.content.push_str(delta);
             entry.markdown.push_str(delta);
+            if entry.markdown.items().is_empty() && entry.message.content.len() <= 8192 {
+                entry.markdown = markdown::Content::parse(&entry.message.content);
+            }
         }
     }
 
@@ -86,7 +115,7 @@ impl AppState {
         if delta.is_empty() {
             return;
         }
-        let Some((conv_id, msg_id)) = self.record_stream_activity(request_id) else {
+        let Some((conv_id, msg_id)) = self.record_stream_activity(request_id, delta, true) else {
             return;
         };
         if let Some(conv) = self.conversations.iter_mut().find(|c| c.id == conv_id)
@@ -117,11 +146,18 @@ impl AppState {
     fn record_stream_activity(
         &mut self,
         request_id: RequestId,
+        delta: &str,
+        is_reasoning: bool,
     ) -> Option<(ConversationId, MessageId)> {
         let stream = self
             .active_stream
             .as_mut()
             .filter(|s| s.request_id == request_id)?;
+        if is_reasoning {
+            stream.live_reasoning.push_str(delta);
+        } else {
+            stream.live_content.push_str(delta);
+        }
         let now = Instant::now();
         let first = *stream.first_token_at.get_or_insert(now);
         stream.delta_chunks = stream.delta_chunks.saturating_add(1);

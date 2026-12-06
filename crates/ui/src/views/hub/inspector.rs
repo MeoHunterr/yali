@@ -2,7 +2,7 @@ use iced::widget::{button, column, container, markdown, progress_bar, row, scrol
 use iced::{Center, Element, Fill, Font};
 use yali_core::{DownloadState, HubModelDetails, QuantOption};
 
-use crate::icons::Icon;
+use crate::icons::{Icon, brand_badge, verified_badge};
 use crate::message::UiMessage;
 use crate::state::AppState;
 use crate::theme;
@@ -61,11 +61,20 @@ fn inspector_header<'a>(
     } else {
         ""
     };
-    let title_row = split_row(
+    let mut heading_left = row![
+        brand_badge(details.summary.brand_kind, 24.0),
         wrapped(repo_id)
             .size(15)
             .font(theme::SEMIBOLD)
             .color(theme::p().text),
+    ]
+    .spacing(theme::SPACE_SM)
+    .align_y(Center);
+    if details.summary.is_verified {
+        heading_left = heading_left.push(verified_badge(15.0));
+    }
+    let title_row = split_row(
+        heading_left,
         row![
             single_line(status).size(11).color(theme::p().text_muted),
             icon_button(
@@ -77,7 +86,12 @@ fn inspector_header<'a>(
         .spacing(theme::SPACE_XS)
         .align_y(Center),
     );
+    column![title_row, inspector_pills(details)]
+        .spacing(theme::SPACE_SM)
+        .into()
+}
 
+fn inspector_pills(details: &HubModelDetails) -> Element<'_, UiMessage> {
     let mut pills = row![
         text!(
             "{} downloads · {} likes",
@@ -103,9 +117,7 @@ fn inspector_header<'a>(
         };
         pills = pills.push(tag(label, theme::p().text_secondary));
     }
-    column![title_row, pills.wrap()]
-        .spacing(theme::SPACE_SM)
-        .into()
+    pills.wrap().into()
 }
 
 fn quant_options<'a>(state: &'a AppState, details: &'a HubModelDetails) -> Element<'a, UiMessage> {

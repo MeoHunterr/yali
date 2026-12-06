@@ -3,7 +3,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 use futures::StreamExt;
-use reqwest::header::{ACCEPT, CONTENT_TYPE};
+use reqwest::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_TYPE};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
@@ -77,7 +77,10 @@ async fn send_upstream_chat(
 ) -> io::Result<Result<reqwest::Response, u16>> {
     let mut builder = http.post(chat_url).json(body_json);
     if accept_sse {
-        builder = builder.header(ACCEPT, "text/event-stream");
+        builder = builder
+            .header(ACCEPT, "text/event-stream")
+            .header(ACCEPT_ENCODING, "identity")
+            .header(CACHE_CONTROL, "no-cache");
     }
     let send_res = tokio::select! {
         biased;

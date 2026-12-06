@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use futures::StreamExt;
-use reqwest::header::ACCEPT;
+use reqwest::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL};
 use tokio::sync::mpsc;
 use yali_core::{
     BackendKind, CoreError, EventSink, InferenceRequest, ModelDescriptor, RequestId, StreamEvent,
@@ -25,6 +25,7 @@ impl HttpStreamClient {
     pub fn new() -> Result<Self, CoreError> {
         let client = reqwest::Client::builder()
             .connect_timeout(DEFAULT_CONNECT_TIMEOUT)
+            .tcp_nodelay(true)
             .build()
             .map_err(|err| CoreError::Backend {
                 kind: BackendKind::OpenAiCompatible,
@@ -191,6 +192,9 @@ impl HttpStreamClient {
             .client
             .post(url)
             .header(ACCEPT, "text/event-stream")
+            // Disable gzip negotiation so SSE frames stream unbuffered instead of waiting for deflate blocks.
+            .header(ACCEPT_ENCODING, "identity")
+            .header(CACHE_CONTROL, "no-cache")
             .json(&body);
         if let Some(key) = &endpoint.api_key {
             builder = builder.bearer_auth(key);
@@ -271,17 +275,21 @@ async fn emit_items(
     for item in items {
         match item {
             ParsedSseItem::ReasoningDelta(delta) => {
-                tracker.record_delta(Instant::now());
+                let now = Instant::now();
+                tracker.record_delta(now);
                 send_cancellable(
                     sink,
                     StreamEvent::ReasoningDelta { request_id, delta },
                     stop,
                 )
                 .await?;
+                maybe_emit_periodic_usage(request_id, tracker, now, sink, stop).await?;
             }
             ParsedSseItem::ContentDelta(delta) => {
-                tracker.record_delta(Instant::now());
+                let now = Instant::now();
+                tracker.record_delta(now);
                 send_cancellable(sink, StreamEvent::TokenDelta { request_id, delta }, stop).await?;
+                maybe_emit_periodic_usage(request_id, tracker, now, sink, stop).await?;
             }
             ParsedSseItem::Usage(usage) => {
                 let stats = tracker.build_stats(
@@ -298,6 +306,20 @@ async fn emit_items(
         }
     }
     Ok(false)
+}
+
+async fn maybe_emit_periodic_usage(
+    request_id: RequestId,
+    tracker: &StreamTimingTracker,
+    now: Instant,
+    sink: &dyn EventSink,
+    stop: &mut CancelSignal,
+) -> Result<(), CoreError> {
+    if !tracker.emitted_usage && tracker.observed_deltas.is_multiple_of(16) {
+        let stats = tracker.build_live_stats(now);
+        send_cancellable(sink, StreamEvent::UsageStats { request_id, stats }, stop).await?;
+    }
+    Ok(())
 }
 
 async fn send_cancellable(

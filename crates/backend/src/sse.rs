@@ -1,6 +1,8 @@
 use serde::Deserialize;
 use thiserror::Error;
 
+use crate::think::ThinkTagSplitter;
+
 const MAX_SSE_BUFFER_BYTES: usize = 4 * 1024 * 1024;
 const COMPACT_THRESHOLD_BYTES: usize = 4096;
 
@@ -41,6 +43,7 @@ pub struct SseParser {
     data_lines: Vec<String>,
     event_name: Option<String>,
     saw_first_line: bool,
+    think: ThinkTagSplitter,
     done: bool,
 }
 
@@ -72,6 +75,9 @@ impl SseParser {
         let mut items = self.drain_lines(true)?;
         if !self.done && !self.data_lines.is_empty() {
             items.extend(self.dispatch_event()?);
+        }
+        if !self.done {
+            self.think.finish(&mut items);
         }
         Ok(items)
     }
@@ -161,6 +167,13 @@ impl SseParser {
         if line.starts_with(':') {
             return Ok(None);
         }
+        let trimmed_line = line.trim();
+        if self.data_lines.is_empty()
+            && self.event_name.is_none()
+            && is_complete_json_object(trimmed_line)
+        {
+            return self.parse_json_payload(trimmed_line).map(Some);
+        }
 
         let (field, raw_value) = match line.split_once(':') {
             Some((f, v)) => (f, v.strip_prefix(' ').unwrap_or(v)),
@@ -168,18 +181,51 @@ impl SseParser {
         };
 
         match field {
-            "data" => {
-                if self.data_lines.len() >= 1024 {
-                    return Err(SseError::BufferLimitExceeded(MAX_SSE_BUFFER_BYTES));
-                }
-                self.data_lines.push(raw_value.to_owned());
-            }
+            "data" => self.handle_data_field(raw_value),
             "event" => {
                 self.event_name = Some(raw_value.to_owned());
+                Ok(None)
             }
-            _ => {}
+            _ => Ok(None),
         }
-        Ok(None)
+    }
+
+    fn handle_data_field(
+        &mut self,
+        raw_value: &str,
+    ) -> Result<Option<Vec<ParsedSseItem>>, SseError> {
+        if self.data_lines.len() >= 1024 {
+            return Err(SseError::BufferLimitExceeded(MAX_SSE_BUFFER_BYTES));
+        }
+        let trimmed = raw_value.trim();
+        let mut prior = Vec::new();
+        if !self.data_lines.is_empty() && (trimmed == "[DONE]" || is_complete_json_object(trimmed))
+        {
+            prior = self.dispatch_event()?;
+        }
+        self.data_lines.push(raw_value.to_owned());
+        if self.can_flush_immediately(trimmed) {
+            let mut now = self.dispatch_event()?;
+            if prior.is_empty() {
+                return Ok(Some(now));
+            }
+            prior.append(&mut now);
+            return Ok(Some(prior));
+        }
+        Ok((!prior.is_empty()).then_some(prior))
+    }
+
+    fn can_flush_immediately(&self, latest_trimmed: &str) -> bool {
+        if latest_trimmed == "[DONE]" {
+            return true;
+        }
+        if self.event_name.as_deref() == Some("error") {
+            return !latest_trimmed.is_empty()
+                && (!latest_trimmed.starts_with('{') || is_complete_json_object(latest_trimmed));
+        }
+        self.event_name.is_none()
+            && self.data_lines.len() == 1
+            && is_complete_json_object(latest_trimmed)
     }
 
     fn dispatch_event(&mut self) -> Result<Vec<ParsedSseItem>, SseError> {
@@ -192,13 +238,97 @@ impl SseParser {
             return Ok(Vec::new());
         }
         if trimmed == "[DONE]" {
+            let mut items = Vec::new();
+            self.think.finish(&mut items);
             self.done = true;
-            return Ok(vec![ParsedSseItem::Done]);
+            items.push(ParsedSseItem::Done);
+            return Ok(items);
         }
         if event_name.as_deref() == Some("error") {
             return Err(SseError::UpstreamError(extract_error_message(trimmed)));
         }
-        parse_json_payload(trimmed)
+        self.parse_json_payload(trimmed)
+    }
+
+    fn parse_json_payload(&mut self, payload: &str) -> Result<Vec<ParsedSseItem>, SseError> {
+        let chunk: ChatCompletionChunk =
+            serde_json::from_str(payload).map_err(|err| SseError::InvalidJson {
+                payload: payload.chars().take(240).collect(),
+                reason: err.to_string(),
+            })?;
+
+        if let Some(err_val) = chunk.error
+            && !err_val.is_null()
+        {
+            return Err(SseError::UpstreamError(extract_error_message(payload)));
+        }
+
+        let mut items = Vec::new();
+        for choice in chunk.choices {
+            self.push_delta_items(choice.delta, choice.finish_reason, &mut items);
+        }
+        if let Some(msg) = chunk.message {
+            let finish = chunk.done.unwrap_or(false).then(|| "stop".to_owned());
+            self.push_delta_items(msg, finish, &mut items);
+        }
+        append_usage_items(chunk.usage, chunk.timings, &mut items);
+        if chunk.done == Some(true) {
+            self.think.finish(&mut items);
+            self.done = true;
+            items.push(ParsedSseItem::Done);
+        }
+        Ok(items)
+    }
+
+    fn push_delta_items(
+        &mut self,
+        delta: ChoiceDelta,
+        finish_reason: Option<String>,
+        items: &mut Vec<ParsedSseItem>,
+    ) {
+        if let Some(reasoning) = delta.reasoning_content.or(delta.reasoning)
+            && !reasoning.is_empty()
+        {
+            self.think.note_native_reasoning(items);
+            items.push(ParsedSseItem::ReasoningDelta(reasoning));
+        }
+        if let Some(content) = delta.content
+            && !content.is_empty()
+        {
+            self.think.push_content(&content, items);
+        }
+        if let Some(reason) = finish_reason
+            && !reason.is_empty()
+        {
+            self.think.finish(items);
+            items.push(ParsedSseItem::FinishReason(reason));
+        }
+    }
+}
+
+fn is_complete_json_object(s: &str) -> bool {
+    s.starts_with('{')
+        && s.ends_with('}')
+        && serde_json::from_str::<serde::de::IgnoredAny>(s).is_ok()
+}
+
+fn append_usage_items(
+    usage: Option<RawUsage>,
+    timings: Option<LlamaTimings>,
+    items: &mut Vec<ParsedSseItem>,
+) {
+    if let Some(usage) = usage {
+        items.push(ParsedSseItem::Usage(TokenUsage {
+            prompt_tokens: usage.prompt_tokens,
+            completion_tokens: usage.completion_tokens,
+        }));
+    } else if let Some(timings) = timings
+        && (timings.prompt_n.is_some() || timings.predicted_n.is_some())
+    {
+        items.push(ParsedSseItem::Usage(TokenUsage {
+            prompt_tokens: timings.prompt_n.unwrap_or(0),
+            completion_tokens: timings.predicted_n.unwrap_or(0),
+        }));
     }
 }
 
@@ -206,6 +336,8 @@ impl SseParser {
 struct ChatCompletionChunk {
     #[serde(default)]
     choices: Vec<StreamChoice>,
+    message: Option<ChoiceDelta>,
+    done: Option<bool>,
     usage: Option<RawUsage>,
     timings: Option<LlamaTimings>,
     error: Option<serde_json::Value>,
@@ -255,53 +387,4 @@ pub(crate) fn extract_error_message(raw: &str) -> String {
         }
     }
     raw.trim().to_owned()
-}
-
-fn parse_json_payload(payload: &str) -> Result<Vec<ParsedSseItem>, SseError> {
-    let chunk: ChatCompletionChunk =
-        serde_json::from_str(payload).map_err(|err| SseError::InvalidJson {
-            payload: payload.chars().take(240).collect(),
-            reason: err.to_string(),
-        })?;
-
-    if let Some(err_val) = chunk.error
-        && !err_val.is_null()
-    {
-        return Err(SseError::UpstreamError(extract_error_message(payload)));
-    }
-
-    let mut items = Vec::new();
-    for choice in chunk.choices {
-        if let Some(reasoning) = choice.delta.reasoning_content.or(choice.delta.reasoning)
-            && !reasoning.is_empty()
-        {
-            items.push(ParsedSseItem::ReasoningDelta(reasoning));
-        }
-        if let Some(content) = choice.delta.content
-            && !content.is_empty()
-        {
-            items.push(ParsedSseItem::ContentDelta(content));
-        }
-        if let Some(reason) = choice.finish_reason
-            && !reason.is_empty()
-        {
-            items.push(ParsedSseItem::FinishReason(reason));
-        }
-    }
-
-    if let Some(usage) = chunk.usage {
-        items.push(ParsedSseItem::Usage(TokenUsage {
-            prompt_tokens: usage.prompt_tokens,
-            completion_tokens: usage.completion_tokens,
-        }));
-    } else if let Some(timings) = chunk.timings
-        && (timings.prompt_n.is_some() || timings.predicted_n.is_some())
-    {
-        items.push(ParsedSseItem::Usage(TokenUsage {
-            prompt_tokens: timings.prompt_n.unwrap_or(0),
-            completion_tokens: timings.predicted_n.unwrap_or(0),
-        }));
-    }
-
-    Ok(items)
 }
