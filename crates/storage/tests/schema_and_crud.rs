@@ -261,3 +261,58 @@ fn model_registry_and_settings_persist_and_update() -> Result<(), Box<dyn Error>
     assert_eq!(db.load_setting::<UiPrefs>("ui.prefs")?, None);
     Ok(())
 }
+
+#[test]
+fn secure_delete_permissions_symlink_rejection_and_row_validation() -> Result<(), Box<dyn Error>> {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("yali-storage-sec-{}-{stamp}", std::process::id()));
+    let app_dir = root.join("yali");
+    let db_path = app_dir.join("yali.db");
+
+    let db = Database::open(&db_path)?;
+    assert!(db.secure_delete_enabled()?);
+    drop(db);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir_mode = std::fs::metadata(&app_dir)?.permissions().mode() & 0o777;
+        let db_mode = std::fs::metadata(&db_path)?.permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
+        assert_eq!(db_mode, 0o600);
+
+        std::fs::set_permissions(&db_path, std::fs::Permissions::from_mode(0o644))?;
+        let reopened = Database::open(&db_path)?;
+        assert!(reopened.secure_delete_enabled()?);
+        let tightened_mode = std::fs::metadata(&db_path)?.permissions().mode() & 0o777;
+        assert_eq!(tightened_mode, 0o600);
+
+        let sym_path = app_dir.join("symlink.db");
+        std::os::unix::fs::symlink(&db_path, &sym_path)?;
+        assert!(Database::open(&sym_path).is_err());
+        drop(reopened);
+    }
+
+    let raw_conn = rusqlite::Connection::open(&db_path)?;
+    raw_conn.execute(
+        "INSERT INTO conversations (
+            id, title, model_id, system_prompt, temperature, top_p,
+            min_p, repeat_penalty, max_tokens, context_length, seed,
+            thinking_enabled, vision_enabled, created_at, updated_at
+         ) VALUES ('bad-ctx', 'Bad', NULL, NULL, 0.7, 0.9, 0.05, 1.0, NULL, 9999999, NULL, 0, 1, 100, 100)",
+        [],
+    )?;
+    drop(raw_conn);
+
+    let check_db = Database::open(&db_path)?;
+    let bad_id = ConversationId::new("bad-ctx")?;
+    assert!(check_db.load_conversation(&bad_id).is_err());
+    drop(check_db);
+
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}

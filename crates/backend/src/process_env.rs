@@ -4,9 +4,34 @@ use std::path::{Path, PathBuf};
 use tokio::process::Command;
 use yali_core::TargetOs;
 
+pub(crate) const SCRUBBED_CHILD_ENV_VARS: &[&str] = &[
+    "HF_TOKEN",
+    "HUGGING_FACE_HUB_TOKEN",
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "AWS_SECRET_ACCESS_KEY",
+    "AWS_SESSION_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_TOKEN",
+    "SSH_AUTH_SOCK",
+];
+
 pub fn resolve_llama_server_binary(configured: &Path) -> Option<PathBuf> {
     let path_env = std::env::var_os("PATH");
     resolve_binary_in_path(configured, path_env.as_deref())
+}
+
+pub async fn resolve_llama_server_binary_async(configured: PathBuf) -> Option<PathBuf> {
+    tokio::task::spawn_blocking(move || resolve_llama_server_binary(&configured))
+        .await
+        .ok()
+        .flatten()
+}
+
+pub(crate) fn scrub_sensitive_env(cmd: &mut Command) {
+    for key in SCRUBBED_CHILD_ENV_VARS {
+        cmd.env_remove(key);
+    }
 }
 
 pub(crate) fn resolve_binary_in_path(
@@ -81,15 +106,19 @@ pub(crate) fn build_companion_library_search_path(
             .unwrap_or_else(|_| raw_parent.to_path_buf())
     };
 
-    let mut dirs: Vec<PathBuf> = vec![bin_dir.clone()];
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if is_trusted_library_dir(&bin_dir) {
+        dirs.push(bin_dir.clone());
+    }
     if let Ok(canon) = std::fs::canonicalize(binary_path)
         && let Some(canon_parent) = canon.parent()
-        && canon_parent != bin_dir
+        && is_trusted_library_dir(canon_parent)
+        && !dirs.contains(&canon_parent.to_path_buf())
     {
         dirs.push(canon_parent.to_path_buf());
     }
     if let Some(sibling_lib) = bin_dir.parent().map(|p| p.join("lib"))
-        && sibling_lib.is_dir()
+        && is_trusted_library_dir(&sibling_lib)
         && !dirs.contains(&sibling_lib)
     {
         dirs.push(sibling_lib);
@@ -112,21 +141,53 @@ pub(crate) fn build_companion_library_search_path(
             dirs.push(entry);
         }
     }
+    if dirs.is_empty() {
+        return None;
+    }
     std::env::join_paths(dirs).ok()
 }
 
-pub(crate) fn apply_companion_library_env(cmd: &mut Command, binary_path: &Path) {
+pub(crate) fn resolve_companion_library_env(
+    binary_path: &Path,
+) -> Option<(&'static str, OsString)> {
     let os = TargetOs::current();
     let env_key = companion_library_env_key(os);
     let existing = std::env::var_os(env_key);
     let appdir = (os == TargetOs::Linux)
         .then(|| std::env::var_os("APPDIR"))
         .flatten();
-    if let Some(joined) =
-        build_companion_library_search_path(binary_path, existing.as_deref(), appdir.as_deref())
-    {
-        cmd.env(env_key, joined);
+    build_companion_library_search_path(binary_path, existing.as_deref(), appdir.as_deref())
+        .map(|joined| (env_key, joined))
+}
+
+pub(crate) async fn resolve_companion_library_env_async(
+    binary_path: PathBuf,
+) -> Option<(&'static str, OsString)> {
+    tokio::task::spawn_blocking(move || resolve_companion_library_env(&binary_path))
+        .await
+        .ok()
+        .flatten()
+}
+
+#[cfg(unix)]
+fn is_trusted_library_dir(dir: &Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let Ok(meta) = std::fs::metadata(dir) else {
+        return false;
+    };
+    if !meta.is_dir() || (meta.permissions().mode() & 0o022 != 0) {
+        return false;
     }
+    // SAFETY: `geteuid` is an infallible POSIX syscall with no preconditions.
+    #[allow(unsafe_code)]
+    let euid = unsafe { libc::geteuid() };
+    meta.uid() == euid
+}
+
+#[cfg(not(unix))]
+fn is_trusted_library_dir(dir: &Path) -> bool {
+    dir.is_dir()
 }
 
 #[cfg(test)]
@@ -177,7 +238,8 @@ mod tests {
     }
 
     #[test]
-    fn prepends_companion_dir_and_filters_appimage_mount_paths() -> Result<(), Box<dyn Error>> {
+    fn prepends_trusted_companion_dirs_and_rejects_group_world_writable()
+    -> Result<(), Box<dyn Error>> {
         assert_eq!(
             companion_library_env_key(TargetOs::Linux),
             "LD_LIBRARY_PATH"
@@ -198,6 +260,12 @@ mod tests {
         let cuda_lib = root.join("cuda/lib64");
         std::fs::create_dir_all(&bin_dir)?;
         std::fs::create_dir_all(&lib_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o755))?;
+            std::fs::set_permissions(&lib_dir, std::fs::Permissions::from_mode(0o755))?;
+        }
 
         let existing = std::env::join_paths([&appdir_lib, &cuda_lib])?;
         let search = build_companion_library_search_path(
@@ -207,7 +275,25 @@ mod tests {
         )
         .ok_or("expected search path")?;
         let parts: Vec<PathBuf> = std::env::split_paths(&search).collect();
-        assert_eq!(parts, vec![bin_dir, lib_dir, cuda_lib]);
+        assert_eq!(
+            parts,
+            vec![bin_dir.clone(), lib_dir.clone(), cuda_lib.clone()]
+        );
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o775))?;
+            std::fs::set_permissions(&lib_dir, std::fs::Permissions::from_mode(0o777))?;
+            let untrusted = build_companion_library_search_path(
+                &bin_dir.join("llama-server"),
+                Some(&existing),
+                Some(appdir.as_os_str()),
+            )
+            .ok_or("expected fallback search path")?;
+            let untrusted_parts: Vec<PathBuf> = std::env::split_paths(&untrusted).collect();
+            assert_eq!(untrusted_parts, vec![cuda_lib]);
+        }
 
         let _ = std::fs::remove_dir_all(&root);
         Ok(())

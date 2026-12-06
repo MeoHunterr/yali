@@ -120,7 +120,7 @@ pub(crate) fn map_conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversati
     let thinking_raw: i64 = row.get(11)?;
     let vision_raw: i64 = row.get(12)?;
 
-    Ok(Conversation {
+    let conv = Conversation {
         id,
         title: row.get(1)?,
         model_id: row.get(2)?,
@@ -139,7 +139,9 @@ pub(crate) fn map_conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversati
         messages: Vec::new(),
         created_at_unix_ms: row.get(13)?,
         updated_at_unix_ms: row.get(14)?,
-    })
+    };
+    conv.validate().map_err(to_from_sql_err)?;
+    Ok(conv)
 }
 
 pub(crate) fn map_message_row(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
@@ -175,7 +177,7 @@ pub(crate) fn map_message_row(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
         _ => None,
     };
 
-    Ok(ChatMessage {
+    let msg = ChatMessage {
         id,
         conversation_id,
         role,
@@ -184,7 +186,10 @@ pub(crate) fn map_message_row(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
         reasoning_content: row.get(5)?,
         metrics,
         created_at_unix_ms: row.get(10)?,
-    })
+    };
+    msg.validate().map_err(to_from_sql_err)?;
+    validate_message_metrics(&msg).map_err(to_from_sql_err)?;
+    Ok(msg)
 }
 
 pub(crate) fn invalid_col(col: &'static str) -> rusqlite::Error {

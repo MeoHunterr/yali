@@ -10,6 +10,7 @@ mod engine_archive_stage;
 mod engine_download;
 pub mod engine_installer;
 mod engine_matcher;
+mod engine_runtime_env;
 pub mod error;
 mod http;
 pub mod parser;

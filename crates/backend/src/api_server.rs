@@ -8,15 +8,80 @@ use tokio::net::TcpListener;
 use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 use yali_core::{
-    ApiRequestLog, ApiServerConfig, ApiServerStatus, BackendKind, CancellationToken, CoreError,
-    OffloadPlan, StorageRepository,
+    ApiRequestLog, ApiServerConfig, ApiServerStatus, BackendKind, BoxFuture, CancellationToken,
+    CoreError, OffloadPlan, StorageRepository,
 };
 
 use crate::api_http_guard::write_openai_error;
-pub use crate::api_proxy::ApiUpstream;
-use crate::api_proxy::SwappableLlamaUpstream;
 use crate::api_routes::handle_connection;
-use crate::llama_process::LlamaServerManager;
+use crate::llama_process::{LlamaLaunchSpec, LlamaServerManager, UpstreamLease};
+
+pub trait ApiUpstream: Send + Sync {
+    fn resolve_model_endpoint<'a>(
+        &'a self,
+        spec: LlamaLaunchSpec,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<String, CoreError>>;
+
+    fn resolve_model_lease<'a>(
+        &'a self,
+        spec: LlamaLaunchSpec,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<UpstreamLease, CoreError>> {
+        Box::pin(async move {
+            let base_url = self.resolve_model_endpoint(spec, cancel).await?;
+            Ok(UpstreamLease::unmanaged(base_url))
+        })
+    }
+}
+
+impl ApiUpstream for LlamaServerManager {
+    fn resolve_model_endpoint<'a>(
+        &'a self,
+        spec: LlamaLaunchSpec,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<String, CoreError>> {
+        Box::pin(self.ensure_running(spec, cancel))
+    }
+
+    fn resolve_model_lease<'a>(
+        &'a self,
+        spec: LlamaLaunchSpec,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<UpstreamLease, CoreError>> {
+        Box::pin(self.acquire_lease(spec, cancel))
+    }
+}
+
+pub(crate) struct SwappableLlamaUpstream {
+    pub slot: RwLock<Arc<LlamaServerManager>>,
+}
+
+impl ApiUpstream for SwappableLlamaUpstream {
+    fn resolve_model_endpoint<'a>(
+        &'a self,
+        spec: LlamaLaunchSpec,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<String, CoreError>> {
+        let mgr = match self.slot.read() {
+            Ok(guard) => Arc::clone(&guard),
+            Err(poisoned) => Arc::clone(&poisoned.into_inner()),
+        };
+        Box::pin(async move { mgr.ensure_running(spec, cancel).await })
+    }
+
+    fn resolve_model_lease<'a>(
+        &'a self,
+        spec: LlamaLaunchSpec,
+        cancel: &'a CancellationToken,
+    ) -> BoxFuture<'a, Result<UpstreamLease, CoreError>> {
+        let mgr = match self.slot.read() {
+            Ok(guard) => Arc::clone(&guard),
+            Err(poisoned) => Arc::clone(&poisoned.into_inner()),
+        };
+        Box::pin(async move { mgr.acquire_lease(spec, cancel).await })
+    }
+}
 
 const SHUTDOWN_WAIT_TIMEOUT: Duration = Duration::from_secs(2);
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);

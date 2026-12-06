@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,9 +9,12 @@ use yali_core::{
     InferenceRequest, ModelDescriptor, StreamEvent,
 };
 
+use crate::endpoint_guard::{resolve_endpoint, scan_gguf_directory};
 use crate::http_client::{CancelSignal, EndpointConfig, HttpStreamClient};
 use crate::llama_process::{LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager};
-use crate::process_env::{apply_companion_library_env, resolve_llama_server_binary};
+use crate::process_env::{
+    resolve_companion_library_env_async, resolve_llama_server_binary_async, scrub_sensitive_env,
+};
 
 const BINARY_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -69,6 +72,17 @@ impl UnifiedInferenceProvider {
         cloned
     }
 
+    pub fn with_remote_endpoints(
+        &self,
+        ollama: EndpointConfig,
+        openai_compatible: EndpointConfig,
+    ) -> Self {
+        let mut cloned = self.clone();
+        cloned.ollama = ollama;
+        cloned.openai_compatible = openai_compatible;
+        cloned
+    }
+
     pub fn llama_manager(&self) -> &Arc<LlamaServerManager> {
         &self.llama
     }
@@ -105,63 +119,27 @@ impl UnifiedInferenceProvider {
     }
 
     async fn check_llama_health(&self) -> Result<(), CoreError> {
-        if let Some((_, base_url)) = self.llama.active_endpoint().await {
+        if let Some((_, base_url, api_key)) = self.llama.active_endpoint_with_key().await {
             return self
                 .http
                 .check_health(
                     BackendKind::LlamaServerLocal,
-                    &EndpointConfig::new(base_url),
+                    &EndpointConfig::new(base_url).with_api_key(api_key),
                 )
                 .await;
         }
 
-        let resolved_bin =
-            resolve_llama_server_binary(self.llama.binary_path()).ok_or_else(|| {
-                CoreError::Backend {
-                    kind: BackendKind::LlamaServerLocal,
-                    message: format!(
-                        "llama-server binary not found ({})",
-                        self.llama.binary_path().display()
-                    ),
-                }
-            })?;
-
-        let mut cmd = Command::new(&resolved_bin);
-        cmd.arg("--version")
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        apply_companion_library_env(&mut cmd, &resolved_bin);
-
-        let output_fut = cmd.output();
-        let output = tokio::time::timeout(BINARY_PROBE_TIMEOUT, output_fut)
+        let configured_bin = self.llama.binary_path();
+        let resolved_bin = resolve_llama_server_binary_async(configured_bin.clone())
             .await
-            .map_err(|_| {
-                CoreError::Timeout(format!(
-                    "timed out probing llama-server binary: {}",
-                    resolved_bin.display()
-                ))
-            })?
-            .map_err(|err| CoreError::Backend {
+            .ok_or_else(|| CoreError::Backend {
                 kind: BackendKind::LlamaServerLocal,
                 message: format!(
-                    "llama-server binary unavailable ({}): {err}",
-                    resolved_bin.display()
+                    "llama-server binary not found ({})",
+                    configured_bin.display()
                 ),
             })?;
-
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-            return Err(CoreError::Backend {
-                kind: BackendKind::LlamaServerLocal,
-                message: format!(
-                    "llama-server binary check failed ({}): {stderr}",
-                    output.status
-                ),
-            });
-        }
-        Ok(())
+        probe_llama_binary_version(resolved_bin).await
     }
 
     async fn list_local_gguf_models(&self) -> Result<Vec<ModelDescriptor>, CoreError> {
@@ -242,17 +220,7 @@ impl UnifiedInferenceProvider {
         cancel: CancellationToken,
     ) -> Result<(), CoreError> {
         let request_id = request.request_id;
-        let spec = match LlamaLaunchSpec::new(
-            &request.model.location,
-            request.params.context_length,
-            request.offload_plan,
-        )
-        .and_then(|s| {
-            s.with_mmproj_if_enabled(
-                request.model.mmproj_path.as_deref(),
-                request.params.vision_enabled,
-            )
-        }) {
+        let spec = match build_local_launch_spec(&request) {
             Ok(spec) => spec,
             Err(err) => {
                 let _ = sink
@@ -265,8 +233,8 @@ impl UnifiedInferenceProvider {
             }
         };
 
-        let base_url = match self.llama.ensure_running(spec, &cancel).await {
-            Ok(url) => url,
+        let lease = match self.llama.acquire_lease(spec, &cancel).await {
+            Ok(lease) => lease,
             Err(CoreError::Cancelled) => {
                 let _ = sink.send(StreamEvent::Cancelled { request_id }).await;
                 return Err(CoreError::Cancelled);
@@ -282,8 +250,12 @@ impl UnifiedInferenceProvider {
             }
         };
 
-        let endpoint = EndpointConfig::new(base_url);
-        self.http
+        let mut endpoint = EndpointConfig::new(&lease.base_url);
+        if let Some(key) = &lease.api_key {
+            endpoint = endpoint.with_api_key(key);
+        }
+        let res = self
+            .http
             .stream_chat(
                 BackendKind::LlamaServerLocal,
                 &endpoint,
@@ -291,8 +263,63 @@ impl UnifiedInferenceProvider {
                 sink.as_ref(),
                 CancelSignal::from_token(cancel),
             )
-            .await
+            .await;
+        drop(lease);
+        res
     }
+}
+
+fn build_local_launch_spec(request: &InferenceRequest) -> Result<LlamaLaunchSpec, CoreError> {
+    LlamaLaunchSpec::new(
+        &request.model.location,
+        request.params.context_length,
+        request.offload_plan,
+    )?
+    .with_mmproj_if_enabled(
+        request.model.mmproj_path.as_deref(),
+        request.params.vision_enabled,
+    )
+}
+
+async fn probe_llama_binary_version(resolved_bin: PathBuf) -> Result<(), CoreError> {
+    let lib_env = resolve_companion_library_env_async(resolved_bin.clone()).await;
+    let mut cmd = Command::new(&resolved_bin);
+    cmd.arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    scrub_sensitive_env(&mut cmd);
+    if let Some((env_key, joined)) = lib_env {
+        cmd.env(env_key, joined);
+    }
+
+    let output = tokio::time::timeout(BINARY_PROBE_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| {
+            CoreError::Timeout(format!(
+                "timed out probing llama-server binary: {}",
+                resolved_bin.display()
+            ))
+        })?
+        .map_err(|err| CoreError::Backend {
+            kind: BackendKind::LlamaServerLocal,
+            message: format!(
+                "llama-server binary unavailable ({}): {err}",
+                resolved_bin.display()
+            ),
+        })?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        return Err(CoreError::Backend {
+            kind: BackendKind::LlamaServerLocal,
+            message: format!(
+                "llama-server binary check failed ({}): {stderr}",
+                output.status
+            ),
+        });
+    }
+    Ok(())
 }
 
 impl InferenceProvider for UnifiedInferenceProvider {
@@ -316,67 +343,4 @@ impl InferenceProvider for UnifiedInferenceProvider {
     ) -> BoxFuture<'_, Result<(), CoreError>> {
         Box::pin(self.route_stream(request, sink, cancel))
     }
-}
-
-fn resolve_endpoint(model_location: &str, fallback: &EndpointConfig) -> EndpointConfig {
-    let trimmed = model_location.trim();
-    if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        EndpointConfig {
-            base_url: trimmed.to_owned(),
-            api_key: fallback.api_key.clone(),
-        }
-    } else {
-        fallback.clone()
-    }
-}
-
-async fn scan_gguf_directory(dir: &Path) -> Result<Vec<ModelDescriptor>, CoreError> {
-    let mut entries = tokio::fs::read_dir(dir)
-        .await
-        .map_err(|_| CoreError::NotFound {
-            entity: "models_directory".to_owned(),
-            id: dir.display().to_string(),
-        })?;
-
-    let mut models = Vec::new();
-    while let Some(entry) = entries
-        .next_entry()
-        .await
-        .map_err(|err| CoreError::Backend {
-            kind: BackendKind::LlamaServerLocal,
-            message: format!("failed reading models directory {}: {err}", dir.display()),
-        })?
-    {
-        let path = entry.path();
-        let is_gguf = path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"));
-        if !is_gguf {
-            continue;
-        }
-        let Ok(meta) = entry.metadata().await else {
-            continue;
-        };
-        if !meta.is_file() {
-            continue;
-        }
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("model")
-            .to_owned();
-        models.push(ModelDescriptor {
-            id: stem.clone(),
-            display_name: stem,
-            backend: BackendKind::LlamaServerLocal,
-            location: path.display().to_string(),
-            gguf: None,
-            mmproj_path: None,
-            supports_reasoning: false,
-            supports_vision: false,
-        });
-    }
-    models.sort_by(|a, b| a.id.cmp(&b.id));
-    Ok(models)
 }

@@ -21,6 +21,9 @@ yali-hardware.workspace = true
 yali-hub.workspace = true
 yali-storage.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [target.'cfg(windows)'.build-dependencies]
 flate2.workspace = true
 winresource = { version = "0.1", default-features = false }

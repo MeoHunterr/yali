@@ -1,14 +1,26 @@
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 
 pub const DEFAULT_API_SERVER_PORT: u16 = 11435;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiServerConfig {
     pub port: u16,
     pub enable_cors: bool,
     pub api_key: Option<String>,
+}
+
+impl fmt::Debug for ApiServerConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ApiServerConfig")
+            .field("port", &self.port)
+            .field("enable_cors", &self.enable_cors)
+            .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 impl Default for ApiServerConfig {

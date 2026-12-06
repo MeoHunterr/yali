@@ -166,7 +166,7 @@ fn storage_info_card(state: &AppState) -> Element<'_, UiMessage> {
         .models
         .iter()
         .filter_map(|m| m.gguf.as_ref().map(|g| g.file_size_bytes))
-        .sum();
+        .fold(0_u64, u64::saturating_add);
     card(
         "Runtime & Storage Info",
         None,

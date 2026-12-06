@@ -186,7 +186,7 @@ fn map_download_row(row: &Row<'_>) -> rusqlite::Result<DownloadJob> {
         .transpose()?;
     let target_dir_str: String = row.get(3)?;
 
-    Ok(DownloadJob {
+    let job = DownloadJob {
         id,
         repo_id: row.get(1)?,
         quant_label: row.get(2)?,
@@ -201,5 +201,7 @@ fn map_download_row(row: &Row<'_>) -> rusqlite::Result<DownloadJob> {
         supports_reasoning: supports_reasoning_raw != 0,
         created_at_unix_ms: row.get(12)?,
         updated_at_unix_ms: row.get(13)?,
-    })
+    };
+    job.validate().map_err(to_from_sql_err)?;
+    Ok(job)
 }

@@ -174,7 +174,7 @@ fn map_model_row(row: &Row<'_>) -> rusqlite::Result<ModelDescriptor> {
     let supports_reasoning_raw: i64 = row.get(6)?;
     let supports_vision_raw: i64 = row.get(7)?;
 
-    Ok(ModelDescriptor {
+    let model = ModelDescriptor {
         id: row.get(0)?,
         display_name: row.get(1)?,
         backend,
@@ -183,5 +183,7 @@ fn map_model_row(row: &Row<'_>) -> rusqlite::Result<ModelDescriptor> {
         mmproj_path,
         supports_reasoning: supports_reasoning_raw != 0,
         supports_vision: supports_vision_raw != 0,
-    })
+    };
+    model.validate().map_err(to_from_sql_err)?;
+    Ok(model)
 }

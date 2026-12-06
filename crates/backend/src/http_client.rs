@@ -6,6 +6,7 @@ use yali_core::{
     BackendKind, CoreError, EventSink, InferenceRequest, ModelDescriptor, StreamEvent,
 };
 
+use crate::endpoint_guard::ensure_bearer_transport_safe;
 use crate::http_stream::{
     MAX_ERROR_BODY_BYTES, MAX_JSON_BODY_BYTES, format_http_status_error, map_reqwest_err,
     pump_sse_stream, read_bounded_bytes, read_error_response, read_truncated_bytes,
@@ -54,6 +55,7 @@ impl HttpStreamClient {
             ));
         }
         let url = resolve_health_url(kind, &endpoint.base_url);
+        ensure_bearer_transport_safe(&url, endpoint.api_key.as_deref())?;
         let mut req = self.client.get(url).timeout(METADATA_REQUEST_TIMEOUT);
         if let Some(key) = &endpoint.api_key {
             req = req.bearer_auth(key);
@@ -78,6 +80,7 @@ impl HttpStreamClient {
             ));
         }
         let url = resolve_models_url(kind, &endpoint.base_url);
+        ensure_bearer_transport_safe(&url, endpoint.api_key.as_deref())?;
         let mut req = self.client.get(url).timeout(METADATA_REQUEST_TIMEOUT);
         if let Some(key) = &endpoint.api_key {
             req = req.bearer_auth(key);
@@ -180,6 +183,7 @@ impl HttpStreamClient {
         stop: &mut CancelSignal,
     ) -> Result<reqwest::Response, CoreError> {
         let url = resolve_chat_url(&endpoint.base_url);
+        ensure_bearer_transport_safe(&url, endpoint.api_key.as_deref())?;
         let body = WireChatRequest::from_request(kind, request);
 
         let mut builder = self

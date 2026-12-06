@@ -259,11 +259,17 @@ pub(crate) fn build_gguf_launch_spec(
             )
         })?;
     let offload = offloads.get(&descriptor.id).copied();
+    let default_ctx = yali_core::GenerationParams::default().context_length;
     let ctx_size = descriptor
         .gguf
         .as_ref()
-        .map_or(4096, |g| g.context_length.clamp(512, 8192));
+        .map_or(default_ctx, |g| default_ctx.min(g.context_length.max(1)));
     LlamaLaunchSpec::new(&descriptor.location, ctx_size, offload)
-        .and_then(|s| s.with_mmproj(descriptor.mmproj_path.as_deref()))
+        .and_then(|s| {
+            s.with_mmproj_if_enabled(
+                descriptor.mmproj_path.as_deref(),
+                descriptor.is_vision_capable(),
+            )
+        })
         .map_err(|e| (400_u16, e.to_string()))
 }

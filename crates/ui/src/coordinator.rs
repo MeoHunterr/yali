@@ -4,7 +4,7 @@ use std::sync::Arc;
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
 use iced::Subscription;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use yali_backend::{MpscEventSink, UnifiedInferenceProvider};
 use yali_core::{
     BackendKind, CancellationToken, CoreError, HardwareProbe, HardwareProfile, InferenceProvider,
@@ -15,7 +15,8 @@ use yali_hub::{DownloadManager, HubClient};
 use yali_storage::SqliteRepository;
 
 use crate::coordinator_bootstrap::{
-    build_provider, load_bootstrap_repo_data, open_repository, seed_missing_offloads,
+    build_bootstrap_snapshot, build_provider, load_bootstrap_presets, load_bootstrap_repo_data,
+    open_repository, seed_missing_offloads,
 };
 use crate::coordinator_hub::{init_hub_services, spawn_download_event_bridge};
 use crate::coordinator_server::{ServerRuntime, init_server_runtime};
@@ -80,6 +81,8 @@ pub(crate) struct CoordinatorWorker {
     pub(crate) hardware: Option<HardwareProfile>,
     pub(crate) offload_plans: HashMap<String, OffloadPlan>,
     pub(crate) active_cancels: HashMap<RequestId, CancellationToken>,
+    pub(crate) startup_warm_cancel: Option<CancellationToken>,
+    pub(crate) shutdown_done: Option<Arc<Notify>>,
     pub(crate) in_flight_turns: HashMap<RequestId, InFlightTurn>,
     pub(crate) stream_sink: Arc<MpscEventSink>,
     pub(crate) hub_client: HubClient,
@@ -90,6 +93,9 @@ pub(crate) struct CoordinatorWorker {
 
 impl Drop for CoordinatorWorker {
     fn drop(&mut self) {
+        if let Some(token) = self.startup_warm_cancel.take() {
+            token.cancel();
+        }
         for token in self.active_cancels.values() {
             token.cancel();
         }
@@ -103,18 +109,18 @@ impl CoordinatorWorker {
     pub(crate) async fn bootstrap(
         sink: Arc<MpscEventSink>,
         hub_events_tx: mpsc::Sender<CoordinatorEvent>,
+        shutdown_done: Option<Arc<Notify>>,
     ) -> Result<(Self, BootstrapSnapshot), String> {
         let repo = open_repository().await?;
-        let (settings, mut offload_plans, conversations, models, hf_token) =
-            load_bootstrap_repo_data(&repo).await;
+        let mut data = load_bootstrap_repo_data(&repo).await;
         let hardware = tokio::task::spawn_blocking(|| SystemHardwareProbe.probe())
             .await
             .ok()
             .and_then(Result::ok);
-        seed_missing_offloads(&models, hardware.as_ref(), &mut offload_plans);
+        seed_missing_offloads(&data.models, hardware.as_ref(), &mut data.offload_plans);
 
         let (hub_client, download_manager) =
-            init_hub_services(&repo, hf_token.clone()).map_err(|e| e.to_string())?;
+            init_hub_services(&repo, data.hf_token.clone()).map_err(|e| e.to_string())?;
         let downloads = download_manager
             .restore_persisted()
             .await
@@ -124,42 +130,33 @@ impl CoordinatorWorker {
             hub_events_tx.clone(),
             hardware.clone(),
         );
-        let unified = build_provider(&settings).map_err(|e| e.to_string())?;
+        let unified = build_provider(&data.settings).map_err(|e| e.to_string())?;
+        let _ = unified.llama_manager().try_adopt_warm().await;
         let llama_ok = unified
             .health_check_for(BackendKind::LlamaServerLocal)
             .await
             .is_ok();
-        let server_rt = init_server_runtime(&repo, &offload_plans, hub_events_tx.clone())
+        let server_rt = init_server_runtime(&repo, &data.offload_plans, hub_events_tx.clone())
             .map_err(|e| e.to_string())?;
-        let provider: Arc<dyn InferenceProvider> = Arc::new(unified.clone());
-        let prompt_presets = repo
-            .list_prompt_presets()
-            .await
-            .unwrap_or_else(|_| yali_core::SystemPromptPreset::builtin_presets());
-        let sampling_profiles = repo
-            .list_sampling_profiles()
-            .await
-            .unwrap_or_else(|_| yali_core::SamplingProfile::builtin_profiles());
-        let snapshot = BootstrapSnapshot {
-            conversations,
-            models,
-            offload_plans: offload_plans.iter().map(|(k, v)| (k.clone(), *v)).collect(),
-            hardware: hardware.clone(),
-            settings: settings.clone(),
+        let (prompt_presets, sampling_profiles) = load_bootstrap_presets(&repo).await;
+        let (snapshot, settings, offload_plans) = build_bootstrap_snapshot(
+            data,
+            hardware.clone(),
             downloads,
-            hf_token,
-            llama_binary_available: llama_ok,
+            llama_ok,
             prompt_presets,
             sampling_profiles,
-        };
+        );
         let worker = Self {
             repo,
-            provider,
+            provider: Arc::new(unified.clone()),
             unified_provider: Some(unified),
             settings,
             hardware,
             offload_plans,
             active_cancels: HashMap::new(),
+            startup_warm_cancel: None,
+            shutdown_done,
             in_flight_turns: HashMap::new(),
             stream_sink: sink,
             hub_client,
@@ -194,6 +191,8 @@ impl CoordinatorWorker {
             hardware: None,
             offload_plans,
             active_cancels: HashMap::new(),
+            startup_warm_cancel: None,
+            shutdown_done: None,
             in_flight_turns: HashMap::new(),
             stream_sink: sink,
             hub_client,

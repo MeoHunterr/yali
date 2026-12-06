@@ -1,14 +1,14 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
-use yali_backend::resolve_llama_server_binary;
-use yali_core::{BackendKind, ModelDescriptor, OffloadPlan};
+use yali_backend::resolve_llama_server_binary_async;
+use yali_core::{BackendKind, GgufMetadata, ModelDescriptor, OffloadPlan};
 use yali_hardware::{parse_gguf_file, plan_offload};
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
-use crate::coordinator_bootstrap::build_provider;
+use crate::coordinator_bootstrap::{build_provider, build_remote_endpoints};
 use crate::coordinator_studio::detect_companion_mmproj;
 use crate::message::{CoordinatorEvent, UiMessage};
 
@@ -30,33 +30,16 @@ impl CoordinatorWorker {
             .map_err(|e| format!("gguf parser task failed: {e}"))?
             .map_err(|e| e.to_string())?;
 
-        let stem = Path::new(&path)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("local-gguf")
-            .to_owned();
-        let name = display_name.unwrap_or_else(|| stem.clone());
-        let plan = self
-            .hardware
-            .as_ref()
-            .and_then(|hw| plan_offload(hw, &gguf, context_length.max(1)).ok())
-            .unwrap_or(OffloadPlan {
-                n_gpu_layers: 0,
-                total_layers: gguf.block_count,
-                estimated_vram_bytes: 0,
-                fits_entirely_in_vram: false,
-            });
-        let model = ModelDescriptor {
-            id: stem.clone(),
-            display_name: name.clone(),
-            backend: BackendKind::LlamaServerLocal,
-            location: path,
-            gguf: Some(gguf),
-            supports_vision: detected_mmproj.is_some(),
-            mmproj_path: detected_mmproj,
-            supports_reasoning: supports_reasoning || infer_reasoning_flag(&stem),
-        };
+        let (model, plan) = build_registered_gguf_model(
+            path,
+            detected_mmproj,
+            display_name,
+            supports_reasoning,
+            context_length,
+            gguf,
+            self.hardware.as_ref(),
+        );
+        let notice = format!("Registered local GGUF model '{}'", model.display_name);
         self.repo
             .upsert_model(&model)
             .await
@@ -71,7 +54,7 @@ impl CoordinatorWorker {
             .send(UiMessage::Coordinator(CoordinatorEvent::ModelRegistered {
                 model,
                 offload_plan: Some(plan),
-                notice: format!("Registered local GGUF model '{name}'"),
+                notice,
             }))
             .await;
         Ok(())
@@ -98,7 +81,7 @@ impl CoordinatorWorker {
             .save_setting(SETTINGS_KEY, &self.settings)
             .await
             .map_err(|e| e.to_string())?;
-        self.rebuild_unified_provider().await?;
+        self.refresh_remote_endpoints()?;
 
         if let Some(model_id) = explicit_model_id.as_ref() {
             let descriptor = ModelDescriptor {
@@ -201,15 +184,17 @@ impl CoordinatorWorker {
         binary_path: String,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) -> Result<(), String> {
-        let trimmed = binary_path.trim();
+        let trimmed = binary_path.trim().to_owned();
         let resolved_str = if trimmed.is_empty() {
-            resolve_llama_server_binary(Path::new("llama-server"))
+            resolve_llama_server_binary_async(PathBuf::from("llama-server"))
+                .await
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default()
         } else {
-            resolve_llama_server_binary(Path::new(trimmed))
+            resolve_llama_server_binary_async(PathBuf::from(&trimmed))
+                .await
                 .map(|p| p.to_string_lossy().into_owned())
-                .unwrap_or_else(|| trimmed.to_owned())
+                .unwrap_or(trimmed)
         };
         self.settings.llama_binary_path.clone_from(&resolved_str);
         let stored_opt = (!resolved_str.is_empty()).then_some(resolved_str.as_str());
@@ -218,16 +203,8 @@ impl CoordinatorWorker {
             .save_setting(SETTINGS_KEY, &self.settings)
             .await
             .map_err(|e| e.to_string())?;
-        self.rebuild_unified_provider().await?;
-        let health_res = match &self.unified_provider {
-            Some(unified) => {
-                unified
-                    .health_check_for(BackendKind::LlamaServerLocal)
-                    .await
-            }
-            None => self.provider.health_check().await,
-        };
-        let llama_binary_available = health_res.is_ok();
+        self.update_llama_binary_provider().await?;
+        let llama_binary_available = self.check_llama_binary_available().await;
         let notice = if llama_binary_available {
             "Saved llama-server path (binary verified)".to_owned()
         } else if resolved_str.is_empty() {
@@ -255,9 +232,25 @@ impl CoordinatorWorker {
         }
     }
 
-    pub(crate) async fn rebuild_unified_provider(&mut self) -> Result<(), String> {
+    pub(crate) fn refresh_remote_endpoints(&mut self) -> Result<(), String> {
+        let (ollama, openai) = build_remote_endpoints(&self.settings);
+        let next = match &self.unified_provider {
+            Some(unified) => unified.with_remote_endpoints(ollama, openai),
+            None => build_provider(&self.settings).map_err(|e| e.to_string())?,
+        };
+        self.provider = Arc::new(next.clone());
+        self.unified_provider = Some(next);
+        Ok(())
+    }
+
+    pub(crate) async fn update_llama_binary_provider(&mut self) -> Result<(), String> {
         if let Some(unified) = &self.unified_provider {
-            let _ = unified.shutdown().await;
+            unified
+                .llama_manager()
+                .set_binary_path(PathBuf::from(&self.settings.llama_binary_path))
+                .await
+                .map_err(|e| e.to_string())?;
+            return Ok(());
         }
         let next = build_provider(&self.settings).map_err(|e| e.to_string())?;
         if let Some(srv) = &self.server_rt.api_server {
@@ -267,6 +260,43 @@ impl CoordinatorWorker {
         self.unified_provider = Some(next);
         Ok(())
     }
+}
+
+fn build_registered_gguf_model(
+    path: String,
+    detected_mmproj: Option<String>,
+    display_name: Option<String>,
+    supports_reasoning: bool,
+    context_length: u32,
+    gguf: GgufMetadata,
+    hardware: Option<&yali_core::HardwareProfile>,
+) -> (ModelDescriptor, OffloadPlan) {
+    let stem = Path::new(&path)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("local-gguf")
+        .to_owned();
+    let name = display_name.unwrap_or_else(|| stem.clone());
+    let plan = hardware
+        .and_then(|hw| plan_offload(hw, &gguf, context_length.max(1)).ok())
+        .unwrap_or(OffloadPlan {
+            n_gpu_layers: 0,
+            total_layers: gguf.block_count,
+            estimated_vram_bytes: 0,
+            fits_entirely_in_vram: false,
+        });
+    let model = ModelDescriptor {
+        id: stem.clone(),
+        display_name: name,
+        backend: BackendKind::LlamaServerLocal,
+        location: path,
+        gguf: Some(gguf),
+        supports_vision: detected_mmproj.is_some(),
+        mmproj_path: detected_mmproj,
+        supports_reasoning: supports_reasoning || infer_reasoning_flag(&stem),
+    };
+    (model, plan)
 }
 
 fn infer_reasoning_flag(name: &str) -> bool {

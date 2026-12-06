@@ -158,13 +158,7 @@ pub(crate) fn parse_summary_with_fit_hint(
     let (parsed_author, parsed_name) = repo_id
         .split_once('/')
         .ok_or_else(|| CoreError::Validation(format!("invalid Hugging Face repo id: {repo_id}")))?;
-    let author = raw
-        .author
-        .as_deref()
-        .map(str::trim)
-        .filter(|a| !a.is_empty())
-        .unwrap_or(parsed_author)
-        .to_owned();
+    let author = parsed_author.trim().to_owned();
     let architecture = raw
         .gguf
         .as_ref()

@@ -259,8 +259,13 @@ impl Future for CancelledFuture {
         match this.slot {
             Some(idx) if idx < guard.len() => guard[idx] = Some(waker),
             _ => {
-                guard.push(Some(waker));
-                this.slot = Some(guard.len() - 1);
+                if let Some(empty_idx) = guard.iter().position(Option::is_none) {
+                    guard[empty_idx] = Some(waker);
+                    this.slot = Some(empty_idx);
+                } else {
+                    guard.push(Some(waker));
+                    this.slot = Some(guard.len() - 1);
+                }
             }
         }
         Poll::Pending
@@ -276,7 +281,48 @@ impl Drop for CancelledFuture {
             };
             if idx < guard.len() {
                 guard[idx] = None;
+                while matches!(guard.last(), Some(None)) {
+                    guard.pop();
+                }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod cancel_leak_tests {
+    use std::future::Future;
+    use std::task::{Context, Waker};
+
+    use super::CancellationToken;
+
+    #[test]
+    fn repeated_poll_and_drop_reuses_slots_without_linear_growth() {
+        let token = CancellationToken::new();
+        let waker = Waker::noop();
+        let mut cx = Context::from_waker(waker);
+
+        let mut pinned_holder = Box::pin(token.cancelled());
+        assert!(pinned_holder.as_mut().poll(&mut cx).is_pending());
+
+        for _ in 0..2_000 {
+            let mut ephemeral = Box::pin(token.cancelled());
+            assert!(ephemeral.as_mut().poll(&mut cx).is_pending());
+        }
+
+        let len_with_holder = token
+            .state
+            .wakers
+            .lock()
+            .map_or(usize::MAX, |guard| guard.len());
+        assert_eq!(len_with_holder, 1);
+
+        drop(pinned_holder);
+        let len_after_all = token
+            .state
+            .wakers
+            .lock()
+            .map_or(usize::MAX, |guard| guard.len());
+        assert_eq!(len_after_all, 0);
     }
 }

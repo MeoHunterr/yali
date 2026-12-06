@@ -30,7 +30,6 @@ impl fmt::Display for EngineBackendOption {
     }
 }
 
-#[derive(Debug)]
 pub struct ServerUiState {
     pub engine_configured: bool,
     pub engine_backend: EngineBackendOption,
@@ -42,6 +41,21 @@ pub struct ServerUiState {
     pub enable_cors: bool,
     pub copied_endpoint: bool,
     pub logs: VecDeque<ApiRequestLog>,
+}
+
+impl fmt::Debug for ServerUiState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let key_dbg = (!self.api_key_input.is_empty()).then_some("<redacted>");
+        f.debug_struct("ServerUiState")
+            .field("engine_configured", &self.engine_configured)
+            .field("engine_backend", &self.engine_backend)
+            .field("status", &self.status)
+            .field("port_input", &self.port_input)
+            .field("api_key_input", &key_dbg)
+            .field("enable_cors", &self.enable_cors)
+            .field("logs_len", &self.logs.len())
+            .finish()
+    }
 }
 
 impl Default for ServerUiState {

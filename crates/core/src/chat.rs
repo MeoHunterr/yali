@@ -2,9 +2,11 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::attachments::ImageAttachment;
+use crate::attachments::{ImageAttachment, MAX_ATTACHMENTS_PER_TURN};
 use crate::error::CoreError;
 use crate::model::ModelDescriptor;
+
+pub const MAX_CONTEXT_LENGTH: u32 = 262_144;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -127,6 +129,11 @@ impl ChatMessage {
                 "conversation id must not be empty".to_owned(),
             ));
         }
+        if self.images.len() > MAX_ATTACHMENTS_PER_TURN {
+            return Err(CoreError::Validation(format!(
+                "message exceeds maximum of {MAX_ATTACHMENTS_PER_TURN} image attachments"
+            )));
+        }
         for img in &self.images {
             img.validate()?;
         }
@@ -221,10 +228,10 @@ impl GenerationParams {
                 "max_tokens must be greater than zero when set".to_owned(),
             ));
         }
-        if self.context_length == 0 {
-            return Err(CoreError::Validation(
-                "context_length must be greater than zero".to_owned(),
-            ));
+        if self.context_length == 0 || self.context_length > MAX_CONTEXT_LENGTH {
+            return Err(CoreError::Validation(format!(
+                "context_length must be within 1..={MAX_CONTEXT_LENGTH}"
+            )));
         }
         if let Some(seed) = self.seed
             && seed < 0

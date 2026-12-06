@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::CoreError;
 
+pub const MAX_ATTACHMENTS_PER_TURN: usize = 8;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageAttachment {
     pub filename: String,
@@ -62,13 +64,38 @@ impl ImageAttachment {
                 self.mime_type
             )));
         }
-        if self.data_base64.trim().is_empty() {
+        if !is_valid_standard_base64(&self.data_base64) {
             return Err(CoreError::Validation(
-                "image attachment base64 payload must not be empty".to_owned(),
+                "image attachment base64 payload must be valid standard base64".to_owned(),
             ));
         }
         Ok(())
     }
+}
+
+pub fn has_valid_image_magic_bytes(mime_type: &str, bytes: &[u8]) -> bool {
+    match mime_type {
+        "image/png" => bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]),
+        "image/jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+        "image/webp" => bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP",
+        _ => false,
+    }
+}
+
+fn is_valid_standard_base64(raw: &str) -> bool {
+    let bytes = raw.as_bytes();
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
+        return false;
+    }
+    let pad = bytes.iter().rev().take_while(|&&b| b == b'=').count();
+    if pad > 2 {
+        return false;
+    }
+    let data = &bytes[..bytes.len() - pad];
+    !data.is_empty()
+        && data
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,9 +126,19 @@ impl TextAttachment {
     }
 
     pub fn validate(&self) -> Result<(), CoreError> {
-        if self.filename.trim().is_empty() {
+        if self.filename.trim().is_empty() || self.filename.bytes().any(|b| b < 0x20 || b == 0x7F) {
             return Err(CoreError::Validation(
-                "text attachment filename must not be empty".to_owned(),
+                "text attachment filename must be non-empty without control characters".to_owned(),
+            ));
+        }
+        if self
+            .language
+            .bytes()
+            .any(|b| b == b'`' || b < 0x20 || b == 0x7F)
+        {
+            return Err(CoreError::Validation(
+                "text attachment language must not contain backticks or control characters"
+                    .to_owned(),
             ));
         }
         Ok(())
@@ -177,11 +214,13 @@ pub fn format_prompt_with_attachments(prompt: &str, files: &[TextAttachment]) ->
             out.push_str("\n\n");
         }
         let fence = safe_backtick_fence(&file.content);
+        let safe_name = sanitize_inline_filename(&file.filename);
+        let safe_lang = sanitize_fence_language(&file.language);
         out.push_str("### File: `");
-        out.push_str(&file.filename);
+        out.push_str(&safe_name);
         out.push_str("`\n");
         out.push_str(&fence);
-        out.push_str(&file.language);
+        out.push_str(&safe_lang);
         out.push('\n');
         out.push_str(&file.content);
         if !file.content.ends_with('\n') {
@@ -209,4 +248,33 @@ fn safe_backtick_fence(content: &str) -> String {
         }
     }
     "`".repeat(max_run.saturating_add(1).max(3))
+}
+
+fn sanitize_inline_filename(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|ch| match ch {
+            '`' => '\'',
+            c if c.is_control() => ' ',
+            other => other,
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "attachment".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn sanitize_fence_language(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '_' | '.'))
+        .collect();
+    if cleaned.is_empty() {
+        "text".to_owned()
+    } else {
+        cleaned
+    }
 }

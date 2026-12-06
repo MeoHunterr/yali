@@ -146,6 +146,9 @@ impl CoordinatorWorker {
         &mut self,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) -> Result<(), String> {
+        if let Some(token) = self.startup_warm_cancel.take() {
+            token.cancel();
+        }
         for (_, token) in self.active_cancels.drain() {
             token.cancel();
         }
@@ -153,12 +156,16 @@ impl CoordinatorWorker {
             srv.stop().await;
         }
         if let Some(unified) = &self.unified_provider {
+            unified.llama_manager().cancel_active_boot();
             unified
                 .llama_manager()
                 .set_eject_on_exit(self.settings.eject_model_on_exit);
             if self.settings.eject_model_on_exit {
                 let _ = unified.shutdown().await;
             }
+        }
+        if let Some(notify) = &self.shutdown_done {
+            notify.notify_waiters();
         }
         let _ = output
             .send(UiMessage::Coordinator(CoordinatorEvent::ExitReady))

@@ -16,12 +16,14 @@ pub mod traits;
 
 pub use api_server::{ApiRequestLog, ApiServerConfig, ApiServerStatus, DEFAULT_API_SERVER_PORT};
 pub use attachments::{
-    ImageAttachment, PendingAttachment, TextAttachment, format_prompt_with_attachments,
-    infer_fence_language, infer_image_mime_type,
+    ImageAttachment, MAX_ATTACHMENTS_PER_TURN, PendingAttachment, TextAttachment,
+    format_prompt_with_attachments, has_valid_image_magic_bytes, infer_fence_language,
+    infer_image_mime_type,
 };
 pub use brand::ModelBrand;
 pub use chat::{
-    ChatMessage, Conversation, ConversationId, GenerationParams, MessageId, Role, TokenMetrics,
+    ChatMessage, Conversation, ConversationId, GenerationParams, MAX_CONTEXT_LENGTH, MessageId,
+    Role, TokenMetrics,
 };
 pub use download::{DownloadId, DownloadJob, DownloadState};
 pub use engine::{EngineBackend, EngineInstallPhase, EngineInstallProgress, TargetOs};

@@ -13,6 +13,7 @@ use crate::api_http_guard::{
 };
 use crate::api_proxy::proxy_chat_completions;
 use crate::api_server::ServerContext;
+use crate::llama_process::{BUSY_LEASE_ERR_PREFIX, UpstreamLease};
 
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const BODY_READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -300,8 +301,8 @@ async fn handle_chat_completions(
             return (st, maybe_model, None);
         }
     };
-    let upstream_url = match ensure_gguf_upstream(ctx, &req_model).await {
-        Ok(url) => url,
+    let lease = match ensure_gguf_upstream(ctx, &req_model).await {
+        Ok(lease) => lease,
         Err((code, msg)) => {
             let st =
                 write_openai_error(socket, code, status_reason(code), "model_error", &msg, cors)
@@ -312,7 +313,8 @@ async fn handle_chat_completions(
     };
     let (status, tps) = proxy_chat_completions(
         &ctx.http,
-        &upstream_url,
+        &lease.base_url,
+        lease.api_key.as_deref(),
         body_json,
         cors,
         &ctx.cancel,
@@ -320,13 +322,14 @@ async fn handle_chat_completions(
     )
     .await
     .unwrap_or((502, None));
+    drop(lease);
     (status, Some(req_model), tps)
 }
 
 async fn ensure_gguf_upstream(
     ctx: &ServerContext,
     model_key: &str,
-) -> Result<String, (u16, String)> {
+) -> Result<UpstreamLease, (u16, String)> {
     let storage = Arc::clone(&ctx.storage);
     let models = tokio::task::spawn_blocking(move || storage.list_models())
         .await
@@ -340,11 +343,15 @@ async fn ensure_gguf_upstream(
         build_gguf_launch_spec(models, model_key, &guard)?
     };
     ctx.upstream
-        .resolve_model_endpoint(spec, &ctx.cancel)
+        .resolve_model_lease(spec, &ctx.cancel)
         .await
         .map_err(|err| match err {
             CoreError::Timeout(msg) => (504_u16, msg),
             CoreError::NotFound { .. } => (404_u16, err.to_string()),
+            CoreError::Cancelled => (503_u16, "server shutting down".to_owned()),
+            CoreError::Backend { message, .. } if message.starts_with(BUSY_LEASE_ERR_PREFIX) => {
+                (503_u16, message)
+            }
             other => (502_u16, other.to_string()),
         })
 }

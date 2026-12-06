@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use yali_core::{ChatMessage, Conversation, ConversationId, CoreError};
 
 use crate::error::StorageError;
+use crate::fs_perms::{prepare_database_path, tighten_database_sidecars};
 use crate::rows::{
     insert_message_row, map_conversation_row, map_message_row, upsert_message_row,
     validate_message_metrics,
@@ -20,18 +21,11 @@ pub struct Database {
 impl Database {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StorageError> {
         let path = path.as_ref();
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent).map_err(|err| {
-                CoreError::Storage(format!(
-                    "failed to create database directory {}: {err}",
-                    parent.display()
-                ))
-            })?;
-        }
+        prepare_database_path(path)?;
         let conn = Connection::open(path)?;
-        Self::from_connection(conn)
+        let db = Self::from_connection(conn)?;
+        tighten_database_sidecars(path)?;
+        Ok(db)
     }
 
     pub fn open_in_memory() -> Result<Self, StorageError> {
@@ -44,10 +38,18 @@ impl Database {
         conn.execute_batch(
             "PRAGMA journal_mode = WAL;
              PRAGMA synchronous = NORMAL;
-             PRAGMA foreign_keys = ON;",
+             PRAGMA foreign_keys = ON;
+             PRAGMA secure_delete = ON;",
         )?;
         run_migrations(&mut conn)?;
         Ok(Self { conn })
+    }
+
+    pub fn secure_delete_enabled(&self) -> Result<bool, StorageError> {
+        let raw = self
+            .conn
+            .pragma_query_value(None, "secure_delete", |row| row.get::<_, i64>(0))?;
+        Ok(raw != 0)
     }
 
     pub fn schema_version(&self) -> Result<u32, StorageError> {

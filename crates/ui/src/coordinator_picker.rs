@@ -46,7 +46,7 @@ async fn run_native_picker(
     let mut dialog = AsyncFileDialog::new();
     if let Some(dir) = initial_dir.map(str::trim).filter(|d| !d.is_empty()) {
         let p = Path::new(dir);
-        if p.is_dir() {
+        if tokio::fs::metadata(p).await.is_ok_and(|m| m.is_dir()) {
             dialog = dialog.set_directory(p);
         }
     }

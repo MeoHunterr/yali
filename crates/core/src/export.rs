@@ -119,9 +119,44 @@ pub fn sanitize_export_filename(title: &str, id: &ConversationId, format: Export
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .take(24)
         .collect();
-    if id_tail.is_empty() {
-        format!("{base}.{}", format.extension())
+    let raw_stem = if id_tail.is_empty() {
+        base.to_owned()
     } else {
-        format!("{base}-{id_tail}.{}", format.extension())
-    }
+        format!("{base}-{id_tail}")
+    };
+    let safe_stem = if is_windows_reserved_device_name(&raw_stem) {
+        format!("chat-{raw_stem}")
+    } else {
+        raw_stem
+    };
+    format!("{safe_stem}.{}", format.extension())
+}
+
+fn is_windows_reserved_device_name(stem: &str) -> bool {
+    let upper = stem.to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    )
 }

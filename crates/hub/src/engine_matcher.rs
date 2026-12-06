@@ -1,11 +1,11 @@
-use std::ffi::{OsStr, OsString};
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::time::Duration;
-
 use serde::{Deserialize, Serialize};
-use tokio::process::Command;
-use yali_core::{BackendKind, CoreError, EngineBackend, HardwareProfile, TargetOs};
+use yali_core::{CoreError, EngineBackend, HardwareProfile, TargetOs};
+
+pub use crate::engine_runtime_env::verify_llama_server_binary;
+#[cfg(test)]
+pub(crate) use crate::engine_runtime_env::{
+    build_companion_library_search_path, companion_library_env_key,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -219,121 +219,4 @@ fn score_cpu_asset(lower: &str, os: TargetOs) -> Option<u32> {
             0
         };
     Some(isa + arch_bonus)
-}
-
-pub async fn verify_llama_server_binary(
-    binary_path: &Path,
-    timeout: Duration,
-) -> Result<String, CoreError> {
-    let mut cmd = Command::new(binary_path);
-    cmd.arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    apply_companion_library_env(&mut cmd, binary_path);
-
-    let output = tokio::time::timeout(timeout, cmd.output())
-        .await
-        .map_err(|_| {
-            CoreError::Timeout(format!(
-                "llama-server --version timed out: {}",
-                binary_path.display()
-            ))
-        })?
-        .map_err(|err| CoreError::Backend {
-            kind: BackendKind::LlamaServerLocal,
-            message: format!("failed to execute {}: {err}", binary_path.display()),
-        })?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        return Err(CoreError::Backend {
-            kind: BackendKind::LlamaServerLocal,
-            message: format!(
-                "llama-server --version failed ({}): {stderr}",
-                output.status
-            ),
-        });
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let first_line = stdout
-        .lines()
-        .chain(stderr.lines())
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("llama-server verified")
-        .to_owned();
-    Ok(first_line)
-}
-
-pub(crate) const fn companion_library_env_key(os: TargetOs) -> &'static str {
-    match os {
-        TargetOs::Windows => "PATH",
-        TargetOs::MacOs => "DYLD_LIBRARY_PATH",
-        TargetOs::Linux => "LD_LIBRARY_PATH",
-    }
-}
-
-pub(crate) fn build_companion_library_search_path(
-    binary_path: &Path,
-    existing: Option<&OsStr>,
-    appdir: Option<&OsStr>,
-) -> Option<OsString> {
-    let raw_parent = binary_path.parent().filter(|p| !p.as_os_str().is_empty())?;
-    let bin_dir = if raw_parent.is_absolute() {
-        raw_parent.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .map(|cwd| cwd.join(raw_parent))
-            .unwrap_or_else(|_| raw_parent.to_path_buf())
-    };
-
-    let mut dirs: Vec<PathBuf> = vec![bin_dir.clone()];
-    if let Ok(canon) = std::fs::canonicalize(binary_path)
-        && let Some(canon_parent) = canon.parent()
-        && canon_parent != bin_dir
-    {
-        dirs.push(canon_parent.to_path_buf());
-    }
-    if let Some(sibling_lib) = bin_dir.parent().map(|p| p.join("lib"))
-        && sibling_lib.is_dir()
-        && !dirs.contains(&sibling_lib)
-    {
-        dirs.push(sibling_lib);
-    }
-
-    // Inside Linux AppImages, `$APPDIR/usr/lib` injects older `libstdc++`/`libvulkan` into
-    // `LD_LIBRARY_PATH`; keep companion `bin_dir` first and drop `$APPDIR` entries for external binaries.
-    let strip_appdir = appdir
-        .map(Path::new)
-        .filter(|ad| !ad.as_os_str().is_empty() && !bin_dir.starts_with(ad));
-
-    if let Some(raw_existing) = existing {
-        for entry in std::env::split_paths(raw_existing) {
-            if entry.as_os_str().is_empty() || dirs.contains(&entry) {
-                continue;
-            }
-            if strip_appdir.is_some_and(|ad| entry.starts_with(ad)) {
-                continue;
-            }
-            dirs.push(entry);
-        }
-    }
-    std::env::join_paths(dirs).ok()
-}
-
-fn apply_companion_library_env(cmd: &mut Command, binary_path: &Path) {
-    let os = TargetOs::current();
-    let env_key = companion_library_env_key(os);
-    let existing = std::env::var_os(env_key);
-    let appdir = (os == TargetOs::Linux)
-        .then(|| std::env::var_os("APPDIR"))
-        .flatten();
-    if let Some(joined) =
-        build_companion_library_search_path(binary_path, existing.as_deref(), appdir.as_deref())
-    {
-        cmd.env(env_key, joined);
-    }
 }

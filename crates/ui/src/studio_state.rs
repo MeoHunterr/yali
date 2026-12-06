@@ -285,7 +285,7 @@ impl AppState {
         if trimmed.chars().all(|c| c.is_ascii_digit()) {
             self.studio.ctx_size_input.clone_from(&raw);
             if let Ok(val) = trimmed.parse::<u32>()
-                && val >= 256
+                && (256..=yali_core::MAX_CONTEXT_LENGTH).contains(&val)
             {
                 self.mutate_active_params(|p| p.context_length = val);
             }
@@ -306,6 +306,13 @@ impl AppState {
     }
 
     fn request_attach_file(&mut self) {
+        if self.studio.pending_attachments.len() >= yali_core::MAX_ATTACHMENTS_PER_TURN {
+            self.show_error(format!(
+                "Maximum {} attachments per turn reached.",
+                yali_core::MAX_ATTACHMENTS_PER_TURN
+            ));
+            return;
+        }
         let path = self.studio.attach_path_input.trim().to_owned();
         if path.is_empty() {
             self.show_error("Enter a file or image path to attach to the prompt.");

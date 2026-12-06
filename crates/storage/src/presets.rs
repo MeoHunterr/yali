@@ -3,7 +3,7 @@ use yali_core::{CoreError, SamplingProfile, SystemPromptPreset};
 
 use crate::db::Database;
 use crate::error::StorageError;
-use crate::rows::invalid_col;
+use crate::rows::{invalid_col, to_from_sql_err};
 
 impl Database {
     pub fn upsert_prompt_preset(
@@ -38,13 +38,15 @@ impl Database {
         )?;
         let rows = stmt.query_map([], |row| {
             let builtin_raw: i64 = row.get(3)?;
-            Ok(SystemPromptPreset {
+            let preset = SystemPromptPreset {
                 id: row.get(0)?,
                 name: row.get(1)?,
                 content: row.get(2)?,
                 is_builtin: builtin_raw != 0,
                 updated_at_unix_ms: row.get(4)?,
-            })
+            };
+            preset.validate().map_err(to_from_sql_err)?;
+            Ok(preset)
         })?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
@@ -157,7 +159,7 @@ fn map_sampling_profile_row(row: &Row<'_>) -> rusqlite::Result<SamplingProfile> 
     let ctx_raw: i64 = row.get(7)?;
     let ctx_size = u32::try_from(ctx_raw).map_err(|_| invalid_col("ctx_size"))?;
     let builtin_raw: i64 = row.get(9)?;
-    Ok(SamplingProfile {
+    let profile = SamplingProfile {
         id: row.get(0)?,
         name: row.get(1)?,
         temperature: row.get(2)?,
@@ -169,5 +171,7 @@ fn map_sampling_profile_row(row: &Row<'_>) -> rusqlite::Result<SamplingProfile> 
         seed: row.get(8)?,
         is_builtin: builtin_raw != 0,
         updated_at_unix_ms: row.get(10)?,
-    })
+    };
+    profile.validate().map_err(to_from_sql_err)?;
+    Ok(profile)
 }

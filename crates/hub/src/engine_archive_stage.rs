@@ -60,6 +60,11 @@ pub(crate) fn create_unique_staging_dir(
         let candidate = parent_dir.join(format!(".{prefix}-{pid}-{nanos}-{seq}"));
         match fs::create_dir(&candidate) {
             Ok(()) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700));
+                }
                 return Ok(StagingDirGuard {
                     path: candidate,
                     committed: false,

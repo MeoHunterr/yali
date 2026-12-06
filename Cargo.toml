@@ -22,7 +22,8 @@ yali-hardware = { path = "crates/hardware" }
 yali-hub = { path = "crates/hub" }
 
 iced = { version = "0.14", default-features = false, features = ["wgpu", "tiny-skia", "crisp", "web-colors", "x11", "wayland", "tokio", "markdown", "highlighter", "advanced-shaping", "svg"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "process", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "fs", "process", "signal", "time"] }
+libc = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "gzip"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await"] }

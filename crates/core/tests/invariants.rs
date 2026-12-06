@@ -268,3 +268,103 @@ fn core_traits_are_dyn_compatible() {
     ) {
     }
 }
+
+#[test]
+fn context_cap_attachment_limits_magic_bytes_fences_exports_and_debug_redaction() {
+    use yali_core::{
+        ApiServerConfig, ExportFormat, ImageAttachment, MAX_ATTACHMENTS_PER_TURN,
+        MAX_CONTEXT_LENGTH, TextAttachment, format_prompt_with_attachments,
+        has_valid_image_magic_bytes, sanitize_export_filename,
+    };
+
+    let valid_params = GenerationParams {
+        context_length: MAX_CONTEXT_LENGTH,
+        ..GenerationParams::default()
+    };
+    assert!(valid_params.validate().is_ok());
+    let over_params = GenerationParams {
+        context_length: MAX_CONTEXT_LENGTH + 1,
+        ..GenerationParams::default()
+    };
+    assert!(matches!(
+        over_params.validate(),
+        Err(CoreError::Validation(_))
+    ));
+
+    let bad_b64 = ImageAttachment {
+        filename: "pic.png".to_owned(),
+        mime_type: "image/png".to_owned(),
+        data_base64: "not valid base64!!!".to_owned(),
+    };
+    assert!(matches!(bad_b64.validate(), Err(CoreError::Validation(_))));
+
+    assert!(has_valid_image_magic_bytes(
+        "image/png",
+        &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 0]
+    ));
+    assert!(!has_valid_image_magic_bytes("image/png", b"not-a-png"));
+    assert!(has_valid_image_magic_bytes(
+        "image/jpeg",
+        &[0xFF, 0xD8, 0xFF, 0xE0]
+    ));
+    assert!(has_valid_image_magic_bytes(
+        "image/webp",
+        b"RIFFxxxxWEBPdata"
+    ));
+    assert!(!has_valid_image_magic_bytes("image/webp", b"RIFFxxxxAVI "));
+
+    let Ok(conv_id) = ConversationId::new("c-att") else {
+        return;
+    };
+    let Ok(msg_id) = MessageId::new("m-att") else {
+        return;
+    };
+    let Ok(sample_img) = ImageAttachment::from_bytes("a.png", &[0x89, b'P', b'N', b'G']) else {
+        return;
+    };
+    let too_many_imgs = ChatMessage {
+        id: msg_id,
+        conversation_id: conv_id,
+        role: Role::User,
+        content: "hi".to_owned(),
+        images: vec![sample_img; MAX_ATTACHMENTS_PER_TURN + 1],
+        reasoning_content: None,
+        metrics: None,
+        created_at_unix_ms: 1,
+    };
+    assert!(matches!(
+        too_many_imgs.validate(),
+        Err(CoreError::Validation(_))
+    ));
+
+    let tricky = TextAttachment {
+        filename: "evil`name\ninjected.rs".to_owned(),
+        language: "rust```evil\n".to_owned(),
+        content: "fn main() {}".to_owned(),
+    };
+    assert!(tricky.validate().is_err());
+    let formatted = format_prompt_with_attachments("check", &[tricky]);
+    assert!(!formatted.contains("```rust```"));
+    assert!(!formatted.contains("evil`name"));
+
+    let Ok(sym_id) = ConversationId::new("___") else {
+        return;
+    };
+    assert_eq!(
+        sanitize_export_filename("CON", &sym_id, ExportFormat::Markdown),
+        "chat-con.md"
+    );
+    assert_eq!(
+        sanitize_export_filename("nul", &sym_id, ExportFormat::Json),
+        "chat-nul.json"
+    );
+
+    let cfg = ApiServerConfig {
+        port: 11435,
+        enable_cors: false,
+        api_key: Some("sk-top-secret-key".to_owned()),
+    };
+    let dbg = format!("{cfg:?}");
+    assert!(!dbg.contains("sk-top-secret-key"));
+    assert!(dbg.contains("<redacted>"));
+}

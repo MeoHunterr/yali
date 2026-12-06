@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::fmt;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use yali_core::{
 use crate::error::HubError;
 use crate::http::{
     DEFAULT_CONNECT_TIMEOUT, MAX_README_RESPONSE_BYTES, YALI_USER_AGENT, build_http_client,
-    decode_json_response, read_bounded_bytes,
+    decode_json_response, is_https_or_loopback_http, read_bounded_bytes,
 };
 use crate::parser::{RawHfModel, parse_model_details, parse_summary_with_fit_hint};
 use crate::recommend::rank_query_results;
@@ -24,12 +25,23 @@ pub const STAFF_PICK_QUERIES: &[&str] = &[
     "gemma-3-GGUF",
 ];
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HubClientConfig {
     pub base_url: String,
     pub hf_token: Option<String>,
     pub timeout: Duration,
     pub staff_pick_queries: Vec<String>,
+}
+
+impl fmt::Debug for HubClientConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HubClientConfig")
+            .field("base_url", &self.base_url)
+            .field("hf_token", &self.hf_token.as_ref().map(|_| "<redacted>"))
+            .field("timeout", &self.timeout)
+            .field("staff_pick_queries", &self.staff_pick_queries)
+            .finish()
+    }
 }
 
 impl Default for HubClientConfig {
@@ -43,13 +55,23 @@ impl Default for HubClientConfig {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct HubClient {
     http: reqwest::Client,
     request_timeout: Duration,
     base_url: String,
     hf_token: Arc<RwLock<Option<String>>>,
     staff_pick_queries: Vec<String>,
+}
+
+impl fmt::Debug for HubClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HubClient")
+            .field("request_timeout", &self.request_timeout)
+            .field("base_url", &self.base_url)
+            .field("hf_token", &self.hf_token().as_ref().map(|_| "<redacted>"))
+            .finish()
+    }
 }
 
 impl HubClient {
@@ -180,7 +202,9 @@ impl HubClient {
 
     pub(crate) fn apply_auth(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         let builder = builder.header(USER_AGENT, YALI_USER_AGENT);
-        if let Some(token) = self.hf_token() {
+        if is_https_or_loopback_http(&self.base_url)
+            && let Some(token) = self.hf_token()
+        {
             builder.header(AUTHORIZATION, format!("Bearer {token}"))
         } else {
             builder

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use iced::keyboard::{self, Key, key::Named};
@@ -6,7 +7,7 @@ use iced::widget::{markdown, text_editor};
 use iced::{Subscription, Task, Theme};
 use tokio::sync::mpsc;
 use yali_core::{
-    AppCommand, BackendKind, ChatMessage, Conversation, ConversationId, HardwareProfile, MessageId,
+    BackendKind, ChatMessage, Conversation, ConversationId, HardwareProfile, MessageId,
     ModelDescriptor, OffloadPlan, RequestId, ThemeMode,
 };
 
@@ -14,8 +15,8 @@ use crate::coordinator;
 use crate::hub_state::HubState;
 use crate::layout_state::{LayoutState, shortcut_message};
 use crate::message::{
-    ActiveView, CoordinatorCommand, CoordinatorEvent, ModelChoice, RemoteBackendOption,
-    StudioSettings, Toast, ToastKind, UiMessage,
+    ActiveView, CoordinatorCommand, ModelChoice, RemoteBackendOption, StudioSettings, Toast,
+    ToastKind, UiMessage,
 };
 use crate::server_state::ServerUiState;
 use crate::studio_state::StudioUxState;
@@ -74,7 +75,6 @@ impl ActiveStream {
     }
 }
 
-#[derive(Debug)]
 pub struct AppState {
     pub active_view: ActiveView,
     pub conversations: Vec<Conversation>,
@@ -108,6 +108,22 @@ pub struct AppState {
     pub theme_mode: ThemeMode,
     pub(crate) coordinator_tx: Option<mpsc::Sender<CoordinatorCommand>>,
     next_id_seq: u64,
+}
+
+impl fmt::Debug for AppState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let remote_key = (!self.remote_api_key_input.is_empty()).then_some("<redacted>");
+        let hf_key = (!self.hf_token_input.is_empty()).then_some("<redacted>");
+        f.debug_struct("AppState")
+            .field("active_view", &self.active_view)
+            .field("active_conversation_id", &self.active_conversation_id)
+            .field("active_model_id", &self.active_model_id)
+            .field("settings", &self.settings)
+            .field("remote_api_key_input", &remote_key)
+            .field("hf_token_input", &hf_key)
+            .field("server", &self.server)
+            .finish()
+    }
 }
 
 impl Default for AppState {
@@ -252,109 +268,6 @@ impl AppState {
     #[cfg(test)]
     pub fn set_prompt_text(&mut self, prompt: &str) {
         self.composer_content = text_editor::Content::with_text(prompt);
-    }
-
-    pub fn update(&mut self, message: UiMessage) -> Task<UiMessage> {
-        match message {
-            UiMessage::CopyCode(code) => {
-                self.last_copied_code = Some(code.clone());
-                iced::clipboard::write(code)
-            }
-            UiMessage::CopyMessage {
-                message_id,
-                content,
-            } => {
-                self.studio.last_copied_message_id = Some(message_id);
-                iced::clipboard::write(content)
-            }
-            UiMessage::CopyServerEndpoint => self.copy_server_endpoint(),
-            UiMessage::MarkdownLinkClicked(url) => {
-                self.show_notice(format!("Copied link: {url}"));
-                iced::clipboard::write(url)
-            }
-            UiMessage::ComposerAction(action) => {
-                self.composer_content.perform(action);
-                Task::none()
-            }
-            UiMessage::SubmitPrompt => {
-                self.layout.chat_pinned_to_bottom = true;
-                self.submit_prompt();
-                self.snap_chat_to_bottom()
-            }
-            UiMessage::Stream(ev) => self.handle_stream_event_task(ev),
-            UiMessage::CancelStream => {
-                self.cancel_active_stream();
-                Task::none()
-            }
-            UiMessage::SelectActiveModel(choice) => {
-                self.apply_active_model(choice.id);
-                Task::none()
-            }
-            UiMessage::WindowCloseRequested => self.request_window_close(),
-            UiMessage::ForceExit | UiMessage::Coordinator(CoordinatorEvent::ExitReady) => {
-                iced::exit()
-            }
-            msg @ (UiMessage::HubSearchQueryChanged(_) | UiMessage::HubCopyRepoId(_)) => {
-                self.handle_hub_task_message(msg)
-            }
-            other => {
-                self.handle_sync_message(other);
-                Task::none()
-            }
-        }
-    }
-
-    fn handle_sync_message(&mut self, message: UiMessage) {
-        match message {
-            UiMessage::SwitchView(view) => self.switch_view(view),
-            UiMessage::NewChat => self.create_new_chat(),
-            UiMessage::SelectConversation(id) => self.select_conversation(id),
-            UiMessage::DeleteConversation(id) => self.delete_conversation(id),
-            UiMessage::SearchChanged(query) => {
-                self.fts_matched_ids = None;
-                self.search_query = query.clone();
-                self.dispatch(CoordinatorCommand::SearchConversations { query });
-            }
-            UiMessage::ProbeHardware => {
-                self.dispatch(CoordinatorCommand::Core(AppCommand::ProbeHardware));
-            }
-            UiMessage::DismissBanner => self.clear_toast(),
-            UiMessage::ToggleReasoning(msg_id) => {
-                if let Some(stream) = self
-                    .active_stream
-                    .as_mut()
-                    .filter(|s| s.assistant_message_id == msg_id)
-                {
-                    stream.reasoning_expanded = !stream.reasoning_expanded;
-                }
-                if let Some(entry) = self
-                    .active_entries
-                    .iter_mut()
-                    .find(|e| e.message.id == msg_id)
-                {
-                    entry.reasoning_expanded = !entry.reasoning_expanded;
-                }
-            }
-            other => self.handle_secondary_message(other),
-        }
-    }
-
-    fn handle_secondary_message(&mut self, message: UiMessage) {
-        match message {
-            UiMessage::Coordinator(CoordinatorEvent::ThemeModeLoaded(mode)) => {
-                self.apply_loaded_theme_mode(mode);
-            }
-            UiMessage::Coordinator(ev) => self.handle_coordinator_event(ev),
-            other => {
-                if !self.handle_layout_message(other.clone())
-                    && !self.handle_model_ui_message(other.clone())
-                    && !self.handle_studio_ux_message(other.clone())
-                    && !self.handle_turn_action_message(other.clone())
-                {
-                    let _ = self.handle_hub_task_message(other);
-                }
-            }
-        }
     }
 
     pub fn toast_for_active_view(&self) -> Option<&Toast> {

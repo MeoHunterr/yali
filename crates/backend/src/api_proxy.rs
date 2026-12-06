@@ -1,12 +1,11 @@
 use std::io;
-use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
 use futures::StreamExt;
 use reqwest::header::{ACCEPT, ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_TYPE};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
-use yali_core::{BackendKind, BoxFuture, CancellationToken, CoreError};
+use yali_core::{BackendKind, CancellationToken, CoreError};
 
 use crate::api_http_guard::{
     cors_block, flush_timeout, status_reason, write_all_timeout, write_json_response,
@@ -15,53 +14,19 @@ use crate::api_http_guard::{
 use crate::api_proxy_payload::{
     extract_json_tps, record_sse_metrics, sanitize_openai_chat_request, synthesize_json_from_sse,
 };
+#[cfg(test)]
+pub(crate) use crate::api_server::ApiUpstream;
 use crate::http_stream::{
     MAX_ERROR_BODY_BYTES, MAX_JSON_BODY_BYTES, read_bounded_bytes_cancellable,
     read_truncated_bytes_cancellable,
 };
-use crate::llama_process::{LlamaLaunchSpec, LlamaServerManager};
 use crate::sse::SseParser;
 use crate::wire::{StreamTimingTracker, resolve_chat_url};
-
-pub trait ApiUpstream: Send + Sync {
-    fn resolve_model_endpoint<'a>(
-        &'a self,
-        spec: LlamaLaunchSpec,
-        cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, CoreError>>;
-}
-
-impl ApiUpstream for LlamaServerManager {
-    fn resolve_model_endpoint<'a>(
-        &'a self,
-        spec: LlamaLaunchSpec,
-        cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, CoreError>> {
-        Box::pin(self.ensure_running(spec, cancel))
-    }
-}
-
-pub(crate) struct SwappableLlamaUpstream {
-    pub slot: RwLock<Arc<LlamaServerManager>>,
-}
-
-impl ApiUpstream for SwappableLlamaUpstream {
-    fn resolve_model_endpoint<'a>(
-        &'a self,
-        spec: LlamaLaunchSpec,
-        cancel: &'a CancellationToken,
-    ) -> BoxFuture<'a, Result<String, CoreError>> {
-        let mgr = match self.slot.read() {
-            Ok(guard) => Arc::clone(&guard),
-            Err(poisoned) => Arc::clone(&poisoned.into_inner()),
-        };
-        Box::pin(async move { mgr.ensure_running(spec, cancel).await })
-    }
-}
 
 pub(crate) async fn proxy_chat_completions(
     http: &reqwest::Client,
     upstream_base_url: &str,
+    upstream_api_key: Option<&str>,
     raw_body_json: Value,
     enable_cors: bool,
     cancel: &CancellationToken,
@@ -70,15 +35,35 @@ pub(crate) async fn proxy_chat_completions(
     let chat_url = resolve_chat_url(upstream_base_url);
     let mut body_json = sanitize_openai_chat_request(raw_body_json);
     if body_json.get("stream").and_then(Value::as_bool) == Some(true) {
-        proxy_streaming_chat(http, &chat_url, &mut body_json, enable_cors, cancel, socket).await
+        proxy_streaming_chat(
+            http,
+            &chat_url,
+            upstream_api_key,
+            &mut body_json,
+            enable_cors,
+            cancel,
+            socket,
+        )
+        .await
     } else {
-        proxy_non_streaming_chat(http, &chat_url, &mut body_json, enable_cors, cancel, socket).await
+        proxy_non_streaming_chat(
+            http,
+            &chat_url,
+            upstream_api_key,
+            &mut body_json,
+            enable_cors,
+            cancel,
+            socket,
+        )
+        .await
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send_upstream_chat(
     http: &reqwest::Client,
     chat_url: &str,
+    upstream_api_key: Option<&str>,
     body_json: &Value,
     accept_sse: bool,
     enable_cors: bool,
@@ -86,6 +71,9 @@ async fn send_upstream_chat(
     socket: &mut TcpStream,
 ) -> io::Result<Result<reqwest::Response, u16>> {
     let mut builder = http.post(chat_url).json(body_json);
+    if let Some(key) = upstream_api_key.filter(|k| !k.trim().is_empty()) {
+        builder = builder.bearer_auth(key);
+    }
     if accept_sse {
         builder = builder
             .header(ACCEPT, "text/event-stream")
@@ -120,6 +108,7 @@ async fn send_upstream_chat(
 async fn proxy_streaming_chat(
     http: &reqwest::Client,
     chat_url: &str,
+    upstream_api_key: Option<&str>,
     body_json: &mut Value,
     enable_cors: bool,
     cancel: &CancellationToken,
@@ -131,13 +120,21 @@ async fn proxy_streaming_chat(
             .or_insert_with(|| json!({"include_usage": true}));
     }
     let started_at = Instant::now();
-    let resp =
-        match send_upstream_chat(http, chat_url, body_json, true, enable_cors, cancel, socket)
-            .await?
-        {
-            Ok(r) => r,
-            Err(st) => return Ok((st, None)),
-        };
+    let resp = match send_upstream_chat(
+        http,
+        chat_url,
+        upstream_api_key,
+        body_json,
+        true,
+        enable_cors,
+        cancel,
+        socket,
+    )
+    .await?
+    {
+        Ok(r) => r,
+        Err(st) => return Ok((st, None)),
+    };
     if !resp.status().is_success() {
         return forward_upstream_error(resp, enable_cors, cancel, socket).await;
     }
@@ -197,6 +194,7 @@ async fn pump_sse_proxy(
 async fn proxy_non_streaming_chat(
     http: &reqwest::Client,
     chat_url: &str,
+    upstream_api_key: Option<&str>,
     body_json: &mut Value,
     enable_cors: bool,
     cancel: &CancellationToken,
@@ -209,6 +207,7 @@ async fn proxy_non_streaming_chat(
     let resp = match send_upstream_chat(
         http,
         chat_url,
+        upstream_api_key,
         body_json,
         false,
         enable_cors,

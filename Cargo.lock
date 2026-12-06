@@ -5135,6 +5135,7 @@ dependencies = [
  "flate2",
  "futures",
  "iced",
+ "libc",
  "rfd",
  "serde",
  "serde_json",
@@ -5154,6 +5155,7 @@ name = "yali-backend"
 version = "0.3.0"
 dependencies = [
  "futures",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",
@@ -5203,6 +5205,7 @@ dependencies = [
 name = "yali-storage"
 version = "0.3.0"
 dependencies = [
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

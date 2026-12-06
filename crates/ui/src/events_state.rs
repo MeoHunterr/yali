@@ -64,7 +64,14 @@ impl AppState {
             CoordinatorEvent::AttachmentLoaded(att) => {
                 self.studio.attach_path_input.clear();
                 self.studio.attach_bar_open = false;
-                self.studio.pending_attachments.push(att);
+                if self.studio.pending_attachments.len() >= yali_core::MAX_ATTACHMENTS_PER_TURN {
+                    self.show_error(format!(
+                        "Maximum {} attachments per turn reached.",
+                        yali_core::MAX_ATTACHMENTS_PER_TURN
+                    ));
+                } else {
+                    self.studio.pending_attachments.push(att);
+                }
             }
             CoordinatorEvent::ConversationExported { path, format } => {
                 self.show_notice(format!("Exported .{format} conversation to {path}"));

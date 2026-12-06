@@ -14,7 +14,7 @@ pub use crate::message_types::{
     format_bytes_gib,
 };
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BootstrapSnapshot {
     pub conversations: Vec<Conversation>,
     pub models: Vec<ModelDescriptor>,
@@ -28,7 +28,7 @@ pub struct BootstrapSnapshot {
     pub sampling_profiles: Vec<SamplingProfile>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum CoordinatorCommand {
     Core(AppCommand),
     SaveConversation(Conversation),
@@ -166,7 +166,7 @@ pub enum CoordinatorEvent {
     Error(String),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum UiMessage {
     SwitchView(ActiveView),
     SelectLibraryTab(LibraryTab),

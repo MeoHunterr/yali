@@ -2,6 +2,7 @@ mod branching;
 pub mod db;
 mod downloads;
 pub mod error;
+mod fs_perms;
 mod lifecycle;
 mod presets;
 mod registry;

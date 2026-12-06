@@ -5,9 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use yali_core::{CoreError, GpuVendor, HardwareProbe};
 
 use super::{
-    SystemHardwareProbe, parse_macos_vm_stat, parse_nvidia_smi_csv, parse_proc_meminfo,
-    parse_windows_memory_output, probe_drm_gpus,
+    SystemHardwareProbe, parse_macos_vm_stat, parse_proc_meminfo, parse_windows_memory_output,
 };
+use crate::probe_gpu::{parse_nvidia_smi_csv, probe_drm_gpus};
 
 #[test]
 fn proc_meminfo_parses_available_and_legacy_fallback() -> Result<(), Box<dyn Error>> {
@@ -139,4 +139,19 @@ fn live_host_probe_satisfies_core_invariants() -> Result<(), Box<dyn Error>> {
     assert!(profile.available_system_ram_bytes <= profile.total_system_ram_bytes);
     assert!(profile.cpu_cores >= 1);
     Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn subprocess_probe_enforces_timeout_and_kills_stalled_child() {
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    let res = crate::probe_gpu::run_command_stdout_with_timeout(
+        "sh",
+        &["-c", "sleep 10"],
+        Duration::from_millis(120),
+    );
+    assert!(res.is_none());
+    assert!(start.elapsed() < Duration::from_secs(2));
 }

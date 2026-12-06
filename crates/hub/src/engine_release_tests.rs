@@ -181,6 +181,11 @@ fn companion_library_env_prepends_bin_dir_and_strips_appimage_mount() -> TestRes
     let appdir = root.join("mount_Yali");
     let external = root.join("opt/vulkan/lib");
     std::fs::create_dir_all(&bin_dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o755))?;
+    }
 
     let existing = std::env::join_paths([appdir.join("usr/lib"), external.clone()])?;
     let search = build_companion_library_search_path(
@@ -190,7 +195,21 @@ fn companion_library_env_prepends_bin_dir_and_strips_appimage_mount() -> TestRes
     )
     .ok_or("missing search path")?;
     let dirs: Vec<PathBuf> = std::env::split_paths(&search).collect();
-    assert_eq!(dirs, vec![bin_dir, external]);
+    assert_eq!(dirs, vec![bin_dir.clone(), external.clone()]);
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin_dir, std::fs::Permissions::from_mode(0o775))?;
+        let untrusted = build_companion_library_search_path(
+            &bin_dir.join("llama-server"),
+            Some(&existing),
+            Some(appdir.as_os_str()),
+        )
+        .ok_or("missing fallback search path")?;
+        let untrusted_dirs: Vec<PathBuf> = std::env::split_paths(&untrusted).collect();
+        assert_eq!(untrusted_dirs, vec![external]);
+    }
 
     let _ = std::fs::remove_dir_all(&root);
     Ok(())

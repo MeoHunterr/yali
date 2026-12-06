@@ -136,7 +136,7 @@ impl CoordinatorWorker {
     pub(crate) async fn handle_completed_engine_install(&mut self, binary_path: &str) {
         self.settings.llama_binary_path = binary_path.to_owned();
         let _ = self.repo.save_setting(SETTINGS_KEY, &self.settings).await;
-        let _ = self.rebuild_unified_provider().await;
+        let _ = self.update_llama_binary_provider().await;
     }
 
     pub(crate) async fn start_api_server(

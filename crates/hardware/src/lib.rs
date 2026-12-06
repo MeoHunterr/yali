@@ -4,6 +4,7 @@ pub mod gguf;
 pub mod inspector;
 pub mod planner;
 pub mod probe;
+mod probe_gpu;
 
 pub type HardwareResult<T> = Result<T, yali_core::CoreError>;
 

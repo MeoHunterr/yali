@@ -1,0 +1,248 @@
+use std::error::Error;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use yali_core::{
+    BackendKind, Conversation, ConversationId, GenerationParams, GgufMetadata,
+    MAX_ATTACHMENTS_PER_TURN, ModelDescriptor, PendingAttachment, TextAttachment,
+};
+
+use crate::coordinator_bootstrap::resolve_startup_ctx_size;
+use crate::coordinator_studio::load_attachment_from_disk;
+use crate::message::{
+    BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, StudioSettings, ToastKind, UiMessage,
+};
+use crate::state::AppState;
+use crate::state_dispatch::sanitize_copyable_url;
+
+type TestResult = Result<(), Box<dyn Error + Send + Sync>>;
+
+#[test]
+fn debug_formatting_redacts_all_secret_fields_across_ui_and_messages() {
+    let settings = StudioSettings {
+        openai_api_key: Some("sk-openai-secret-1".to_owned()),
+        api_server_key: Some("sk-server-secret-2".to_owned()),
+        ..StudioSettings::default()
+    };
+    let s_dbg = format!("{settings:?}");
+    assert!(!s_dbg.contains("sk-openai-secret-1"));
+    assert!(!s_dbg.contains("sk-server-secret-2"));
+
+    let snap = BootstrapSnapshot {
+        conversations: Vec::new(),
+        models: Vec::new(),
+        offload_plans: Vec::new(),
+        hardware: None,
+        settings,
+        downloads: Vec::new(),
+        hf_token: Some("hf_secret_token_3".to_owned()),
+        llama_binary_available: true,
+        prompt_presets: Vec::new(),
+        sampling_profiles: Vec::new(),
+    };
+    assert!(!format!("{snap:?}").contains("hf_secret_token_3"));
+
+    let cmd1 = CoordinatorCommand::SaveRemoteEndpoint {
+        backend: BackendKind::OpenAiCompatible,
+        base_url: "https://api.openai.com/v1".to_owned(),
+        api_key: Some("sk-cmd-secret-4".to_owned()),
+        explicit_model_id: None,
+        supports_vision: false,
+    };
+    assert!(!format!("{cmd1:?}").contains("sk-cmd-secret-4"));
+
+    let cmd2 = CoordinatorCommand::SaveHubSettings {
+        hf_token: Some("hf_cmd_secret_5".to_owned()),
+        default_models_dir: "./models".to_owned(),
+    };
+    assert!(!format!("{cmd2:?}").contains("hf_cmd_secret_5"));
+
+    for msg in [
+        UiMessage::RemoteApiKeyInputChanged("sk-ui-secret-6".to_owned()),
+        UiMessage::HfTokenInputChanged("hf_ui_secret_7".to_owned()),
+        UiMessage::ServerApiKeyInputChanged("sk-srv-secret-8".to_owned()),
+    ] {
+        let rendered = format!("{msg:?}");
+        assert!(!rendered.contains("secret"));
+        assert!(rendered.contains("<redacted>"));
+    }
+
+    let mut state = AppState::default();
+    state.remote_api_key_input = "sk-state-secret-9".to_owned();
+    state.hf_token_input = "hf_state_secret_10".to_owned();
+    state.server.api_key_input = "sk-srvstate-secret-11".to_owned();
+    let state_dbg = format!("{state:?}");
+    assert!(!state_dbg.contains("secret"));
+}
+
+#[test]
+fn markdown_link_sanitization_blocks_control_chars_and_non_http_schemes() {
+    assert_eq!(
+        sanitize_copyable_url("https://example.com/docs?q=1"),
+        Some("https://example.com/docs?q=1".to_owned())
+    );
+    assert_eq!(
+        sanitize_copyable_url("http://127.0.0.1:8080/test"),
+        Some("http://127.0.0.1:8080/test".to_owned())
+    );
+    assert_eq!(sanitize_copyable_url("javascript:alert(1)"), None);
+    assert_eq!(sanitize_copyable_url("file:///etc/passwd"), None);
+    assert_eq!(sanitize_copyable_url("https://ok.com\nrm -rf /"), None);
+    assert_eq!(sanitize_copyable_url("https://ok.com\r\nevil"), None);
+    assert_eq!(sanitize_copyable_url("https://ok.com with space"), None);
+    assert_eq!(sanitize_copyable_url("https://"), None);
+
+    let mut state = AppState::default();
+    let _ = state.update(UiMessage::MarkdownLinkClicked(
+        "https://ok.com\nmalicious".to_owned(),
+    ));
+    let toast = state.toast.as_ref();
+    assert!(matches!(toast.map(|t| t.kind), Some(ToastKind::Error)));
+}
+
+#[test]
+fn attachment_turn_cap_blocks_ninth_attachment() -> TestResult {
+    let mut state = AppState::default();
+    for idx in 0..MAX_ATTACHMENTS_PER_TURN {
+        let att =
+            PendingAttachment::Text(TextAttachment::from_utf8(format!("f{idx}.txt"), "hello")?);
+        let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::AttachmentLoaded(
+            att,
+        )));
+    }
+    assert_eq!(
+        state.studio.pending_attachments.len(),
+        MAX_ATTACHMENTS_PER_TURN
+    );
+
+    let extra = PendingAttachment::Text(TextAttachment::from_utf8("extra.txt", "blocked")?);
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::AttachmentLoaded(
+        extra,
+    )));
+    assert_eq!(
+        state.studio.pending_attachments.len(),
+        MAX_ATTACHMENTS_PER_TURN
+    );
+    assert!(matches!(
+        state.toast.as_ref().map(|t| t.kind),
+        Some(ToastKind::Error)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn attachment_loader_validates_image_magic_bytes_and_bounded_reads() -> TestResult {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let dir = std::env::temp_dir().join(format!("yali-att-sec-{}-{stamp}", std::process::id()));
+    tokio::fs::create_dir_all(&dir).await?;
+
+    let fake_png = dir.join("spoofed.png");
+    tokio::fs::write(&fake_png, b"#!/bin/sh\necho fake").await?;
+    assert!(load_attachment_from_disk(&fake_png).await.is_err());
+
+    let real_png = dir.join("valid.png");
+    tokio::fs::write(
+        &real_png,
+        &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2],
+    )
+    .await?;
+    let loaded = load_attachment_from_disk(&real_png).await?;
+    assert!(loaded.is_image());
+
+    let too_big_txt = dir.join("huge.txt");
+    tokio::fs::write(&too_big_txt, vec![b'x'; 520 * 1024]).await?;
+    assert!(load_attachment_from_disk(&too_big_txt).await.is_err());
+
+    let _ = tokio::fs::remove_dir_all(&dir).await;
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn desktop_entry_rejects_newlines_and_escapes_special_exec_chars() -> TestResult {
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let root = std::env::temp_dir().join(format!("yali-xdg-sec-{}-{stamp}", std::process::id()));
+
+    assert!(
+        crate::linux_desktop::ensure_xdg_integration_in(&root, "/opt/yali\nExec=evil").is_err()
+    );
+    assert!(crate::linux_desktop::ensure_xdg_integration_in(&root, "/opt/yali\revil").is_err());
+
+    let tricky = "/opt/my $dir/yali 100% \"v1\" `cmd`\\bin";
+    let changed = crate::linux_desktop::ensure_xdg_integration_in(&root, tricky)?;
+    assert!(changed);
+    let desktop_path = root
+        .join("applications")
+        .join(format!("{}.desktop", crate::app_icon::APP_ID));
+    let content = std::fs::read_to_string(&desktop_path)?;
+    assert!(content.contains(r#"Exec="/opt/my \$dir/yali 100%% \"v1\" \`cmd\`\\bin""#));
+
+    let _ = std::fs::remove_dir_all(&root);
+    Ok(())
+}
+
+#[test]
+fn startup_ctx_size_matches_default_or_conversation_clamped_to_gguf() -> TestResult {
+    let model = ModelDescriptor {
+        id: "gemma-3-1b".to_owned(),
+        display_name: "Gemma 3 1B".to_owned(),
+        backend: BackendKind::LlamaServerLocal,
+        location: "/models/gemma.gguf".to_owned(),
+        gguf: Some(GgufMetadata {
+            architecture: "gemma3".to_owned(),
+            parameter_count: 1_000_000_000,
+            quantization: "Q8_0".to_owned(),
+            block_count: 26,
+            context_length: 32_768,
+            file_size_bytes: 1_000_000_000,
+        }),
+        mmproj_path: None,
+        supports_reasoning: false,
+        supports_vision: false,
+    };
+    assert_eq!(resolve_startup_ctx_size(&model, &[]), 4096);
+
+    let conv = Conversation {
+        id: ConversationId::new("c1")?,
+        title: "Custom".to_owned(),
+        model_id: Some("gemma-3-1b".to_owned()),
+        params: GenerationParams {
+            context_length: 8192,
+            ..GenerationParams::default()
+        },
+        messages: Vec::new(),
+        created_at_unix_ms: 1,
+        updated_at_unix_ms: 1,
+    };
+    assert_eq!(resolve_startup_ctx_size(&model, &[conv]), 8192);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn export_enforces_0700_dir_and_0600_file_permissions() -> TestResult {
+    use std::os::unix::fs::PermissionsExt;
+
+    use yali_core::ExportFormat;
+
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+    let dir = std::env::temp_dir().join(format!("yali-exp-sec-{}-{stamp}", std::process::id()));
+    let conv = Conversation {
+        id: ConversationId::new("c-exp-1")?,
+        title: "Secret Chat".to_owned(),
+        model_id: None,
+        params: GenerationParams::default(),
+        messages: Vec::new(),
+        created_at_unix_ms: 1,
+        updated_at_unix_ms: 1,
+    };
+
+    crate::coordinator_studio::test_export_into_dir(&conv, ExportFormat::Markdown, &dir).await?;
+    let dir_mode = std::fs::metadata(&dir)?.permissions().mode() & 0o777;
+    assert_eq!(dir_mode, 0o700);
+    let expected = dir.join("secret-chat-c-exp-1.md");
+    let file_mode = std::fs::metadata(&expected)?.permissions().mode() & 0o777;
+    assert_eq!(file_mode, 0o600);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}

@@ -165,7 +165,7 @@ impl fmt::Display for RemoteBackendOption {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StudioSettings {
     pub llama_binary_path: String,
     pub ollama_url: String,
@@ -186,6 +186,31 @@ pub struct StudioSettings {
     pub eject_model_on_exit: bool,
     #[serde(default)]
     pub last_used_model_id: Option<String>,
+}
+
+impl fmt::Debug for StudioSettings {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StudioSettings")
+            .field("llama_binary_path", &self.llama_binary_path)
+            .field("ollama_url", &self.ollama_url)
+            .field("openai_url", &self.openai_url)
+            .field(
+                "openai_api_key",
+                &self.openai_api_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field("active_model_id", &self.active_model_id)
+            .field("default_models_dir", &self.default_models_dir)
+            .field("api_server_port", &self.api_server_port)
+            .field("api_server_cors", &self.api_server_cors)
+            .field(
+                "api_server_key",
+                &self.api_server_key.as_ref().map(|_| "<redacted>"),
+            )
+            .field("auto_load_last_model", &self.auto_load_last_model)
+            .field("eject_model_on_exit", &self.eject_model_on_exit)
+            .field("last_used_model_id", &self.last_used_model_id)
+            .finish()
+    }
 }
 
 const fn default_api_port() -> u16 {
@@ -229,6 +254,16 @@ pub fn default_models_dir() -> String {
         && !xdg.trim().is_empty()
     {
         return Path::new(&xdg)
+            .join("yali")
+            .join("models")
+            .to_string_lossy()
+            .into_owned();
+    }
+    if cfg!(target_os = "windows")
+        && let Ok(appdata) = std::env::var("LOCALAPPDATA")
+        && !appdata.trim().is_empty()
+    {
+        return Path::new(&appdata)
             .join("yali")
             .join("models")
             .to_string_lossy()

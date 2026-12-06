@@ -63,7 +63,7 @@ pub(crate) fn ensure_xdg_integration_in(data_home: &Path, exec_path: &str) -> io
         .join("applications")
         .join(format!("{APP_ID}.desktop"));
     let icon_entry = canonical_icon_path.to_str().unwrap_or(APP_ID);
-    let desktop_entry = render_desktop_entry(exec_path, icon_entry);
+    let desktop_entry = render_desktop_entry(exec_path, icon_entry)?;
     if write_if_changed(&desktop_path, desktop_entry.as_bytes())? {
         changed = true;
     }
@@ -116,14 +116,15 @@ fn write_if_changed(path: &Path, content: &[u8]) -> io::Result<bool> {
     Ok(true)
 }
 
-fn render_desktop_entry(exec_path: &str, icon_value: &str) -> String {
-    let exec_value = if exec_path.contains([' ', '\t', '"', '\\']) {
-        let escaped = exec_path.replace('\\', "\\\\").replace('"', "\\\"");
-        format!("\"{escaped}\"")
-    } else {
-        exec_path.to_owned()
-    };
-    format!(
+fn render_desktop_entry(exec_path: &str, icon_value: &str) -> io::Result<String> {
+    if contains_control_chars(exec_path) || contains_control_chars(icon_value) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "desktop entry paths must not contain CR/LF or control characters",
+        ));
+    }
+    let exec_value = escape_desktop_exec_arg(exec_path);
+    Ok(format!(
         "[Desktop Entry]\n\
          Type=Application\n\
          Name=Yali\n\
@@ -136,7 +137,54 @@ fn render_desktop_entry(exec_path: &str, icon_value: &str) -> String {
          Keywords=AI;LLM;GGUF;Ollama;Inference;Chat;Local;\n\
          StartupNotify=true\n\
          StartupWMClass={APP_ID}\n"
-    )
+    ))
+}
+
+fn contains_control_chars(value: &str) -> bool {
+    value.bytes().any(|b| b < 0x20 || b == 0x7F)
+}
+
+fn escape_desktop_exec_arg(exec_path: &str) -> String {
+    let needs_quoting = exec_path.chars().any(|ch| {
+        matches!(
+            ch,
+            ' ' | '\t'
+                | '"'
+                | '\\'
+                | '$'
+                | '`'
+                | '\''
+                | '>'
+                | '<'
+                | '~'
+                | '|'
+                | '&'
+                | ';'
+                | '*'
+                | '?'
+                | '#'
+                | '('
+                | ')'
+                | '='
+        )
+    });
+    if !needs_quoting {
+        return exec_path.replace('%', "%%");
+    }
+    let mut escaped = String::with_capacity(exec_path.len() + 8);
+    escaped.push('"');
+    for ch in exec_path.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '$' => escaped.push_str("\\$"),
+            '`' => escaped.push_str("\\`"),
+            '%' => escaped.push_str("%%"),
+            other => escaped.push(other),
+        }
+    }
+    escaped.push('"');
+    escaped
 }
 
 fn touch_directory(dir: &Path) {

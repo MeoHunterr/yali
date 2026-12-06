@@ -126,3 +126,27 @@ pub(crate) fn truncate_snippet(bytes: &[u8], max_chars: usize) -> String {
     }
     out
 }
+
+pub(crate) fn is_https_or_loopback_http(url: &str) -> bool {
+    let trimmed = url.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 8 && bytes[..8].eq_ignore_ascii_case(b"https://") {
+        return true;
+    }
+    if bytes.len() < 7 || !bytes[..7].eq_ignore_ascii_case(b"http://") {
+        return false;
+    }
+    let after_scheme = &trimmed[7..];
+    let authority = after_scheme
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    if authority.contains('@') {
+        return false;
+    }
+    if let Some(after_ipv6) = authority.strip_prefix("[::1]") {
+        return after_ipv6.is_empty() || after_ipv6.starts_with(':');
+    }
+    let host = authority.split_once(':').map_or(authority, |(h, _)| h);
+    host == "127.0.0.1" || host.eq_ignore_ascii_case("localhost")
+}

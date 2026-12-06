@@ -18,10 +18,13 @@ pub mod layout_state;
 #[cfg(target_os = "linux")]
 pub mod linux_desktop;
 pub mod message;
+mod message_debug;
 mod message_types;
+mod model_picker_state;
 mod model_state;
 pub mod server_state;
 pub mod state;
+mod state_dispatch;
 mod stream_state;
 pub mod studio_state;
 pub mod theme;
@@ -33,6 +36,8 @@ pub mod views;
 mod hub_state_tests;
 #[cfg(test)]
 mod layout_state_tests;
+#[cfg(test)]
+mod security_ui_tests;
 #[cfg(test)]
 mod server_state_tests;
 #[cfg(test)]

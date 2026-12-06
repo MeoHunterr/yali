@@ -1,28 +1,44 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use yali_backend::{
     BackendConfig, EndpointConfig, LlamaLaunchSpec, LlamaServerConfig, MpscEventSink,
-    UnifiedInferenceProvider, resolve_llama_server_binary,
+    UnifiedInferenceProvider, resolve_llama_server_binary_async,
 };
 use yali_core::{
-    BackendKind, CancellationToken, CoreError, HardwareProfile, ModelDescriptor, OffloadPlan,
+    BackendKind, CancellationToken, Conversation, CoreError, DownloadJob, GenerationParams,
+    HardwareProfile, MAX_CONTEXT_LENGTH, ModelDescriptor, OffloadPlan, SamplingProfile,
+    SystemPromptPreset,
 };
 use yali_hardware::plan_offload;
 use yali_storage::SqliteRepository;
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
-use crate::message::{CoordinatorEvent, StudioSettings, UiMessage};
+use crate::message::{
+    BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent, StudioSettings, UiMessage,
+};
+
+pub(crate) struct BootstrapRepoData {
+    pub settings: StudioSettings,
+    pub offload_plans: HashMap<String, OffloadPlan>,
+    pub conversations: Vec<Conversation>,
+    pub models: Vec<ModelDescriptor>,
+    pub hf_token: Option<String>,
+}
 
 pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMessage>) {
     #[cfg(target_os = "linux")]
     tokio::task::spawn_blocking(crate::linux_desktop::ensure_xdg_integration);
 
     let (cmd_tx, mut cmd_rx) = mpsc::channel(256);
+    let shutdown_done = Arc::new(Notify::new());
+    spawn_os_signal_handler(cmd_tx.clone(), Arc::clone(&shutdown_done));
+
     let _ = output
         .send(UiMessage::Coordinator(CoordinatorEvent::Ready(cmd_tx)))
         .await;
@@ -31,9 +47,9 @@ pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMess
     let (hub_tx, mut hub_rx) = mpsc::channel(256);
     let sink: Arc<MpscEventSink> = Arc::new(MpscEventSink::new(stream_tx));
 
-    let mut worker = match CoordinatorWorker::bootstrap(sink, hub_tx).await {
-        Ok((worker, snapshot)) => {
-            maybe_warm_startup_model(&worker, &snapshot.models);
+    let mut worker = match CoordinatorWorker::bootstrap(sink, hub_tx, Some(shutdown_done)).await {
+        Ok((mut worker, snapshot)) => {
+            maybe_warm_startup_model(&mut worker, &snapshot.models, &snapshot.conversations);
             let _ = output
                 .send(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
                     Box::new(snapshot),
@@ -57,15 +73,44 @@ pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMess
         .await;
 }
 
-pub(crate) async fn load_bootstrap_repo_data(
-    repo: &SqliteRepository,
-) -> (
-    StudioSettings,
-    HashMap<String, OffloadPlan>,
-    Vec<yali_core::Conversation>,
-    Vec<ModelDescriptor>,
-    Option<String>,
-) {
+fn spawn_os_signal_handler(cmd_tx: mpsc::Sender<CoordinatorCommand>, shutdown_done: Arc<Notify>) {
+    tokio::spawn(async move {
+        if !wait_for_os_shutdown_signal().await {
+            return;
+        }
+        let notified = shutdown_done.notified();
+        let _ = cmd_tx.send(CoordinatorCommand::ShutdownForExit).await;
+        let _ = tokio::time::timeout(Duration::from_secs(6), notified).await;
+        // Allow `iced::exit()` a short window to close cleanly before enforcing process termination.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        std::process::exit(0);
+    });
+}
+
+#[cfg(unix)]
+async fn wait_for_os_shutdown_signal() -> bool {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut sigterm = match signal(SignalKind::terminate()) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    let mut sigint = match signal(SignalKind::interrupt()) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+    tokio::select! {
+        _ = sigterm.recv() => true,
+        _ = sigint.recv() => true,
+    }
+}
+
+#[cfg(not(unix))]
+async fn wait_for_os_shutdown_signal() -> bool {
+    tokio::signal::ctrl_c().await.is_ok()
+}
+
+pub(crate) async fn load_bootstrap_repo_data(repo: &SqliteRepository) -> BootstrapRepoData {
     let mut settings = repo
         .load_setting::<StudioSettings>(SETTINGS_KEY)
         .await
@@ -75,7 +120,7 @@ pub(crate) async fn load_bootstrap_repo_data(
     if let Ok(Some(saved_bin)) = repo.load_llama_binary_path().await {
         settings.llama_binary_path = saved_bin;
     }
-    normalize_configured_llama_binary(&mut settings);
+    normalize_configured_llama_binary(&mut settings).await;
     let offload_plans = repo
         .load_setting::<HashMap<String, OffloadPlan>>(OFFLOAD_KEY)
         .await
@@ -106,7 +151,58 @@ pub(crate) async fn load_bootstrap_repo_data(
     } else {
         None
     };
-    (settings, offload_plans, conversations, models, hf_token)
+    BootstrapRepoData {
+        settings,
+        offload_plans,
+        conversations,
+        models,
+        hf_token,
+    }
+}
+
+pub(crate) async fn load_bootstrap_presets(
+    repo: &SqliteRepository,
+) -> (Vec<SystemPromptPreset>, Vec<SamplingProfile>) {
+    let prompt_presets = repo
+        .list_prompt_presets()
+        .await
+        .unwrap_or_else(|_| SystemPromptPreset::builtin_presets());
+    let sampling_profiles = repo
+        .list_sampling_profiles()
+        .await
+        .unwrap_or_else(|_| SamplingProfile::builtin_profiles());
+    (prompt_presets, sampling_profiles)
+}
+
+pub(crate) fn build_bootstrap_snapshot(
+    data: BootstrapRepoData,
+    hardware: Option<HardwareProfile>,
+    downloads: Vec<DownloadJob>,
+    llama_binary_available: bool,
+    prompt_presets: Vec<SystemPromptPreset>,
+    sampling_profiles: Vec<SamplingProfile>,
+) -> (
+    BootstrapSnapshot,
+    StudioSettings,
+    HashMap<String, OffloadPlan>,
+) {
+    let snapshot = BootstrapSnapshot {
+        conversations: data.conversations,
+        models: data.models,
+        offload_plans: data
+            .offload_plans
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect(),
+        hardware,
+        settings: data.settings.clone(),
+        downloads,
+        hf_token: data.hf_token,
+        llama_binary_available,
+        prompt_presets,
+        sampling_profiles,
+    };
+    (snapshot, data.settings, data.offload_plans)
 }
 
 pub(crate) fn seed_missing_offloads(
@@ -114,12 +210,14 @@ pub(crate) fn seed_missing_offloads(
     hardware: Option<&HardwareProfile>,
     offload_plans: &mut HashMap<String, OffloadPlan>,
 ) {
+    let default_ctx = GenerationParams::default().context_length;
     for model in models {
         if let Some(gguf) = &model.gguf
             && !offload_plans.contains_key(&model.id)
         {
+            let ctx = default_ctx.min(gguf.context_length.max(1));
             let computed = hardware
-                .and_then(|hw| plan_offload(hw, gguf, gguf.context_length).ok())
+                .and_then(|hw| plan_offload(hw, gguf, ctx).ok())
                 .unwrap_or(OffloadPlan {
                     n_gpu_layers: 0,
                     total_layers: gguf.block_count,
@@ -165,13 +263,20 @@ fn resolve_database_path() -> Option<PathBuf> {
     }
 }
 
-pub(crate) fn build_provider(
+pub(crate) fn build_remote_endpoints(
     settings: &StudioSettings,
-) -> Result<UnifiedInferenceProvider, CoreError> {
+) -> (EndpointConfig, EndpointConfig) {
     let mut openai = EndpointConfig::new(&settings.openai_url);
     if let Some(key) = &settings.openai_api_key {
         openai = openai.with_api_key(key);
     }
+    (EndpointConfig::new(&settings.ollama_url), openai)
+}
+
+pub(crate) fn build_provider(
+    settings: &StudioSettings,
+) -> Result<UnifiedInferenceProvider, CoreError> {
+    let (ollama, openai) = build_remote_endpoints(settings);
     let provider = UnifiedInferenceProvider::new(BackendConfig {
         default_kind: BackendKind::LlamaServerLocal,
         llama_server: LlamaServerConfig {
@@ -179,7 +284,7 @@ pub(crate) fn build_provider(
             ..LlamaServerConfig::default()
         },
         local_models_dir: None,
-        ollama: EndpointConfig::new(&settings.ollama_url),
+        ollama,
         openai_compatible: openai,
     })?;
     provider
@@ -188,7 +293,28 @@ pub(crate) fn build_provider(
     Ok(provider)
 }
 
-fn maybe_warm_startup_model(worker: &CoordinatorWorker, models: &[ModelDescriptor]) {
+pub(crate) fn resolve_startup_ctx_size(
+    model: &ModelDescriptor,
+    conversations: &[Conversation],
+) -> u32 {
+    let base_ctx = conversations
+        .first()
+        .filter(|c| c.model_id.as_deref() == Some(model.id.as_str()))
+        .map_or(GenerationParams::default().context_length, |c| {
+            c.params.context_length
+        })
+        .clamp(1, MAX_CONTEXT_LENGTH);
+    model
+        .gguf
+        .as_ref()
+        .map_or(base_ctx, |g| base_ctx.min(g.context_length.max(1)))
+}
+
+fn maybe_warm_startup_model(
+    worker: &mut CoordinatorWorker,
+    models: &[ModelDescriptor],
+    conversations: &[Conversation],
+) {
     if !worker.settings.auto_load_last_model {
         return;
     }
@@ -204,30 +330,39 @@ fn maybe_warm_startup_model(worker: &CoordinatorWorker, models: &[ModelDescripto
     let Some(unified) = &worker.unified_provider else {
         return;
     };
-    let ctx_len = model.gguf.as_ref().map_or(4096, |g| g.context_length);
+    let ctx_len = resolve_startup_ctx_size(model, conversations);
+    let vision_enabled = conversations
+        .first()
+        .filter(|c| c.model_id.as_deref() == Some(model.id.as_str()))
+        .map_or(model.is_vision_capable(), |c| {
+            c.params.vision_enabled && model.is_vision_capable()
+        });
     let plan = worker.offload_plans.get(&model.id).copied();
-    let Ok(spec) = LlamaLaunchSpec::new(&model.location, ctx_len, plan).and_then(|s| {
-        s.with_mmproj_if_enabled(model.mmproj_path.as_deref(), model.is_vision_capable())
-    }) else {
+    let Ok(spec) = LlamaLaunchSpec::new(&model.location, ctx_len, plan)
+        .and_then(|s| s.with_mmproj_if_enabled(model.mmproj_path.as_deref(), vision_enabled))
+    else {
         return;
     };
+    let cancel = CancellationToken::new();
+    worker.startup_warm_cancel = Some(cancel.clone());
     let manager = Arc::clone(unified.llama_manager());
     tokio::spawn(async move {
-        let _ = manager
-            .ensure_running(spec, &CancellationToken::new())
-            .await;
+        let _ = manager.ensure_running(spec, &cancel).await;
     });
 }
 
-fn normalize_configured_llama_binary(settings: &mut StudioSettings) {
-    let trimmed = settings.llama_binary_path.trim();
+async fn normalize_configured_llama_binary(settings: &mut StudioSettings) {
+    let trimmed = settings.llama_binary_path.trim().to_owned();
     if trimmed.is_empty() || trimmed == "llama-server" || trimmed == "llama-server.exe" {
-        if let Some(resolved) = resolve_llama_server_binary(Path::new("llama-server")) {
+        if let Some(resolved) =
+            resolve_llama_server_binary_async(PathBuf::from("llama-server")).await
+        {
             settings.llama_binary_path = resolved.to_string_lossy().into_owned();
         } else {
             settings.llama_binary_path.clear();
         }
-    } else if let Some(resolved) = resolve_llama_server_binary(Path::new(trimmed)) {
+    } else if let Some(resolved) = resolve_llama_server_binary_async(PathBuf::from(&trimmed)).await
+    {
         settings.llama_binary_path = resolved.to_string_lossy().into_owned();
     }
 }

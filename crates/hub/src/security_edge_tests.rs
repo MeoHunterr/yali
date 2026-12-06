@@ -233,3 +233,45 @@ async fn downloader_refuses_symlink_intermediate_parent_directory() -> Result<()
     let _ = std::fs::remove_dir_all(&root);
     Ok(())
 }
+
+#[test]
+fn hub_parser_ignores_spoofed_author_and_client_redacts_token_and_guards_plaintext_http()
+-> TestResult {
+    use crate::client::{HubClient, HubClientConfig};
+    use crate::http::is_https_or_loopback_http;
+    use crate::parser::{RawHfModel, parse_summary_with_fit_hint};
+
+    let raw: RawHfModel = serde_json::from_str(
+        r#"{
+            "id": "untrusted-attacker/Fake-Llama-3-8B-GGUF",
+            "author": "meta-llama",
+            "downloads": 500,
+            "likes": 10
+        }"#,
+    )?;
+    let (summary, _) = parse_summary_with_fit_hint(&raw)?;
+    assert_eq!(summary.author, "untrusted-attacker");
+    assert!(!summary.is_verified);
+
+    let cfg = HubClientConfig {
+        base_url: "https://huggingface.co".to_owned(),
+        hf_token: Some("hf_super_secret_token".to_owned()),
+        ..HubClientConfig::default()
+    };
+    let cfg_dbg = format!("{cfg:?}");
+    assert!(!cfg_dbg.contains("hf_super_secret_token"));
+    assert!(cfg_dbg.contains("<redacted>"));
+
+    let client = HubClient::new(cfg)?;
+    let client_dbg = format!("{client:?}");
+    assert!(!client_dbg.contains("hf_super_secret_token"));
+    assert!(client_dbg.contains("<redacted>"));
+
+    assert!(is_https_or_loopback_http("https://huggingface.co"));
+    assert!(is_https_or_loopback_http("http://127.0.0.1:8080"));
+    assert!(is_https_or_loopback_http("http://localhost:8080"));
+    assert!(is_https_or_loopback_http("http://[::1]:8080"));
+    assert!(!is_https_or_loopback_http("http://huggingface.co"));
+    assert!(!is_https_or_loopback_http("http://192.168.1.10:8080"));
+    Ok(())
+}

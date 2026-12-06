@@ -247,10 +247,14 @@ impl CoordinatorWorker {
     }
 
     pub(crate) async fn unload_active_model(&mut self) -> Result<(), String> {
+        if let Some(token) = self.startup_warm_cancel.take() {
+            token.cancel();
+        }
         for (_, token) in self.active_cancels.drain() {
             token.cancel();
         }
         if let Some(unified) = &self.unified_provider {
+            unified.llama_manager().cancel_active_boot();
             unified.shutdown().await.map_err(|e| e.to_string())?;
         }
         self.settings.active_model_id = None;
