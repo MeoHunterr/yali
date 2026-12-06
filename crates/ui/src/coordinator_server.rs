@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -85,26 +85,8 @@ pub fn resolve_engine_install_dir() -> PathBuf {
     {
         return PathBuf::from(override_dir);
     }
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
-        && !xdg.trim().is_empty()
-    {
-        return Path::new(&xdg).join("yali").join("engine");
-    }
-    if cfg!(target_os = "windows")
-        && let Ok(appdata) = std::env::var("LOCALAPPDATA")
-        && !appdata.trim().is_empty()
-    {
-        return Path::new(&appdata).join("yali").join("engine");
-    }
-    if let Ok(home) = std::env::var("HOME")
-        && !home.trim().is_empty()
-    {
-        if cfg!(target_os = "macos") {
-            return Path::new(&home).join("Library/Application Support/yali/engine");
-        }
-        return Path::new(&home).join(".local/share/yali/engine");
-    }
-    PathBuf::from("./engine")
+    crate::message_types::resolve_yali_data_dir()
+        .map_or_else(|| PathBuf::from("./engine"), |root| root.join("engine"))
 }
 
 impl CoordinatorWorker {

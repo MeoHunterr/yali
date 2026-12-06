@@ -21,21 +21,28 @@ impl LlamaServerManager {
         if self.is_shutdown_requested(entry_epoch) {
             return Err(CoreError::Cancelled);
         }
-        if let Some(lease) = self.try_fast_read_lease(&spec, cancel).await? {
+        let deadline = tokio::time::Instant::now() + self.lease_wait_timeout;
+        if let Some(lease) = self
+            .try_fast_read_lease(&spec, cancel, deadline, entry_epoch)
+            .await?
+        {
             return Ok(lease);
         }
 
         // Lock ordering is strictly `boot_gate` -> `state` so concurrent same-model cold starts
         // parallelize immediately after boot while cross-model switches drain in-flight readers.
-        let _gate = self.lock_boot_gate(cancel).await?;
+        let _gate = self.lock_boot_gate(cancel, deadline).await?;
         if self.is_shutdown_requested(entry_epoch) {
             return Err(CoreError::Cancelled);
         }
-        if let Some(lease) = self.try_fast_read_lease(&spec, cancel).await? {
+        if let Some(lease) = self
+            .try_fast_read_lease(&spec, cancel, deadline, entry_epoch)
+            .await?
+        {
             return Ok(lease);
         }
 
-        self.acquire_under_write_lock(spec, cancel, entry_epoch)
+        self.acquire_under_write_lock(spec, cancel, deadline, entry_epoch)
             .await
     }
 
@@ -43,9 +50,10 @@ impl LlamaServerManager {
         &self,
         spec: LlamaLaunchSpec,
         cancel: &CancellationToken,
+        deadline: tokio::time::Instant,
         entry_epoch: u64,
     ) -> Result<UpstreamLease, CoreError> {
-        let mut write_guard = self.lock_state_write(cancel).await?;
+        let mut write_guard = self.lock_state_write(cancel, deadline).await?;
         if self.is_shutdown_requested(entry_epoch) {
             return Err(CoreError::Cancelled);
         }
@@ -90,12 +98,19 @@ impl LlamaServerManager {
         &self,
         spec: &LlamaLaunchSpec,
         cancel: &CancellationToken,
+        deadline: tokio::time::Instant,
+        entry_epoch: u64,
     ) -> Result<Option<UpstreamLease>, CoreError> {
         let read_guard = tokio::select! {
             biased;
             () = cancel.cancelled() => return Err(CoreError::Cancelled),
-            guard = Arc::clone(&self.state).read_owned() => guard,
+            res = tokio::time::timeout_at(deadline, Arc::clone(&self.state).read_owned()) => {
+                res.map_err(|_| busy_lease_error("timed out waiting for model server"))?
+            }
         };
+        if self.is_shutdown_requested(entry_epoch) {
+            return Err(CoreError::Cancelled);
+        }
         if let Some(running) = read_guard.as_ref()
             && &running.spec == spec
             && running.is_alive()
@@ -110,15 +125,13 @@ impl LlamaServerManager {
     async fn lock_boot_gate(
         &self,
         cancel: &CancellationToken,
+        deadline: tokio::time::Instant,
     ) -> Result<tokio::sync::MutexGuard<'_, ()>, CoreError> {
         tokio::select! {
             biased;
             () = cancel.cancelled() => Err(CoreError::Cancelled),
-            res = tokio::time::timeout(self.lease_wait_timeout, self.boot_gate.lock()) => {
-                res.map_err(|_| CoreError::Backend {
-                    kind: BackendKind::LlamaServerLocal,
-                    message: format!("{BUSY_LEASE_ERR_PREFIX} timed out waiting in model queue"),
-                })
+            res = tokio::time::timeout_at(deadline, self.boot_gate.lock()) => {
+                res.map_err(|_| busy_lease_error("timed out waiting in model queue"))
             }
         }
     }
@@ -126,19 +139,14 @@ impl LlamaServerManager {
     async fn lock_state_write(
         &self,
         cancel: &CancellationToken,
+        deadline: tokio::time::Instant,
     ) -> Result<tokio::sync::OwnedRwLockWriteGuard<Option<RunningInstance>>, CoreError> {
         tokio::select! {
             biased;
             () = cancel.cancelled() => Err(CoreError::Cancelled),
-            res = tokio::time::timeout(
-                self.lease_wait_timeout,
-                Arc::clone(&self.state).write_owned(),
-            ) => res.map_err(|_| CoreError::Backend {
-                kind: BackendKind::LlamaServerLocal,
-                message: format!(
-                    "{BUSY_LEASE_ERR_PREFIX} timed out waiting for active streams to finish"
-                ),
-            }),
+            res = tokio::time::timeout_at(deadline, Arc::clone(&self.state).write_owned()) => {
+                res.map_err(|_| busy_lease_error("timed out waiting for active streams to finish"))
+            }
         }
     }
 
@@ -195,6 +203,13 @@ impl LlamaServerManager {
     pub(crate) fn is_shutdown_requested(&self, entry_epoch: u64) -> bool {
         self.shutdown_pending.load(Ordering::SeqCst) > 0
             || self.shutdown_epoch.load(Ordering::SeqCst) != entry_epoch
+    }
+}
+
+fn busy_lease_error(detail: &str) -> CoreError {
+    CoreError::Backend {
+        kind: BackendKind::LlamaServerLocal,
+        message: format!("{BUSY_LEASE_ERR_PREFIX} {detail}"),
     }
 }
 

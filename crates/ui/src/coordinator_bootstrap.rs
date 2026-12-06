@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -261,37 +261,7 @@ fn resolve_database_path() -> Option<PathBuf> {
     {
         return Some(PathBuf::from(override_path));
     }
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
-        && !xdg.trim().is_empty()
-    {
-        return Some(Path::new(&xdg).join("yali").join("yali.db"));
-    }
-    if cfg!(target_os = "windows") {
-        if let Ok(appdata) = std::env::var("LOCALAPPDATA")
-            && !appdata.trim().is_empty()
-        {
-            return Some(Path::new(&appdata).join("yali").join("yali.db"));
-        }
-        if let Ok(profile) = std::env::var("USERPROFILE")
-            && !profile.trim().is_empty()
-        {
-            return Some(
-                Path::new(&profile)
-                    .join("AppData")
-                    .join("Local")
-                    .join("yali")
-                    .join("yali.db"),
-            );
-        }
-    }
-    let home = std::env::var("HOME")
-        .ok()
-        .filter(|h| !h.trim().is_empty())?;
-    if cfg!(target_os = "macos") {
-        Some(Path::new(&home).join("Library/Application Support/yali/yali.db"))
-    } else {
-        Some(Path::new(&home).join(".local/share/yali/yali.db"))
-    }
+    crate::message_types::resolve_yali_data_dir().map(|root| root.join("yali.db"))
 }
 
 pub(crate) fn build_remote_endpoints(

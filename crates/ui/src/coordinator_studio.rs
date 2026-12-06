@@ -40,7 +40,8 @@ impl CoordinatorWorker {
                 conversation,
                 format,
             } => {
-                let path = write_conversation_export(&conversation, format).await?;
+                let dir = resolve_exports_dir();
+                let path = write_conversation_export_to_dir(&conversation, format, &dir).await?;
                 let _ = output
                     .send(UiMessage::Coordinator(
                         CoordinatorEvent::ConversationExported { path, format },
@@ -199,24 +200,7 @@ async fn read_bounded_regular_file(
     Ok(bytes)
 }
 
-pub(crate) async fn write_conversation_export(
-    conv: &Conversation,
-    format: ExportFormat,
-) -> Result<String, String> {
-    let payload = match format {
-        ExportFormat::Markdown => export_conversation_markdown(conv),
-        ExportFormat::Json => export_conversation_json(conv).map_err(|e| e.to_string())?,
-    };
-    let dir = resolve_exports_dir();
-    prepare_private_export_dir(&dir).await?;
-    let filename = sanitize_export_filename(&conv.title, &conv.id, format);
-    let out_path = dir.join(filename);
-    write_private_export_file(&out_path, payload.as_bytes()).await?;
-    Ok(out_path.to_string_lossy().into_owned())
-}
-
-#[cfg(all(test, unix))]
-pub(crate) async fn test_export_into_dir(
+pub(crate) async fn write_conversation_export_to_dir(
     conv: &Conversation,
     format: ExportFormat,
     dir: &Path,
@@ -233,36 +217,66 @@ pub(crate) async fn test_export_into_dir(
 }
 
 async fn prepare_private_export_dir(dir: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        reject_symlink_dir(dir).await?;
+        if let Some(parent) = dir.parent()
+            && parent.file_name().and_then(|n| n.to_str()) == Some("yali")
+        {
+            reject_symlink_dir(parent).await?;
+        }
+    }
     tokio::fs::create_dir_all(dir)
         .await
         .map_err(|e| format!("Failed creating exports directory {}: {e}", dir.display()))?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-
-        let meta = tokio::fs::symlink_metadata(dir)
-            .await
-            .map_err(|e| format!("Failed inspecting exports directory {}: {e}", dir.display()))?;
-        if meta.file_type().is_symlink() {
-            return Err(format!(
-                "Refusing to write export into symlink directory {}",
-                dir.display()
-            ));
-        }
-        tokio::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
-            .await
-            .map_err(|e| format!("Failed setting 0700 permissions on {}: {e}", dir.display()))?;
+        set_dir_mode_0700_nofollow(dir).await?;
         if let Some(parent) = dir.parent()
             && parent.file_name().and_then(|n| n.to_str()) == Some("yali")
-            && tokio::fs::symlink_metadata(parent)
-                .await
-                .is_ok_and(|m| m.is_dir())
         {
-            let _ =
-                tokio::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700)).await;
+            set_dir_mode_0700_nofollow(parent).await?;
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+async fn reject_symlink_dir(dir: &Path) -> Result<(), String> {
+    if let Ok(meta) = tokio::fs::symlink_metadata(dir).await
+        && meta.file_type().is_symlink()
+    {
+        return Err(format!(
+            "Refusing to write export into symlink directory {}",
+            dir.display()
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+async fn set_dir_mode_0700_nofollow(dir: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let meta = tokio::fs::symlink_metadata(dir)
+        .await
+        .map_err(|e| format!("Failed inspecting directory {}: {e}", dir.display()))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "Refusing to write export into symlink directory {}",
+            dir.display()
+        ));
+    }
+    let handle = tokio::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(dir)
+        .await
+        .map_err(|e| format!("Failed opening directory {}: {e}", dir.display()))?;
+    handle
+        .set_permissions(std::fs::Permissions::from_mode(0o700))
+        .await
+        .map_err(|e| format!("Failed setting 0700 permissions on {}: {e}", dir.display()))
 }
 
 async fn write_private_export_file(out_path: &Path, data: &[u8]) -> Result<(), String> {
@@ -304,32 +318,23 @@ async fn write_private_export_file(out_path: &Path, data: &[u8]) -> Result<(), S
 }
 
 fn resolve_exports_dir() -> PathBuf {
-    if let Ok(override_dir) = std::env::var("YALI_EXPORTS_DIR")
-        && !override_dir.trim().is_empty()
-    {
+    resolve_exports_dir_with(
+        cfg!(target_os = "windows"),
+        cfg!(target_os = "macos"),
+        |k| std::env::var(k).ok(),
+    )
+}
+
+pub(crate) fn resolve_exports_dir_with(
+    is_windows: bool,
+    is_macos: bool,
+    get_env: impl Fn(&str) -> Option<String>,
+) -> PathBuf {
+    if let Some(override_dir) = get_env("YALI_EXPORTS_DIR").filter(|v| !v.trim().is_empty()) {
         return PathBuf::from(override_dir);
     }
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
-        && !xdg.trim().is_empty()
-    {
-        return Path::new(&xdg).join("yali").join("exports");
-    }
-    if cfg!(target_os = "windows")
-        && let Ok(appdata) = std::env::var("LOCALAPPDATA")
-        && !appdata.trim().is_empty()
-    {
-        return Path::new(&appdata).join("yali").join("exports");
-    }
-    if let Ok(home) = std::env::var("HOME")
-        && !home.trim().is_empty()
-    {
-        return if cfg!(target_os = "macos") {
-            Path::new(&home).join("Library/Application Support/yali/exports")
-        } else {
-            Path::new(&home).join(".local/share/yali/exports")
-        };
-    }
-    PathBuf::from("./exports")
+    crate::message_types::resolve_yali_data_dir_with(is_windows, is_macos, get_env)
+        .map_or_else(|| PathBuf::from("./exports"), |root| root.join("exports"))
 }
 
 pub(crate) async fn detect_companion_mmproj(

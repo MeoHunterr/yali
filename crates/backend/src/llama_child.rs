@@ -12,8 +12,9 @@ use yali_core::{BackendKind, CoreError};
 
 use crate::llama_auth::{generate_internal_api_key, open_stderr_log_file, read_stderr_tail};
 use crate::llama_lease::{
-    is_pid_alive_owned, remove_warm_lease, remove_warm_lease_sync, terminate_pid, terminate_pid_now,
+    remove_stale_stderr, remove_warm_lease, remove_warm_lease_sync, validated_stderr_path,
 };
+use crate::llama_pid::{is_pid_alive_owned, terminate_pid, terminate_pid_now};
 use crate::llama_spec::{LlamaLaunchSpec, LlamaServerConfig};
 use crate::process_env::{
     resolve_companion_library_env, resolve_llama_server_binary, scrub_sensitive_env,
@@ -74,8 +75,13 @@ impl Drop for RunningInstance {
                 }
                 ManagedProcess::Adopted { pid } => terminate_pid_now(*pid),
             }
-            if let Some(path) = &self.stderr_path {
-                let _ = std::fs::remove_file(path);
+            if let Some(candidate) = self
+                .stderr_path
+                .as_deref()
+                .and_then(|p| validated_stderr_path(&self.runtime_dir, p))
+                && std::fs::symlink_metadata(&candidate).is_ok_and(|m| m.is_file())
+            {
+                let _ = std::fs::remove_file(candidate);
             }
             if self.promoted {
                 remove_warm_lease_sync(&self.runtime_dir);
@@ -337,7 +343,7 @@ pub(crate) async fn abort_child(instance: &mut RunningInstance, timeout: Duratio
         ManagedProcess::Spawned(child_lock) => {
             #[cfg(unix)]
             if let Some(pid) = lock_child(child_lock).id() {
-                crate::llama_lease::signal_pid_sync(pid, libc::SIGTERM);
+                crate::llama_pid::signal_pid_sync(pid, libc::SIGTERM);
             }
             #[cfg(not(unix))]
             let _ = lock_child(child_lock).start_kill();
@@ -348,9 +354,7 @@ pub(crate) async fn abort_child(instance: &mut RunningInstance, timeout: Duratio
         }
         ManagedProcess::Adopted { pid } => terminate_pid(*pid, timeout).await,
     }
-    if let Some(path) = &instance.stderr_path {
-        let _ = tokio::fs::remove_file(path).await;
-    }
+    remove_stale_stderr(&instance.runtime_dir, instance.stderr_path.as_deref()).await;
     remove_warm_lease(&instance.runtime_dir).await;
 }
 

@@ -11,10 +11,10 @@ use crate::llama_auth::{HEALTH_PROBE_TIMEOUT, verify_authenticated_server};
 use crate::llama_boot::ShutdownGuard;
 use crate::llama_child::{RunningInstance, abort_child};
 use crate::llama_lease::{
-    default_manager_runtime_dir, is_pid_alive_owned, probe_and_adopt_warm_lease, read_warm_lease,
-    remove_stale_stderr, remove_warm_lease, remove_warm_lease_sync, terminate_pid,
-    terminate_pid_now,
+    default_manager_runtime_dir, probe_and_adopt_warm_lease, read_warm_lease, remove_stale_stderr,
+    remove_warm_lease, remove_warm_lease_sync,
 };
+use crate::llama_pid::{is_pid_alive_owned, terminate_pid, terminate_pid_now};
 pub use crate::llama_spec::{LlamaLaunchSpec, LlamaServerConfig, UpstreamLease};
 
 const DEFAULT_LEASE_WAIT_TIMEOUT: Duration = Duration::from_secs(120);

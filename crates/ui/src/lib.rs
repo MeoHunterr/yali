@@ -33,6 +33,8 @@ mod turn_actions;
 pub mod views;
 
 #[cfg(test)]
+mod export_security_tests;
+#[cfg(test)]
 mod hub_state_tests;
 #[cfg(test)]
 mod layout_state_tests;

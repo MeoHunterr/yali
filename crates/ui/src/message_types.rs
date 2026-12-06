@@ -1,5 +1,5 @@
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use yali_core::{
@@ -244,42 +244,59 @@ impl Default for StudioSettings {
     }
 }
 
+pub(crate) fn resolve_yali_data_dir() -> Option<PathBuf> {
+    resolve_yali_data_dir_with(
+        cfg!(target_os = "windows"),
+        cfg!(target_os = "macos"),
+        |k| std::env::var(k).ok(),
+    )
+}
+
+pub(crate) fn resolve_yali_data_dir_with(
+    is_windows: bool,
+    is_macos: bool,
+    get_env: impl Fn(&str) -> Option<String>,
+) -> Option<PathBuf> {
+    let env = |k: &str| get_env(k).filter(|v| !v.trim().is_empty());
+    if let Some(xdg) = env("XDG_DATA_HOME") {
+        return Some(Path::new(&xdg).join("yali"));
+    }
+    if is_windows {
+        if let Some(appdata) = env("LOCALAPPDATA") {
+            return Some(Path::new(&appdata).join("yali"));
+        }
+        if let Some(profile) = env("USERPROFILE") {
+            return Some(
+                Path::new(&profile)
+                    .join("AppData")
+                    .join("Local")
+                    .join("yali"),
+            );
+        }
+    }
+    let home = env("HOME")?;
+    if is_macos {
+        Some(
+            Path::new(&home)
+                .join("Library")
+                .join("Application Support")
+                .join("yali"),
+        )
+    } else {
+        Some(Path::new(&home).join(".local").join("share").join("yali"))
+    }
+}
+
 pub fn default_models_dir() -> String {
     if let Ok(override_dir) = std::env::var("YALI_MODELS_DIR")
         && !override_dir.trim().is_empty()
     {
         return override_dir;
     }
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
-        && !xdg.trim().is_empty()
-    {
-        return Path::new(&xdg)
-            .join("yali")
-            .join("models")
-            .to_string_lossy()
-            .into_owned();
-    }
-    if cfg!(target_os = "windows")
-        && let Ok(appdata) = std::env::var("LOCALAPPDATA")
-        && !appdata.trim().is_empty()
-    {
-        return Path::new(&appdata)
-            .join("yali")
-            .join("models")
-            .to_string_lossy()
-            .into_owned();
-    }
-    if let Ok(home) = std::env::var("HOME")
-        && !home.trim().is_empty()
-    {
-        let base = if cfg!(target_os = "macos") {
-            Path::new(&home).join("Library/Application Support/yali/models")
-        } else {
-            Path::new(&home).join(".local/share/yali/models")
-        };
-        return base.to_string_lossy().into_owned();
-    }
-    "./models".to_owned()
+    resolve_yali_data_dir().map_or_else(
+        || "./models".to_owned(),
+        |root| root.join("models").to_string_lossy().into_owned(),
+    )
 }
 
 pub fn format_bytes_gib(bytes: u64) -> String {

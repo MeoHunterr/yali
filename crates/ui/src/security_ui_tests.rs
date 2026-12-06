@@ -221,36 +221,6 @@ fn startup_ctx_size_matches_default_or_conversation_clamped_to_gguf() -> TestRes
     Ok(())
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn export_enforces_0700_dir_and_0600_file_permissions() -> TestResult {
-    use std::os::unix::fs::PermissionsExt;
-
-    use yali_core::ExportFormat;
-
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-    let dir = std::env::temp_dir().join(format!("yali-exp-sec-{}-{stamp}", std::process::id()));
-    let conv = Conversation {
-        id: ConversationId::new("c-exp-1")?,
-        title: "Secret Chat".to_owned(),
-        model_id: None,
-        params: GenerationParams::default(),
-        messages: Vec::new(),
-        created_at_unix_ms: 1,
-        updated_at_unix_ms: 1,
-    };
-
-    crate::coordinator_studio::test_export_into_dir(&conv, ExportFormat::Markdown, &dir).await?;
-    let dir_mode = std::fs::metadata(&dir)?.permissions().mode() & 0o777;
-    assert_eq!(dir_mode, 0o700);
-    let expected = dir.join("secret-chat-c-exp-1.md");
-    let file_mode = std::fs::metadata(&expected)?.permissions().mode() & 0o777;
-    assert_eq!(file_mode, 0o600);
-
-    let _ = std::fs::remove_dir_all(&dir);
-    Ok(())
-}
-
 #[tokio::test]
 async fn os_signal_graceful_shutdown_wakes_immediately_without_notify_lost_wakeup() -> TestResult {
     use std::sync::Arc;

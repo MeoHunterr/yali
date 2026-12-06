@@ -12,6 +12,7 @@ mod llama_auth;
 mod llama_boot;
 mod llama_child;
 mod llama_lease;
+mod llama_pid;
 pub mod llama_process;
 mod llama_spec;
 mod process_env;
@@ -32,6 +33,8 @@ mod api_server_tests;
 mod cancel_tests;
 #[cfg(test)]
 mod http_tests;
+#[cfg(test)]
+mod lease_edge_tests;
 #[cfg(test)]
 mod lifecycle_edge_tests;
 #[cfg(test)]
