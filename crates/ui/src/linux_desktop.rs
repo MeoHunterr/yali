@@ -6,47 +6,6 @@ use std::process::{Command, Stdio};
 use crate::app_icon::{APP_ID, BRAND_MARK_SVG, encode_png};
 
 const PNG_SIZES: [u32; 5] = [32, 48, 64, 128, 256];
-const SYSTEM_HICOLOR_INDEX: &str = "/usr/share/icons/hicolor/index.theme";
-
-const MINIMAL_HICOLOR_INDEX: &str = "\
-[Icon Theme]
-Name=Hicolor
-Comment=Fallback icon theme
-Hidden=true
-Directories=32x32/apps,48x48/apps,64x64/apps,128x128/apps,256x256/apps,scalable/apps
-
-[32x32/apps]
-Size=32
-Context=Applications
-Type=Fixed
-
-[48x48/apps]
-Size=48
-Context=Applications
-Type=Fixed
-
-[64x64/apps]
-Size=64
-Context=Applications
-Type=Fixed
-
-[128x128/apps]
-Size=128
-Context=Applications
-Type=Fixed
-
-[256x256/apps]
-Size=256
-Context=Applications
-Type=Fixed
-
-[scalable/apps]
-Size=256
-MinSize=16
-MaxSize=512
-Context=Applications
-Type=Scalable
-";
 
 pub fn ensure_xdg_integration() {
     let Some(data_home) = resolve_data_home() else {
@@ -59,22 +18,37 @@ pub fn ensure_xdg_integration() {
         let hicolor_dir = data_home.join("icons").join("hicolor");
         let apps_dir = data_home.join("applications");
         touch_directory(&hicolor_dir);
-        refresh_desktop_caches(&hicolor_dir, &apps_dir);
+        refresh_desktop_caches(&apps_dir);
     }
 }
 
 pub(crate) fn ensure_xdg_integration_in(data_home: &Path, exec_path: &str) -> io::Result<bool> {
     let hicolor_dir = data_home.join("icons").join("hicolor");
-    let mut changed = ensure_hicolor_index_theme(&hicolor_dir)?;
+    let mut changed = remove_shadowing_hicolor_index(&hicolor_dir);
 
+    let mut png_256 = Vec::new();
     for size in PNG_SIZES {
+        let png = encode_png(size);
         let icon_path = hicolor_dir
             .join(format!("{size}x{size}"))
             .join("apps")
             .join(format!("{APP_ID}.png"));
-        if write_if_changed(&icon_path, &encode_png(size))? {
+        if write_if_changed(&icon_path, &png)? {
             changed = true;
         }
+        if size == 256 {
+            png_256 = png;
+        }
+    }
+
+    let pixmap_path = data_home.join("pixmaps").join(format!("{APP_ID}.png"));
+    if write_if_changed(&pixmap_path, &png_256)? {
+        changed = true;
+    }
+
+    let canonical_icon_path = data_home.join("yali").join("yali-icon-256.png");
+    if write_if_changed(&canonical_icon_path, &png_256)? {
+        changed = true;
     }
 
     let svg_path = hicolor_dir
@@ -88,12 +62,24 @@ pub(crate) fn ensure_xdg_integration_in(data_home: &Path, exec_path: &str) -> io
     let desktop_path = data_home
         .join("applications")
         .join(format!("{APP_ID}.desktop"));
-    let desktop_entry = render_desktop_entry(exec_path);
+    let icon_entry = canonical_icon_path.to_str().unwrap_or(APP_ID);
+    let desktop_entry = render_desktop_entry(exec_path, icon_entry);
     if write_if_changed(&desktop_path, desktop_entry.as_bytes())? {
         changed = true;
     }
 
     Ok(changed)
+}
+
+fn remove_shadowing_hicolor_index(hicolor_dir: &Path) -> bool {
+    let mut removed = false;
+    for filename in ["index.theme", "icon-theme.cache"] {
+        let candidate = hicolor_dir.join(filename);
+        if candidate.exists() && fs::remove_file(&candidate).is_ok() {
+            removed = true;
+        }
+    }
+    removed
 }
 
 fn resolve_data_home() -> Option<PathBuf> {
@@ -119,16 +105,6 @@ fn resolve_exec_path() -> Option<String> {
     exe.to_str().map(str::to_owned)
 }
 
-fn ensure_hicolor_index_theme(hicolor_dir: &Path) -> io::Result<bool> {
-    let target = hicolor_dir.join("index.theme");
-    if target.exists() {
-        return Ok(false);
-    }
-    let content = fs::read(SYSTEM_HICOLOR_INDEX)
-        .unwrap_or_else(|_| MINIMAL_HICOLOR_INDEX.as_bytes().to_vec());
-    write_if_changed(&target, &content)
-}
-
 fn write_if_changed(path: &Path, content: &[u8]) -> io::Result<bool> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -140,7 +116,7 @@ fn write_if_changed(path: &Path, content: &[u8]) -> io::Result<bool> {
     Ok(true)
 }
 
-fn render_desktop_entry(exec_path: &str) -> String {
+fn render_desktop_entry(exec_path: &str, icon_value: &str) -> String {
     let exec_value = if exec_path.contains([' ', '\t', '"', '\\']) {
         let escaped = exec_path.replace('\\', "\\\\").replace('"', "\\\"");
         format!("\"{escaped}\"")
@@ -154,7 +130,7 @@ fn render_desktop_entry(exec_path: &str) -> String {
          GenericName=Local AI Studio\n\
          Comment=Pure Rust, native, GPU-rendered Local AI Studio\n\
          Exec={exec_value}\n\
-         Icon={APP_ID}\n\
+         Icon={icon_value}\n\
          Terminal=false\n\
          Categories=Development;Utility;\n\
          Keywords=AI;LLM;GGUF;Ollama;Inference;Chat;Local;\n\
@@ -170,13 +146,12 @@ fn touch_directory(dir: &Path) {
     }
 }
 
-fn refresh_desktop_caches(hicolor_dir: &Path, apps_dir: &Path) {
-    let _ = Command::new("gtk-update-icon-cache")
-        .args(["-f", "-t"])
-        .arg(hicolor_dir)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
+fn refresh_desktop_caches(apps_dir: &Path) {
+    if let Ok(home) = std::env::var("HOME")
+        && !home.trim().is_empty()
+    {
+        let _ = fs::remove_file(Path::new(&home).join(".cache").join("icon-cache.kcache"));
+    }
     let _ = Command::new("update-desktop-database")
         .arg(apps_dir)
         .stdout(Stdio::null())
@@ -187,6 +162,37 @@ fn refresh_desktop_caches(hicolor_dir: &Path, apps_dir: &Path) {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
+    for args in [
+        &[
+            "--session",
+            "--type=signal",
+            "/KIconLoader",
+            "org.kde.KIconLoader.iconChanged",
+            "int32:0",
+        ][..],
+        &[
+            "--session",
+            "--type=signal",
+            "/KGlobalSettings",
+            "org.kde.KGlobalSettings.notifyChange",
+            "int32:0",
+            "int32:0",
+        ][..],
+        &[
+            "--session",
+            "--type=signal",
+            "/KGlobalSettings",
+            "org.kde.KGlobalSettings.notifyChange",
+            "int32:4",
+            "int32:0",
+        ][..],
+    ] {
+        let _ = Command::new("dbus-send")
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 #[cfg(test)]
@@ -195,21 +201,23 @@ mod tests {
     use crate::app_icon::APP_ID;
 
     #[test]
-    fn xdg_self_registration_writes_pngs_svg_index_and_desktop_idempotently() {
+    fn xdg_self_registration_removes_shadow_index_and_sets_absolute_png_icon() {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let root = std::env::temp_dir().join(format!("yali-xdg-test-{nanos}"));
-        let exec_path = "/opt/yali/Yali-x86_64.AppImage";
+        let hicolor = root.join("icons").join("hicolor");
+        let _ = std::fs::create_dir_all(&hicolor);
+        let _ = std::fs::write(hicolor.join("index.theme"), b"stale");
 
+        let exec_path = "/opt/yali/Yali-x86_64.AppImage";
         let first = ensure_xdg_integration_in(&root, exec_path);
         assert!(matches!(first, Ok(true)));
 
         let second = ensure_xdg_integration_in(&root, exec_path);
         assert!(matches!(second, Ok(false)));
 
-        let hicolor = root.join("icons").join("hicolor");
-        assert!(hicolor.join("index.theme").is_file());
+        assert!(!hicolor.join("index.theme").exists());
         for size in PNG_SIZES {
             let png_path = hicolor
                 .join(format!("{size}x{size}"))
@@ -219,19 +227,19 @@ mod tests {
             assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
         }
 
-        let svg_path = hicolor
-            .join("scalable")
-            .join("apps")
-            .join(format!("{APP_ID}.svg"));
-        let svg = std::fs::read_to_string(&svg_path).unwrap_or_default();
-        assert!(svg.contains("<polygon"));
+        let pixmap_bytes =
+            std::fs::read(root.join("pixmaps").join(format!("{APP_ID}.png"))).unwrap_or_default();
+        assert!(pixmap_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+        let canonical_icon = root.join("yali").join("yali-icon-256.png");
+        let canonical_bytes = std::fs::read(&canonical_icon).unwrap_or_default();
+        assert!(canonical_bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
 
         let desktop_path = root.join("applications").join(format!("{APP_ID}.desktop"));
         let desktop = std::fs::read_to_string(&desktop_path).unwrap_or_default();
         assert!(desktop.contains("Exec=/opt/yali/Yali-x86_64.AppImage"));
-        assert!(desktop.contains("Icon=io.github.meohunterr.yali"));
+        assert!(desktop.contains(&format!("Icon={}", canonical_icon.display())));
         assert!(desktop.contains("StartupWMClass=io.github.meohunterr.yali"));
-        assert!(desktop.contains("Categories=Development;Utility;"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

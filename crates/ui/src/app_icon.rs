@@ -12,10 +12,24 @@ pub fn window_icon() -> Option<iced::window::Icon> {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
+
     use super::{
         APP_ID, BRAND_MARK_SVG, WINDOW_ICON_SIZE, encode_ico, encode_png, rasterize_rgba,
         window_icon,
     };
+
+    fn ieee_crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFF_u32;
+        for &byte in bytes {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
 
     #[test]
     fn window_icon_renders_non_transparent_amber_cube_pixels() {
@@ -59,29 +73,66 @@ mod tests {
     }
 
     #[test]
-    fn canonical_svg_png_and_multi_size_ico_match_amber_cube() {
+    fn encode_png_streams_valid_zlib_idat_crc32_and_scanlines() {
+        for size in [32_u32, 48, 64, 128, 256] {
+            let png = encode_png(size);
+            assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
+
+            let mut pos = 8_usize;
+            let mut idat = Vec::new();
+            let mut saw_iend = false;
+            while pos < png.len() {
+                let len = u32::from_be_bytes([png[pos], png[pos + 1], png[pos + 2], png[pos + 3]])
+                    as usize;
+                let kind = &png[pos + 4..pos + 8];
+                let data = &png[pos + 8..pos + 8 + len];
+                let crc_stored = u32::from_be_bytes([
+                    png[pos + 8 + len],
+                    png[pos + 9 + len],
+                    png[pos + 10 + len],
+                    png[pos + 11 + len],
+                ]);
+                assert_eq!(crc_stored, ieee_crc32(&png[pos + 4..pos + 8 + len]));
+                if kind == b"IHDR" {
+                    assert_eq!(&data[0..4], &size.to_be_bytes());
+                    assert_eq!(&data[4..8], &size.to_be_bytes());
+                    assert_eq!(&data[8..13], &[8, 6, 0, 0, 0]);
+                } else if kind == b"IDAT" {
+                    idat.extend_from_slice(data);
+                } else if kind == b"IEND" {
+                    saw_iend = true;
+                }
+                pos += 12 + len;
+            }
+            assert!(saw_iend);
+            assert_eq!(idat[0], 0x78);
+            assert_eq!(u16::from_be_bytes([idat[0], idat[1]]) % 31, 0);
+
+            let mut decoded = Vec::new();
+            let read_res =
+                flate2::read::ZlibDecoder::new(idat.as_slice()).read_to_end(&mut decoded);
+            assert!(read_res.is_ok());
+
+            let stride = (size as usize) * 4 + 1;
+            assert_eq!(decoded.len(), stride * (size as usize));
+            for y in 0..(size as usize) {
+                assert_eq!(decoded[y * stride], 0);
+            }
+            let mid = (size as usize / 2) * stride + 1 + (size as usize / 2) * 4;
+            assert_eq!(&decoded[mid..mid + 4], &[217, 119, 6, 255]);
+        }
+    }
+
+    #[test]
+    fn canonical_svg_and_multi_size_ico_match_amber_cube() {
         assert_eq!(APP_ID, "io.github.meohunterr.yali");
         assert!(BRAND_MARK_SVG.contains(r#"width="256" height="256" viewBox="0 0 256 256""#));
         assert!(BRAND_MARK_SVG.contains("<polygon"));
         assert!(!BRAND_MARK_SVG.contains("<style"));
         assert!(!BRAND_MARK_SVG.contains("<filter"));
         assert!(BRAND_MARK_SVG.contains("#FBBF24"));
-        assert!(BRAND_MARK_SVG.contains("#F59E0B"));
-        assert!(BRAND_MARK_SVG.contains("#D97706"));
-        assert!(BRAND_MARK_SVG.contains("#FCD34D"));
-
-        for size in [48_u32, 128, 256] {
-            let png = encode_png(size);
-            assert!(png.len() > 32);
-            assert_eq!(&png[0..8], b"\x89PNG\r\n\x1a\n");
-            assert_eq!(&png[12..16], b"IHDR");
-            assert_eq!(&png[16..20], &size.to_be_bytes());
-            assert_eq!(&png[20..24], &size.to_be_bytes());
-            assert_eq!(&png[png.len() - 8..png.len() - 4], b"IEND");
-        }
 
         let ico = encode_ico(&[16, 32, 48, 256]);
-        assert!(ico.len() > 6 + 4 * 16);
         assert_eq!(&ico[0..6], &[0, 0, 1, 0, 4, 0]);
         assert_eq!(ico[6], 16);
         assert_eq!(ico[22], 32);

@@ -5132,6 +5132,7 @@ name = "yali"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "flate2",
  "futures",
  "iced",
  "rfd",

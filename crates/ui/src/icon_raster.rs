@@ -170,28 +170,10 @@ fn encode_png_rgba(size: u32, rgba: &[u8]) -> Vec<u8> {
         }
     }
 
-    let mut zlib = Vec::with_capacity(raw.len() + 64);
-    zlib.extend_from_slice(&[0x78, 0x01]);
-    let total_blocks = raw.len().div_ceil(65_535).max(1);
-    if raw.is_empty() {
-        zlib.extend_from_slice(&[1, 0, 0, 0xFF, 0xFF]);
-    } else {
-        for (idx, block) in raw.chunks(65_535).enumerate() {
-            let len = block.len() as u16;
-            zlib.push(u8::from(idx + 1 == total_blocks));
-            zlib.extend_from_slice(&len.to_le_bytes());
-            zlib.extend_from_slice(&(!len).to_le_bytes());
-            zlib.extend_from_slice(block);
-        }
-    }
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    let _ = std::io::Write::write_all(&mut encoder, &raw);
+    let zlib = encoder.finish().unwrap_or_default();
 
-    let mut s1 = 1_u32;
-    let mut s2 = 0_u32;
-    for &byte in &raw {
-        s1 = (s1 + u32::from(byte)) % 65_521;
-        s2 = (s2 + s1) % 65_521;
-    }
-    zlib.extend_from_slice(&((s2 << 16) | s1).to_be_bytes());
     append_png_chunk(&mut png, *b"IDAT", &zlib);
     append_png_chunk(&mut png, *b"IEND", &[]);
     png

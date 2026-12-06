@@ -6,6 +6,7 @@ repository.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+flate2.workspace = true
 futures.workspace = true
 iced.workspace = true
 rfd.workspace = true
@@ -21,6 +22,7 @@ yali-hub.workspace = true
 yali-storage.workspace = true
 
 [target.'cfg(windows)'.build-dependencies]
+flate2.workspace = true
 winresource = { version = "0.1", default-features = false }
 
 [lints]
