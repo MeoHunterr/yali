@@ -19,6 +19,7 @@ use crate::coordinator_bootstrap::{
     load_bootstrap_repo_data, open_repository, reconcile_and_seed_models,
 };
 use crate::coordinator_hub::{init_hub_services, spawn_download_event_bridge};
+use crate::coordinator_models::{RegisterGgufRequest, RemoteEndpointRequest};
 use crate::coordinator_server::{ServerRuntime, init_server_runtime};
 use crate::coordinator_turns::{InFlightTurn, SubscriptionStream};
 use crate::message::{
@@ -248,11 +249,13 @@ impl CoordinatorWorker {
     ) -> Result<(), String> {
         match cmd {
             CoordinatorCommand::Core(core_cmd) => self.handle_core_command(core_cmd, output).await,
-            CoordinatorCommand::SaveConversation(c) => self
-                .repo
-                .save_conversation(&c)
-                .await
-                .map_err(|e| e.to_string()),
+            CoordinatorCommand::SaveConversation(c) => {
+                self.sync_vram_saver(c.params.flash_attention, c.params.kv_cache_quant);
+                self.repo
+                    .save_conversation(&c)
+                    .await
+                    .map_err(|e| e.to_string())
+            }
             CoordinatorCommand::PersistMessage(m) => self
                 .repo
                 .append_message(&m)
@@ -261,32 +264,9 @@ impl CoordinatorWorker {
             CoordinatorCommand::SearchConversations { query } => {
                 self.search_conversations(query, output).await
             }
-            CoordinatorCommand::StartChatStream {
-                conversation,
-                request,
-                sync_messages,
-            } => {
-                self.start_stream(*conversation, *request, sync_messages)
-                    .await
-            }
-            CoordinatorCommand::StartChatStreamWithDocs {
-                conversation,
-                request,
-                user_message_id,
-                raw_prompt,
-                documents,
-                sync_messages,
-            } => {
-                self.start_stream_with_docs(
-                    *conversation,
-                    *request,
-                    user_message_id,
-                    raw_prompt,
-                    documents,
-                    sync_messages,
-                    output,
-                )
-                .await
+            CoordinatorCommand::StartChatStream { .. }
+            | CoordinatorCommand::StartChatStreamWithDocs { .. } => {
+                self.execute_stream_command(cmd, output).await
             }
             CoordinatorCommand::StartHubDownload {
                 download_id,
@@ -314,6 +294,43 @@ impl CoordinatorWorker {
         }
     }
 
+    async fn execute_stream_command(
+        &mut self,
+        cmd: CoordinatorCommand,
+        output: &mut futures_mpsc::Sender<UiMessage>,
+    ) -> Result<(), String> {
+        match cmd {
+            CoordinatorCommand::StartChatStream {
+                conversation,
+                request,
+                sync_messages,
+            } => {
+                self.start_stream(*conversation, *request, sync_messages)
+                    .await
+            }
+            CoordinatorCommand::StartChatStreamWithDocs {
+                conversation,
+                request,
+                user_message_id,
+                raw_prompt,
+                documents,
+                sync_messages,
+            } => {
+                self.start_stream_with_docs(
+                    *conversation,
+                    *request,
+                    user_message_id,
+                    raw_prompt,
+                    documents,
+                    sync_messages,
+                    output,
+                )
+                .await
+            }
+            _ => Ok(()),
+        }
+    }
+
     async fn execute_registry_command(
         &mut self,
         cmd: CoordinatorCommand,
@@ -328,11 +345,13 @@ impl CoordinatorWorker {
                 context_length,
             } => {
                 self.register_gguf(
-                    path,
-                    mmproj_path,
-                    display_name,
-                    supports_reasoning,
-                    context_length,
+                    RegisterGgufRequest {
+                        path,
+                        mmproj_path,
+                        display_name,
+                        supports_reasoning,
+                        context_length,
+                    },
                     output,
                 )
                 .await
@@ -345,11 +364,13 @@ impl CoordinatorWorker {
                 supports_vision,
             } => {
                 self.save_remote_endpoint(
-                    backend,
-                    base_url,
-                    api_key,
-                    explicit_model_id,
-                    supports_vision,
+                    RemoteEndpointRequest {
+                        backend,
+                        base_url,
+                        api_key,
+                        explicit_model_id,
+                        supports_vision,
+                    },
                     output,
                 )
                 .await

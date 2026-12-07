@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Yet Another LLM Inference — Pure Rust native LLM studio"
@@ -55,6 +55,8 @@ panic = "deny"
 todo = "deny"
 unimplemented = "deny"
 dbg_macro = "deny"
+too_many_lines = "deny"
+too_many_arguments = "deny"
 
 [profile.dev]
 debug = "line-tables-only"

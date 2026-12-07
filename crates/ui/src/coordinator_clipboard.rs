@@ -194,8 +194,17 @@ impl CoordinatorWorker {
                 )
                 .await;
         }
-        self.register_gguf(path, None, None, false, context_length, output)
-            .await
+        self.register_gguf(
+            crate::coordinator_models::RegisterGgufRequest {
+                path,
+                mmproj_path: None,
+                display_name: None,
+                supports_reasoning: false,
+                context_length,
+            },
+            output,
+        )
+        .await
     }
 
     async fn pair_or_reject_dropped_mmproj(

@@ -19,6 +19,14 @@ Pure Rust, native, GPU-rendered Local AI Studio. Zero Electron, zero Tauri, zero
 
 All three commands MUST pass with zero errors and zero warnings before declaring work done.
 
+## 1.5. New Feature Anti-Decay Checklist (Mandatory Pre-Ship Gates)
+Every new feature or refactor MUST satisfy all 5 gates before commit:
+1. **Gate 1 (Cumulative Resource Accounting):** Debit failed/rejected/skipped stream or loop attempts against total byte & item budgets (`[SEC-DECOMPRESS-BUDGET]`).
+2. **Gate 2 (Contract Reality Check):** Every UI button, CLI flag (`--help`/`--version` headless-safe, logs to `stderr`), or generated code snippet MUST only advertise routes/flags verified against the live server/binary.
+3. **Gate 3 (Shared Engine Spec Parity):** Any new `LlamaLaunchSpec` knob MUST be shared identically across Startup Warm-Load, Chat UI, AND `LocalApiServer` so one surface never restarts another's warm model.
+4. **Gate 4 (Shell/Delimiter Token Boundaries):** Single-quote and strip `$`/`` ` `` in shell snippets; enforce exact token boundaries on format parsers (`/Fl` + PDF delimiter, SQLite `bm25()` exact column count including `UNINDEXED`).
+5. **Gate 5 (Automated Hygiene Gate):** `cargo clippy` (`clippy.toml`: `<=60` lines, `<=6` args) + `workspace_hygiene_gate` enforce `<=400` lines/file, `<=60` lines/prod fn, `<=6` fn args, `0` non-core `///`, view I/O isolation, pinned CI SHAs, version parity, and `RULES.md` sync automatically.
+
 ## 2. Zero-Noise Comment Policy (Strictly Enforced)
 - **NO "What" Comments:** Never write comments that restate what the code, types, or function names already express (e.g., `// parse JSON`, `// increment counter`, `// send event to UI`). Make the code self-documenting through clear naming and Rust types.
 - **NO Conversational or Changelog Comments:** Never write `// Added error handling`, `// Fixed bug`, `// Changed from X to Y`, `// TODO`, or leave commented-out dead code. Git history tracks changes, not comments.

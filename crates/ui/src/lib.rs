@@ -79,10 +79,50 @@ use tracing_subscriber::EnvFilter;
 
 use crate::state::AppState;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CliAction {
+    RunGui,
+    PrintStdout(String),
+    ErrorExit(String),
+}
+
+pub fn parse_cli_args<I, S>(args: I) -> CliAction
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut iter = args.into_iter();
+    let _bin = iter.next();
+    let Some(first) = iter.next() else {
+        return CliAction::RunGui;
+    };
+    let arg = first.as_ref();
+    match arg {
+        "-h" | "--help" => CliAction::PrintStdout(cli_help_text()),
+        "-V" | "--version" => CliAction::PrintStdout(format!("yali {}", env!("CARGO_PKG_VERSION"))),
+        other => CliAction::ErrorExit(format!(
+            "error: unrecognized argument '{other}'\n\nUsage: yali [OPTIONS]\nTry 'yali --help' for more information."
+        )),
+    }
+}
+
+fn cli_help_text() -> String {
+    format!(
+        "yali {} — Pure Rust native GPU-rendered Local AI Studio\n\n\
+         Usage:\n\
+           yali [OPTIONS]\n\n\
+         Options:\n\
+           -h, --help       Print help and exit\n\
+           -V, --version    Print version and exit",
+        env!("CARGO_PKG_VERSION")
+    )
+}
+
 pub fn run() -> anyhow::Result<()> {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("yali=info,yali_backend=info,warn"));
     let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
         .with_env_filter(filter)
         .with_target(false)
         .try_init();

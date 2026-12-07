@@ -16,7 +16,6 @@ pub struct LoopbackPingResult {
     pub error: Option<String>,
 }
 
-/// Fires a real loopback `POST /v1/chat/completions` (`max_tokens: 16`) against the local Model Server.
 pub async fn send_loopback_test_request(
     client: &reqwest::Client,
     port: u16,
@@ -55,9 +54,11 @@ pub async fn send_loopback_test_request(
     let raw = read_bounded_bytes(BackendKind::OpenAiCompatible, resp, MAX_TEST_RESPONSE_BYTES)
         .await
         .unwrap_or_default();
-    let latency_ms = elapsed_ms(started);
-    let parsed = serde_json::from_slice::<Value>(&raw).ok();
+    parse_ping_response(status, elapsed_ms(started), &raw)
+}
 
+fn parse_ping_response(status: u16, latency_ms: u64, raw: &[u8]) -> LoopbackPingResult {
+    let parsed = serde_json::from_slice::<Value>(raw).ok();
     if (200..=299).contains(&status) {
         let preview = parsed
             .as_ref()
@@ -66,25 +67,24 @@ pub async fn send_loopback_test_request(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(|s| s.chars().take(80).collect());
-        LoopbackPingResult {
+        return LoopbackPingResult {
             status,
             latency_ms,
             reply_preview: preview,
             error: None,
-        }
-    } else {
-        let err_msg = parsed
-            .as_ref()
-            .and_then(|v| v.pointer("/error/message"))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("HTTP {status}"));
-        LoopbackPingResult {
-            status,
-            latency_ms,
-            reply_preview: None,
-            error: Some(err_msg),
-        }
+        };
+    }
+    let err_msg = parsed
+        .as_ref()
+        .and_then(|v| v.pointer("/error/message"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("HTTP {status}"));
+    LoopbackPingResult {
+        status,
+        latency_ms,
+        reply_preview: None,
+        error: Some(err_msg),
     }
 }
 

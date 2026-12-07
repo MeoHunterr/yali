@@ -11,7 +11,7 @@ use crate::api_http_guard::{
     status_reason, validate_host_header, validate_json_content_type, validate_origin_header,
     write_cors_preflight, write_json_response, write_openai_error,
 };
-use crate::api_proxy::proxy_chat_completions;
+use crate::api_proxy::{ProxyUpstream, proxy_chat_completions};
 use crate::api_server::ServerContext;
 use crate::llama_process::{BUSY_LEASE_ERR_PREFIX, UpstreamLease};
 
@@ -312,12 +312,14 @@ async fn handle_chat_completions(
         }
     };
     let (status, tps) = proxy_chat_completions(
-        &ctx.http,
-        &lease.base_url,
-        lease.api_key.as_deref(),
+        ProxyUpstream {
+            http: &ctx.http,
+            url: &lease.base_url,
+            api_key: lease.api_key.as_deref(),
+            enable_cors: cors,
+            cancel: &ctx.cancel,
+        },
         body_json,
-        cors,
-        &ctx.cancel,
         socket,
     )
     .await
@@ -340,7 +342,11 @@ async fn ensure_gguf_upstream(
             Ok(g) => g,
             Err(poisoned) => poisoned.into_inner(),
         };
-        build_gguf_launch_spec(models, model_key, &guard)?
+        let vram_saver = match ctx.vram_saver.read() {
+            Ok(g) => *g,
+            Err(poisoned) => *poisoned.into_inner(),
+        };
+        build_gguf_launch_spec(models, model_key, &guard, vram_saver)?
     };
     ctx.upstream
         .resolve_model_lease(spec, &ctx.cancel)

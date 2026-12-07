@@ -26,7 +26,7 @@ impl ServerSnippetTab {
             Self::Curl => "cURL",
             Self::Python => "Python (OpenAI)",
             Self::TypeScript => "TypeScript",
-            Self::OpenCodeEnv => "OpenCode / Claude env",
+            Self::OpenCodeEnv => "OpenCode / OpenAI env",
         }
     }
 }
@@ -41,10 +41,11 @@ pub fn render_server_snippet(
     let base_url = format!("http://127.0.0.1:{port}/v1");
     let safe_model = sanitize_snippet_token(model_id, "your-model-id");
     let effective_key = api_key.map(str::trim).filter(|k| !k.is_empty()).map(|k| {
+        let safe = sanitize_snippet_token(k, "yali-local");
         if mask_secret {
-            mask_api_key(k)
+            mask_api_key(&safe)
         } else {
-            sanitize_snippet_token(k, "yali-local")
+            safe
         }
     });
 
@@ -61,13 +62,18 @@ pub fn render_server_snippet(
 }
 
 fn render_curl(base_url: &str, model: &str, key: Option<&str>) -> String {
+    let url = shell_single_quote(&format!("{base_url}/chat/completions"));
     let auth_line = key.map_or_else(String::new, |k| {
-        format!("  -H \"Authorization: Bearer {k}\" \\\n")
+        let header = shell_single_quote(&format!("Authorization: Bearer {k}"));
+        format!("  -H {header} \\\n")
     });
+    let payload = shell_single_quote(&format!(
+        "{{\"model\":\"{model}\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello!\"}}]}}"
+    ));
     format!(
-        "curl {base_url}/chat/completions \\\n\
-         {auth_line}  -H \"Content-Type: application/json\" \\\n\
-           -d '{{\"model\":\"{model}\",\"messages\":[{{\"role\":\"user\",\"content\":\"Hello!\"}}]}}'"
+        "curl {url} \\\n\
+         {auth_line}  -H 'Content-Type: application/json' \\\n\
+           -d {payload}"
     )
 }
 
@@ -100,12 +106,17 @@ fn render_typescript(base_url: &str, model: &str, key: Option<&str>) -> String {
 fn render_opencode_env(base_url: &str, model: &str, key: Option<&str>) -> String {
     let key_val = key.unwrap_or("yali-local");
     format!(
-        "export OPENAI_BASE_URL=\"{base_url}\"\n\
-         export OPENAI_API_KEY=\"{key_val}\"\n\
-         export OPENAI_MODEL=\"{model}\"\n\
-         export ANTHROPIC_BASE_URL=\"{base_url}\"\n\
-         export ANTHROPIC_API_KEY=\"{key_val}\""
+        "export OPENAI_BASE_URL={}\n\
+         export OPENAI_API_KEY={}\n\
+         export OPENAI_MODEL={}",
+        shell_single_quote(base_url),
+        shell_single_quote(key_val),
+        shell_single_quote(model),
     )
+}
+
+fn shell_single_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
 fn mask_api_key(key: &str) -> String {
@@ -120,7 +131,7 @@ fn mask_api_key(key: &str) -> String {
 fn sanitize_snippet_token(raw: &str, fallback: &str) -> String {
     let cleaned: String = raw
         .chars()
-        .filter(|ch| !ch.is_control() && !matches!(ch, '"' | '\'' | '\\' | '\n' | '\r'))
+        .filter(|ch| !ch.is_control() && !matches!(ch, '"' | '\'' | '\\' | '$' | '`' | '\n' | '\r'))
         .collect();
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {

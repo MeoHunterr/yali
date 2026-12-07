@@ -28,7 +28,9 @@ impl CoordinatorWorker {
                 self.create_stored_conversation(title, model_id, params)
                     .await
             }
-            AppCommand::SelectConversation { .. } => Ok(()),
+            AppCommand::SelectConversation { conversation_id } => {
+                self.select_stored_conversation(&conversation_id).await
+            }
             AppCommand::DeleteConversation { conversation_id } => self
                 .repo
                 .delete_conversation(&conversation_id)
@@ -38,6 +40,7 @@ impl CoordinatorWorker {
                 conversation_id,
                 params,
             } => {
+                self.sync_vram_saver(params.flash_attention, params.kv_cache_quant);
                 self.mutate_stored_conversation(&conversation_id, |c| c.params = params)
                     .await
             }
@@ -57,6 +60,23 @@ impl CoordinatorWorker {
             }
             AppCommand::ProbeHardware => self.probe_hardware_async(output).await,
             AppCommand::RefreshModels { backend } => self.refresh_models(backend, output).await,
+            other => self.handle_hub_core_command(other, output).await,
+        }
+    }
+
+    async fn select_stored_conversation(&mut self, id: &ConversationId) -> Result<(), String> {
+        if let Ok(Some(conv)) = self.repo.load_conversation(id).await {
+            self.sync_vram_saver(conv.params.flash_attention, conv.params.kv_cache_quant);
+        }
+        Ok(())
+    }
+
+    async fn handle_hub_core_command(
+        &mut self,
+        cmd: AppCommand,
+        output: &mut futures_mpsc::Sender<UiMessage>,
+    ) -> Result<(), String> {
+        match cmd {
             AppCommand::SendMessage {
                 request_id,
                 conversation_id,
@@ -66,16 +86,6 @@ impl CoordinatorWorker {
                 self.dispatch_core_send(request_id, conversation_id, model_id, content)
                     .await
             }
-            other => self.handle_hub_core_command(other, output).await,
-        }
-    }
-
-    async fn handle_hub_core_command(
-        &mut self,
-        cmd: AppCommand,
-        output: &mut futures_mpsc::Sender<UiMessage>,
-    ) -> Result<(), String> {
-        match cmd {
             AppCommand::SearchHub { query } => {
                 self.dispatch_hub_search(query);
                 Ok(())
@@ -343,6 +353,10 @@ impl CoordinatorWorker {
         request: InferenceRequest,
         sync_messages: bool,
     ) -> Result<(), String> {
+        self.sync_vram_saver(
+            request.params.flash_attention,
+            request.params.kv_cache_quant,
+        );
         let cancel = CancellationToken::new();
         self.active_cancels
             .insert(request.request_id, cancel.clone());

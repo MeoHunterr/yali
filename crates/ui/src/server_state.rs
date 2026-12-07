@@ -283,26 +283,7 @@ impl AppState {
     pub(crate) fn handle_server_coordinator_event(&mut self, event: CoordinatorEvent) {
         match event {
             CoordinatorEvent::EngineInstallUpdated(progress) => {
-                if progress.phase == EngineInstallPhase::Completed {
-                    if let Some(bin_path) = &progress.installed_binary_path {
-                        self.llama_binary_input.clone_from(bin_path);
-                        self.settings.llama_binary_path.clone_from(bin_path);
-                    }
-                    self.server.engine_configured = true;
-                    let ver = progress
-                        .version_output
-                        .as_deref()
-                        .unwrap_or("llama-server ready");
-                    self.show_notice(format!(
-                        "Installed llama-server ({}) — {ver}",
-                        progress.backend
-                    ));
-                } else if progress.phase == EngineInstallPhase::Failed
-                    && let Some(err) = &progress.error
-                {
-                    self.show_error(err);
-                }
-                self.server.engine_install = Some(progress);
+                self.apply_engine_install_update(progress);
             }
             CoordinatorEvent::ApiServerStatusChanged { status, notice } => {
                 if !status.running {
@@ -336,23 +317,54 @@ impl AppState {
                 latency_ms,
                 preview,
                 error,
-            } => {
-                self.server.test_in_flight = false;
-                if (200..=299).contains(&status) {
-                    let detail = preview
-                        .as_deref()
-                        .map_or_else(String::new, |p| format!(" · \"{p}\""));
-                    let summary = format!("HTTP {status} · {latency_ms} ms{detail}");
-                    self.server.last_test_summary = Some((true, summary.clone()));
-                    self.show_notice(format!("Test request succeeded ({summary})"));
-                } else {
-                    let msg = error.unwrap_or_else(|| format!("HTTP {status}"));
-                    let summary = format!("HTTP {status} · {latency_ms} ms · {msg}");
-                    self.server.last_test_summary = Some((false, summary));
-                    self.show_error(format!("Test request failed: {msg}"));
-                }
-            }
+            } => self.apply_server_test_completed(status, latency_ms, preview, error),
             _ => {}
+        }
+    }
+
+    fn apply_engine_install_update(&mut self, progress: EngineInstallProgress) {
+        if progress.phase == EngineInstallPhase::Completed {
+            if let Some(bin_path) = &progress.installed_binary_path {
+                self.llama_binary_input.clone_from(bin_path);
+                self.settings.llama_binary_path.clone_from(bin_path);
+            }
+            self.server.engine_configured = true;
+            let ver = progress
+                .version_output
+                .as_deref()
+                .unwrap_or("llama-server ready");
+            self.show_notice(format!(
+                "Installed llama-server ({}) — {ver}",
+                progress.backend
+            ));
+        } else if progress.phase == EngineInstallPhase::Failed
+            && let Some(err) = &progress.error
+        {
+            self.show_error(err);
+        }
+        self.server.engine_install = Some(progress);
+    }
+
+    fn apply_server_test_completed(
+        &mut self,
+        status: u16,
+        latency_ms: u64,
+        preview: Option<String>,
+        error: Option<String>,
+    ) {
+        self.server.test_in_flight = false;
+        if (200..=299).contains(&status) {
+            let detail = preview
+                .as_deref()
+                .map_or_else(String::new, |p| format!(" · \"{p}\""));
+            let summary = format!("HTTP {status} · {latency_ms} ms{detail}");
+            self.server.last_test_summary = Some((true, summary.clone()));
+            self.show_notice(format!("Test request succeeded ({summary})"));
+        } else {
+            let msg = error.unwrap_or_else(|| format!("HTTP {status}"));
+            let summary = format!("HTTP {status} · {latency_ms} ms · {msg}");
+            self.server.last_test_summary = Some((false, summary));
+            self.show_error(format!("Test request failed: {msg}"));
         }
     }
 }

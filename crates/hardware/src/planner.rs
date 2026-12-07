@@ -130,6 +130,15 @@ fn compute_partial_plan(
     Ok(plan)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ManualOffloadOptions {
+    pub context_length: u32,
+    pub fallback_total_layers: u32,
+    pub requested_layers: u32,
+    pub mmproj_bytes: u64,
+    pub kv_cache_quant: KvCacheQuant,
+}
+
 pub fn estimate_manual_offload(
     metadata: Option<&GgufMetadata>,
     hardware: Option<&HardwareProfile>,
@@ -137,13 +146,16 @@ pub fn estimate_manual_offload(
     fallback_total_layers: u32,
     requested_layers: u32,
 ) -> OffloadPlan {
-    estimate_manual_offload_with_mmproj(
+    estimate_manual_offload_with_options(
         metadata,
         hardware,
-        context_length,
-        fallback_total_layers,
-        requested_layers,
-        0,
+        ManualOffloadOptions {
+            context_length,
+            fallback_total_layers,
+            requested_layers,
+            mmproj_bytes: 0,
+            kv_cache_quant: KvCacheQuant::F16,
+        },
     )
 }
 
@@ -158,25 +170,25 @@ pub fn estimate_manual_offload_with_mmproj(
     estimate_manual_offload_with_options(
         metadata,
         hardware,
-        context_length,
-        fallback_total_layers,
-        requested_layers,
-        mmproj_bytes,
-        KvCacheQuant::F16,
+        ManualOffloadOptions {
+            context_length,
+            fallback_total_layers,
+            requested_layers,
+            mmproj_bytes,
+            kv_cache_quant: KvCacheQuant::F16,
+        },
     )
 }
 
 pub fn estimate_manual_offload_with_options(
     metadata: Option<&GgufMetadata>,
     hardware: Option<&HardwareProfile>,
-    context_length: u32,
-    fallback_total_layers: u32,
-    requested_layers: u32,
-    mmproj_bytes: u64,
-    kv_cache_quant: KvCacheQuant,
+    options: ManualOffloadOptions,
 ) -> OffloadPlan {
-    let total_layers = metadata.map_or(fallback_total_layers, |m| m.block_count.saturating_add(1));
-    let n_gpu_layers = requested_layers.min(total_layers);
+    let total_layers = metadata.map_or(options.fallback_total_layers, |m| {
+        m.block_count.saturating_add(1)
+    });
+    let n_gpu_layers = options.requested_layers.min(total_layers);
     let Some(meta) = metadata else {
         return OffloadPlan {
             n_gpu_layers,
@@ -187,8 +199,9 @@ pub fn estimate_manual_offload_with_options(
     };
 
     let compute_buf = compute_buffer_bytes(meta.file_size_bytes);
-    let fixed_vram = compute_buf.saturating_add(mmproj_vram_overhead(mmproj_bytes));
-    let kv_per_layer = estimate_kv_bytes_per_layer(meta, context_length.max(1), kv_cache_quant);
+    let fixed_vram = compute_buf.saturating_add(mmproj_vram_overhead(options.mmproj_bytes));
+    let kv_per_layer =
+        estimate_kv_bytes_per_layer(meta, options.context_length.max(1), options.kv_cache_quant);
     let weight_per_layer = meta
         .file_size_bytes
         .div_ceil(u64::from(total_layers.max(1)));

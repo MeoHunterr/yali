@@ -14,7 +14,7 @@ use yali_core::{
 
 use crate::api_http_guard::write_openai_error;
 use crate::api_routes::handle_connection;
-use crate::llama_process::{LlamaLaunchSpec, LlamaServerManager, UpstreamLease};
+use crate::llama_process::{LlamaLaunchSpec, LlamaServerManager, UpstreamLease, VramSaverConfig};
 
 pub trait ApiUpstream: Send + Sync {
     fn resolve_model_endpoint<'a>(
@@ -94,6 +94,7 @@ pub(crate) struct ServerContext {
     pub storage: Arc<dyn StorageRepository>,
     pub upstream: Arc<dyn ApiUpstream>,
     pub offload_plans: Arc<RwLock<HashMap<String, OffloadPlan>>>,
+    pub vram_saver: Arc<RwLock<VramSaverConfig>>,
     pub log_tx: mpsc::Sender<ApiRequestLog>,
     pub cancel: CancellationToken,
 }
@@ -102,6 +103,7 @@ pub struct LocalApiServer {
     bound_addr: SocketAddr,
     config: ApiServerConfig,
     llama_slot: Option<Arc<SwappableLlamaUpstream>>,
+    vram_saver: Arc<RwLock<VramSaverConfig>>,
     cancel: CancellationToken,
     accept_task: JoinHandle<()>,
 }
@@ -159,12 +161,14 @@ impl LocalApiServer {
             })?;
 
         let cancel = CancellationToken::new();
+        let vram_saver = Arc::new(RwLock::new(VramSaverConfig::default()));
         let ctx = Arc::new(ServerContext {
             config: config.clone(),
             http,
             storage,
             upstream,
             offload_plans,
+            vram_saver: Arc::clone(&vram_saver),
             log_tx,
             cancel: cancel.clone(),
         });
@@ -173,6 +177,7 @@ impl LocalApiServer {
             bound_addr,
             config,
             llama_slot: None,
+            vram_saver,
             cancel,
             accept_task,
         })
@@ -208,6 +213,14 @@ impl LocalApiServer {
             };
             *guard = manager;
         }
+    }
+
+    pub fn set_vram_saver(&self, config: VramSaverConfig) {
+        let mut guard = match self.vram_saver.write() {
+            Ok(g) => g,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        *guard = VramSaverConfig::new(config.flash_attention, config.kv_cache_quant);
     }
 
     pub async fn stop(mut self) {

@@ -5,38 +5,28 @@ use yali_hardware::plan_offload_with_mmproj;
 
 use crate::coordinator_mmproj::DetectedMmproj;
 
+pub(crate) struct GgufRegistrationSpec {
+    pub explicit_id: Option<String>,
+    pub path: String,
+    pub detected_mmproj: Option<DetectedMmproj>,
+    pub display_name: Option<String>,
+    pub supports_reasoning: bool,
+    pub context_length: u32,
+}
+
 pub(crate) fn build_registered_gguf_model(
-    path: String,
-    detected_mmproj: Option<DetectedMmproj>,
-    display_name: Option<String>,
-    supports_reasoning: bool,
-    context_length: u32,
+    spec: GgufRegistrationSpec,
     gguf: GgufMetadata,
     hardware: Option<&HardwareProfile>,
 ) -> (ModelDescriptor, OffloadPlan) {
-    build_registered_gguf_model_with_id(
-        None,
+    let GgufRegistrationSpec {
+        explicit_id,
         path,
         detected_mmproj,
         display_name,
         supports_reasoning,
         context_length,
-        gguf,
-        hardware,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn build_registered_gguf_model_with_id(
-    explicit_id: Option<String>,
-    path: String,
-    detected_mmproj: Option<DetectedMmproj>,
-    display_name: Option<String>,
-    supports_reasoning: bool,
-    context_length: u32,
-    gguf: GgufMetadata,
-    hardware: Option<&HardwareProfile>,
-) -> (ModelDescriptor, OffloadPlan) {
+    } = spec;
     let stem = Path::new(&path)
         .file_stem()
         .and_then(|s| s.to_str())

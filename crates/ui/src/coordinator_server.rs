@@ -7,12 +7,12 @@ use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
 use tokio::sync::{broadcast, mpsc};
 use yali_backend::{
-    HttpStreamClient, LlamaServerConfig, LlamaServerManager, LocalApiServer,
+    HttpStreamClient, LlamaServerConfig, LlamaServerManager, LocalApiServer, VramSaverConfig,
     generate_server_api_key, send_loopback_test_request,
 };
 use yali_core::{
     ApiRequestLog, ApiServerConfig, ApiServerStatus, CoreError, EngineBackend, EngineInstallPhase,
-    EngineInstallProgress, OffloadPlan,
+    EngineInstallProgress, KvCacheQuant, OffloadPlan,
 };
 use yali_hub::{EngineInstaller, EngineInstallerConfig};
 use yali_storage::SqliteRepository;
@@ -23,6 +23,7 @@ use crate::message::{CoordinatorEvent, UiMessage};
 pub(crate) struct ServerRuntime {
     pub engine_installer: EngineInstaller,
     pub shared_offloads: Arc<RwLock<HashMap<String, OffloadPlan>>>,
+    pub vram_saver: VramSaverConfig,
     pub api_server: Option<LocalApiServer>,
     pub running_api_key: Option<String>,
     pub api_log_tx: mpsc::Sender<ApiRequestLog>,
@@ -54,6 +55,7 @@ pub(crate) fn init_server_runtime(
     Ok(ServerRuntime {
         engine_installer,
         shared_offloads: Arc::new(RwLock::new(offload_plans.clone())),
+        vram_saver: VramSaverConfig::default(),
         api_server: None,
         running_api_key: None,
         api_log_tx,
@@ -101,6 +103,14 @@ impl CoordinatorWorker {
             Err(poisoned) => poisoned.into_inner(),
         };
         guard.clone_from(&self.offload_plans);
+    }
+
+    pub(crate) fn sync_vram_saver(&mut self, flash_attention: bool, kv_cache_quant: KvCacheQuant) {
+        let cfg = VramSaverConfig::new(flash_attention, kv_cache_quant);
+        self.server_rt.vram_saver = cfg;
+        if let Some(srv) = &self.server_rt.api_server {
+            srv.set_vram_saver(cfg);
+        }
     }
 
     pub(crate) fn dispatch_engine_install(&self, preferred: Option<EngineBackend>) {
@@ -162,6 +172,7 @@ impl CoordinatorWorker {
         )
         .await
         .map_err(|e| e.to_string())?;
+        srv.set_vram_saver(self.server_rt.vram_saver);
         let status = srv.status();
         let endpoint = srv.endpoint_url();
         self.server_rt.api_server = Some(srv);

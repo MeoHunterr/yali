@@ -15,7 +15,7 @@ use crate::llama_lease::{
     remove_warm_lease, remove_warm_lease_sync,
 };
 use crate::llama_pid::{is_pid_alive_owned, terminate_pid, terminate_pid_now};
-pub use crate::llama_spec::{LlamaLaunchSpec, LlamaServerConfig, UpstreamLease};
+pub use crate::llama_spec::{LlamaLaunchSpec, LlamaServerConfig, UpstreamLease, VramSaverConfig};
 
 const DEFAULT_LEASE_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
 pub(crate) const BUSY_LEASE_ERR_PREFIX: &str = "model server busy:";

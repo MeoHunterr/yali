@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines)]
+
 use yali_core::{BackendKind, CoreError};
 
 use crate::endpoint_guard::{ensure_bearer_transport_safe, resolve_endpoint};

@@ -37,13 +37,13 @@
 
 ## Installation
 
-Download prebuilt packages and `SHA256SUMS` from [GitHub Releases (`v0.3.2`)](https://github.com/MeoHunterr/yali/releases/tag/v0.3.2):
+Download prebuilt packages and `SHA256SUMS` from [GitHub Releases (`v0.3.3`)](https://github.com/MeoHunterr/yali/releases/tag/v0.3.3):
 
 | Platform | Install / Run |
 | :--- | :--- |
 | **Universal Linux (`AppImage`)** | `chmod +x Yali-x86_64.AppImage && ./Yali-x86_64.AppImage` |
-| **Debian / Ubuntu (`.deb`)** | `sudo apt install ./yali_0.3.2_amd64.deb` |
-| **Fedora / RHEL / openSUSE (`.rpm`)** | `sudo dnf install ./yali-0.3.2-1.x86_64.rpm` |
+| **Debian / Ubuntu (`.deb`)** | `sudo apt install ./yali_0.3.3_amd64.deb` |
+| **Fedora / RHEL / openSUSE (`.rpm`)** | `sudo dnf install ./yali-0.3.3-1.x86_64.rpm` |
 | **Windows (`x86_64`)** | Extract `yali-windows-x86_64.zip` and run `yali.exe` |
 
 ### Build from Source

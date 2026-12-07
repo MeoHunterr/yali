@@ -214,7 +214,6 @@ async fn startup_timeout_error(
     }
 }
 
-/// Generates a CSPRNG user-facing Model Server bearer key (`sk-yali-<48 hex chars>`).
 pub fn generate_server_api_key() -> Result<String, CoreError> {
     let mut bytes = [0_u8; 24];
     fill_os_random(&mut bytes).map_err(|err| CoreError::Backend {

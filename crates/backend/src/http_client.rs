@@ -8,8 +8,9 @@ use yali_core::{
 
 use crate::endpoint_guard::ensure_bearer_transport_safe;
 use crate::http_stream::{
-    MAX_ERROR_BODY_BYTES, MAX_JSON_BODY_BYTES, format_http_status_error, map_reqwest_err,
-    pump_sse_stream, read_bounded_bytes, read_error_response, read_truncated_bytes,
+    MAX_ERROR_BODY_BYTES, MAX_JSON_BODY_BYTES, SseStreamContext, format_http_status_error,
+    map_reqwest_err, pump_sse_stream, read_bounded_bytes, read_error_response,
+    read_truncated_bytes,
 };
 pub use crate::wire::{CancelSignal, EndpointConfig, MpscEventSink, bounded_event_channel};
 use crate::wire::{resolve_chat_url_for, resolve_health_url, resolve_models_url};
@@ -164,10 +165,12 @@ impl HttpStreamClient {
             .open_sse_response(kind, endpoint, &request, stop)
             .await?;
         pump_sse_stream(
-            kind,
-            request.request_id,
-            request.params.thinking_enabled,
-            started_at,
+            SseStreamContext {
+                kind,
+                request_id: request.request_id,
+                thinking_enabled: request.params.thinking_enabled,
+                started_at,
+            },
             response,
             sink,
             stop,

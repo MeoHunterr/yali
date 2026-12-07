@@ -176,25 +176,25 @@ pub(crate) fn handle_command(db: &mut Database, cmd: WorkerCommand) {
             conversation,
             reply,
         } => {
-            let _ = reply.send(db.save_conversation(&conversation).map_err(Into::into));
+            let _ = reply.send(db.save_conversation(&conversation));
         }
         WorkerCommand::LoadConversation { id, reply } => {
-            let _ = reply.send(db.load_conversation(&id).map_err(Into::into));
+            let _ = reply.send(db.load_conversation(&id));
         }
         WorkerCommand::ListConversations { reply } => {
-            let _ = reply.send(db.list_conversations().map_err(Into::into));
+            let _ = reply.send(db.list_conversations());
         }
         WorkerCommand::DeleteConversation { id, reply } => {
-            let _ = reply.send(db.delete_conversation(&id).map_err(Into::into));
+            let _ = reply.send(db.delete_conversation(&id));
         }
         WorkerCommand::AppendMessage { message, reply } => {
-            let _ = reply.send(db.append_message(&message).map_err(Into::into));
+            let _ = reply.send(db.append_message(&message));
         }
         WorkerCommand::CountMessages { reply } => {
-            let _ = reply.send(db.count_messages().map_err(Into::into));
+            let _ = reply.send(db.count_messages());
         }
         WorkerCommand::SearchConversations { query, reply } => {
-            let _ = reply.send(db.search_conversations(&query).map_err(Into::into));
+            let _ = reply.send(db.search_conversations(&query));
         }
         other => handle_branch_command(db, other),
     }
@@ -206,10 +206,7 @@ fn handle_branch_command(db: &mut Database, cmd: WorkerCommand) {
             conversation,
             reply,
         } => {
-            let _ = reply.send(
-                db.sync_conversation_messages(&conversation)
-                    .map_err(Into::into),
-            );
+            let _ = reply.send(db.sync_conversation_messages(&conversation));
         }
         WorkerCommand::TruncateMessagesFrom {
             conversation_id,
@@ -217,10 +214,11 @@ fn handle_branch_command(db: &mut Database, cmd: WorkerCommand) {
             inclusive,
             reply,
         } => {
-            let _ = reply.send(
-                db.truncate_messages_from(&conversation_id, &from_message_id, inclusive)
-                    .map_err(Into::into),
-            );
+            let _ = reply.send(db.truncate_messages_from(
+                &conversation_id,
+                &from_message_id,
+                inclusive,
+            ));
         }
         WorkerCommand::ForkConversation {
             source_id,
@@ -230,16 +228,13 @@ fn handle_branch_command(db: &mut Database, cmd: WorkerCommand) {
             now_unix_ms,
             reply,
         } => {
-            let _ = reply.send(
-                db.fork_conversation(
-                    &source_id,
-                    &up_to_message_id,
-                    new_id,
-                    new_title,
-                    now_unix_ms,
-                )
-                .map_err(Into::into),
-            );
+            let _ = reply.send(db.fork_conversation(
+                &source_id,
+                &up_to_message_id,
+                new_id,
+                new_title,
+                now_unix_ms,
+            ));
         }
         other => handle_registry_command(db, other),
     }
@@ -248,35 +243,35 @@ fn handle_branch_command(db: &mut Database, cmd: WorkerCommand) {
 fn handle_registry_command(db: &mut Database, cmd: WorkerCommand) {
     match cmd {
         WorkerCommand::UpsertModel { model, reply } => {
-            let _ = reply.send(db.upsert_model(&model).map_err(Into::into));
+            let _ = reply.send(db.upsert_model(&model));
         }
         WorkerCommand::GetModel { id, reply } => {
-            let _ = reply.send(db.get_model(&id).map_err(Into::into));
+            let _ = reply.send(db.get_model(&id));
         }
         WorkerCommand::ListModels { reply } => {
-            let _ = reply.send(db.list_models().map_err(Into::into));
+            let _ = reply.send(db.list_models());
         }
         WorkerCommand::DeleteModel { id, reply } => {
-            let _ = reply.send(db.delete_model(&id).map_err(Into::into));
+            let _ = reply.send(db.delete_model(&id));
         }
         WorkerCommand::SaveSetting {
             key,
             value_json,
             reply,
         } => {
-            let _ = reply.send(db.save_setting_raw(&key, &value_json).map_err(Into::into));
+            let _ = reply.send(db.save_setting_raw(&key, &value_json));
         }
         WorkerCommand::LoadSetting { key, reply } => {
-            let _ = reply.send(db.load_setting_raw(&key).map_err(Into::into));
+            let _ = reply.send(db.load_setting_raw(&key));
         }
         WorkerCommand::DeleteSetting { key, reply } => {
-            let _ = reply.send(db.delete_setting(&key).map_err(Into::into));
+            let _ = reply.send(db.delete_setting(&key));
         }
         WorkerCommand::ListSettings { reply } => {
-            let _ = reply.send(db.list_settings().map_err(Into::into));
+            let _ = reply.send(db.list_settings());
         }
         WorkerCommand::SchemaVersion { reply } => {
-            let _ = reply.send(db.schema_version().map_err(Into::into));
+            let _ = reply.send(db.schema_version());
         }
         other => handle_presets_and_downloads(db, other),
     }
@@ -285,22 +280,22 @@ fn handle_registry_command(db: &mut Database, cmd: WorkerCommand) {
 fn handle_presets_and_downloads(db: &mut Database, cmd: WorkerCommand) {
     match cmd {
         WorkerCommand::UpsertPromptPreset { preset, reply } => {
-            let _ = reply.send(db.upsert_prompt_preset(&preset).map_err(Into::into));
+            let _ = reply.send(db.upsert_prompt_preset(&preset));
         }
         WorkerCommand::ListPromptPresets { reply } => {
-            let _ = reply.send(db.list_prompt_presets().map_err(Into::into));
+            let _ = reply.send(db.list_prompt_presets());
         }
         WorkerCommand::DeletePromptPreset { id, reply } => {
-            let _ = reply.send(db.delete_prompt_preset(&id).map_err(Into::into));
+            let _ = reply.send(db.delete_prompt_preset(&id));
         }
         WorkerCommand::UpsertSamplingProfile { profile, reply } => {
-            let _ = reply.send(db.upsert_sampling_profile(&profile).map_err(Into::into));
+            let _ = reply.send(db.upsert_sampling_profile(&profile));
         }
         WorkerCommand::ListSamplingProfiles { reply } => {
-            let _ = reply.send(db.list_sampling_profiles().map_err(Into::into));
+            let _ = reply.send(db.list_sampling_profiles());
         }
         WorkerCommand::DeleteSamplingProfile { id, reply } => {
-            let _ = reply.send(db.delete_sampling_profile(&id).map_err(Into::into));
+            let _ = reply.send(db.delete_sampling_profile(&id));
         }
         other => handle_download_command(db, other),
     }
@@ -309,40 +304,37 @@ fn handle_presets_and_downloads(db: &mut Database, cmd: WorkerCommand) {
 fn handle_download_command(db: &mut Database, cmd: WorkerCommand) {
     match cmd {
         WorkerCommand::UpsertDownload { job, reply } => {
-            let _ = reply.send(db.upsert_download(&job).map_err(Into::into));
+            let _ = reply.send(db.upsert_download(&job));
         }
         WorkerCommand::GetDownload { id, reply } => {
-            let _ = reply.send(db.get_download(&id).map_err(Into::into));
+            let _ = reply.send(db.get_download(&id));
         }
         WorkerCommand::ListDownloads { reply } => {
-            let _ = reply.send(db.list_downloads().map_err(Into::into));
+            let _ = reply.send(db.list_downloads());
         }
         WorkerCommand::RecoverDownloads { reply } => {
-            let _ = reply.send(db.recover_interrupted_downloads().map_err(Into::into));
+            let _ = reply.send(db.recover_interrupted_downloads());
         }
         WorkerCommand::DeleteDownload { id, reply } => {
-            let _ = reply.send(db.delete_download(&id).map_err(Into::into));
+            let _ = reply.send(db.delete_download(&id));
         }
         WorkerCommand::SaveHfToken { token, reply } => {
-            let _ = reply.send(db.save_hf_token(token.as_deref()).map_err(Into::into));
+            let _ = reply.send(db.save_hf_token(token.as_deref()));
         }
         WorkerCommand::LoadHfToken { reply } => {
-            let _ = reply.send(db.load_hf_token().map_err(Into::into));
+            let _ = reply.send(db.load_hf_token());
         }
         WorkerCommand::SaveLlamaBinaryPath { path, reply } => {
-            let _ = reply.send(
-                db.save_llama_binary_path(path.as_deref())
-                    .map_err(Into::into),
-            );
+            let _ = reply.send(db.save_llama_binary_path(path.as_deref()));
         }
         WorkerCommand::LoadLlamaBinaryPath { reply } => {
-            let _ = reply.send(db.load_llama_binary_path().map_err(Into::into));
+            let _ = reply.send(db.load_llama_binary_path());
         }
         WorkerCommand::SaveThemeMode { mode, reply } => {
-            let _ = reply.send(db.save_theme_mode(mode).map_err(Into::into));
+            let _ = reply.send(db.save_theme_mode(mode));
         }
         WorkerCommand::LoadThemeMode { reply } => {
-            let _ = reply.send(db.load_theme_mode().map_err(Into::into));
+            let _ = reply.send(db.load_theme_mode());
         }
         other => handle_lifecycle_command(db, other),
     }
@@ -351,25 +343,22 @@ fn handle_download_command(db: &mut Database, cmd: WorkerCommand) {
 fn handle_lifecycle_command(db: &mut Database, cmd: WorkerCommand) {
     match cmd {
         WorkerCommand::SaveAutoLoadLastModel { enabled, reply } => {
-            let _ = reply.send(db.save_auto_load_last_model(enabled).map_err(Into::into));
+            let _ = reply.send(db.save_auto_load_last_model(enabled));
         }
         WorkerCommand::LoadAutoLoadLastModel { reply } => {
-            let _ = reply.send(db.load_auto_load_last_model().map_err(Into::into));
+            let _ = reply.send(db.load_auto_load_last_model());
         }
         WorkerCommand::SaveEjectModelOnExit { enabled, reply } => {
-            let _ = reply.send(db.save_eject_model_on_exit(enabled).map_err(Into::into));
+            let _ = reply.send(db.save_eject_model_on_exit(enabled));
         }
         WorkerCommand::LoadEjectModelOnExit { reply } => {
-            let _ = reply.send(db.load_eject_model_on_exit().map_err(Into::into));
+            let _ = reply.send(db.load_eject_model_on_exit());
         }
         WorkerCommand::SaveLastUsedModelId { model_id, reply } => {
-            let _ = reply.send(
-                db.save_last_used_model_id(model_id.as_deref())
-                    .map_err(Into::into),
-            );
+            let _ = reply.send(db.save_last_used_model_id(model_id.as_deref()));
         }
         WorkerCommand::LoadLastUsedModelId { reply } => {
-            let _ = reply.send(db.load_last_used_model_id().map_err(Into::into));
+            let _ = reply.send(db.load_last_used_model_id());
         }
         _ => {}
     }

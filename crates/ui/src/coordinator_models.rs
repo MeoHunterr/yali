@@ -11,23 +11,35 @@ use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
 use crate::coordinator_bootstrap::{build_provider, build_remote_endpoints};
 use crate::coordinator_mmproj::{collect_mmproj_sizes, detect_companion_mmproj};
 use crate::coordinator_model_meta::{
-    build_registered_gguf_model, infer_reasoning_flag, infer_vision_flag,
+    GgufRegistrationSpec, build_registered_gguf_model, infer_reasoning_flag, infer_vision_flag,
 };
 use crate::message::{CoordinatorEvent, UiMessage};
+
+pub(crate) struct RegisterGgufRequest {
+    pub path: String,
+    pub mmproj_path: Option<String>,
+    pub display_name: Option<String>,
+    pub supports_reasoning: bool,
+    pub context_length: u32,
+}
+
+pub(crate) struct RemoteEndpointRequest {
+    pub backend: BackendKind,
+    pub base_url: String,
+    pub api_key: Option<String>,
+    pub explicit_model_id: Option<String>,
+    pub supports_vision: bool,
+}
 
 impl CoordinatorWorker {
     pub(crate) async fn register_gguf(
         &mut self,
-        path: String,
-        mmproj_path: Option<String>,
-        display_name: Option<String>,
-        supports_reasoning: bool,
-        context_length: u32,
+        req: RegisterGgufRequest,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) -> Result<(), String> {
         let detected_mmproj =
-            detect_companion_mmproj(Path::new(&path), mmproj_path.as_deref()).await?;
-        let path_for_parse = path.clone();
+            detect_companion_mmproj(Path::new(&req.path), req.mmproj_path.as_deref()).await?;
+        let path_for_parse = req.path.clone();
         let gguf = tokio::task::spawn_blocking(move || parse_gguf_file(Path::new(&path_for_parse)))
             .await
             .map_err(|e| format!("gguf parser task failed: {e}"))?
@@ -35,11 +47,14 @@ impl CoordinatorWorker {
 
         let mmproj_size_bytes = detected_mmproj.as_ref().map_or(0, |m| m.file_size_bytes);
         let (model, plan) = build_registered_gguf_model(
-            path,
-            detected_mmproj,
-            display_name,
-            supports_reasoning,
-            context_length,
+            GgufRegistrationSpec {
+                explicit_id: None,
+                path: req.path,
+                detected_mmproj,
+                display_name: req.display_name,
+                supports_reasoning: req.supports_reasoning,
+                context_length: req.context_length,
+            },
             gguf,
             self.hardware.as_ref(),
         );
@@ -67,13 +82,16 @@ impl CoordinatorWorker {
 
     pub(crate) async fn save_remote_endpoint(
         &mut self,
-        backend: BackendKind,
-        base_url: String,
-        api_key: Option<String>,
-        explicit_model_id: Option<String>,
-        supports_vision: bool,
+        req: RemoteEndpointRequest,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) -> Result<(), String> {
+        let RemoteEndpointRequest {
+            backend,
+            base_url,
+            api_key,
+            explicit_model_id,
+            supports_vision,
+        } = req;
         match backend {
             BackendKind::Ollama => self.settings.ollama_url.clone_from(&base_url),
             BackendKind::OpenAiCompatible => {

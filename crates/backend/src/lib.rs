@@ -60,7 +60,9 @@ pub use http_client::{
     CancelSignal, EndpointConfig, HttpStreamClient, MpscEventSink, bounded_event_channel,
 };
 pub use llama_auth::generate_server_api_key;
-pub use llama_process::{LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager, UpstreamLease};
+pub use llama_process::{
+    LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager, UpstreamLease, VramSaverConfig,
+};
 pub use process_env::{resolve_llama_server_binary, resolve_llama_server_binary_async};
 pub use provider::{BackendConfig, UnifiedInferenceProvider};
 pub use sse::{ParsedSseItem, SseError, SseParser, TokenUsage};

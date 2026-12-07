@@ -43,6 +43,16 @@ impl CoordinatorWorker {
             }
             CoordinatorCommand::ShutdownForExit => self.shutdown_for_exit(output).await,
             CoordinatorCommand::ResyncLibraryModels => self.resync_library_models(output).await,
+            other => self.execute_aux_command(other, output).await,
+        }
+    }
+
+    async fn execute_aux_command(
+        &mut self,
+        cmd: CoordinatorCommand,
+        output: &mut futures_mpsc::Sender<UiMessage>,
+    ) -> Result<(), String> {
+        match cmd {
             CoordinatorCommand::ScanModelsFolder {
                 root_dir,
                 context_length,
@@ -64,6 +74,13 @@ impl CoordinatorWorker {
             }
             CoordinatorCommand::SendServerTestRequest { model_id } => {
                 self.dispatch_server_test_request(model_id)
+            }
+            CoordinatorCommand::SyncVramSaver {
+                flash_attention,
+                kv_cache_quant,
+            } => {
+                self.sync_vram_saver(flash_attention, kv_cache_quant);
+                Ok(())
             }
             other => self.execute_studio_command(other, output).await,
         }

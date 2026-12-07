@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines)]
+
 use yali_core::{ImageAttachment, PendingAttachment, Role, TextAttachment};
 
 use crate::message::{CoordinatorCommand, CoordinatorEvent, FilePickerTarget, UiMessage};

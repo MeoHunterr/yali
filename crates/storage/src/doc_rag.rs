@@ -20,8 +20,6 @@ pub struct RetrievedDocumentContext {
     pub used_retrieval: bool,
 }
 
-/// Formats small attachments inline (`<= 25%` of `ctx_size`) or ranks large documents via
-/// an ephemeral in-memory SQLite FTS5 `bm25()` index with Vietnamese/Unicode normalization.
 pub fn retrieve_relevant_document_context(
     prompt: &str,
     files: &[TextAttachment],
@@ -104,7 +102,7 @@ fn rank_chunks_bm25(prompt: &str, chunks: &[DocumentChunk]) -> Result<Vec<usize>
             "SELECT CAST(chunk_id AS INTEGER)
              FROM doc_chunks_fts
              WHERE doc_chunks_fts MATCH ?1
-             ORDER BY bm25(doc_chunks_fts, 2.0, 1.0) ASC, CAST(chunk_id AS INTEGER) ASC
+             ORDER BY bm25(doc_chunks_fts, 0.0, 2.0, 1.0) ASC, CAST(chunk_id AS INTEGER) ASC
              LIMIT ?2",
         )?;
         let rows = stmt.query_map(params![fts_query, (MAX_RETRIEVED_CHUNKS * 3) as i64], |r| {

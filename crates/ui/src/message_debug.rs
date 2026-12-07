@@ -166,6 +166,14 @@ fn fmt_aux_command(cmd: &CoordinatorCommand, f: &mut fmt::Formatter<'_>) -> fmt:
             .debug_struct("SendServerTestRequest")
             .field("model_id", model_id)
             .finish(),
+        CoordinatorCommand::SyncVramSaver {
+            flash_attention,
+            kv_cache_quant,
+        } => f
+            .debug_struct("SyncVramSaver")
+            .field("flash_attention", flash_attention)
+            .field("kv_cache_quant", kv_cache_quant)
+            .finish(),
         _ => Ok(()),
     }
 }

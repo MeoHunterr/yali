@@ -133,3 +133,104 @@ fn large_vietnamese_and_code_doc_uses_fts5_bm25_and_fits_4k_ctx() -> Result<(), 
     assert!(badges[0].ends_with("from manual-spec.pdf"));
     Ok(())
 }
+
+#[test]
+fn pdf_multi_stream_decompression_bomb_is_strictly_bounded_and_fast() -> Result<(), Box<dyn Error>>
+{
+    let raw_bomb = vec![b'A'; 17 * 1024 * 1024];
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::best());
+    enc.write_all(&raw_bomb)?;
+    let compressed_bomb = enc.finish()?;
+    assert!(
+        compressed_bomb.len() < 32 * 1024,
+        "17 MiB zeros/As should compress under 32 KiB"
+    );
+
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.4\n");
+    for i in 1..=64 {
+        pdf.extend_from_slice(
+            format!(
+                "{i} 0 obj\n<< /Length {} /Filter /FlateDecode >>\nstream\n",
+                compressed_bomb.len()
+            )
+            .as_bytes(),
+        );
+        pdf.extend_from_slice(&compressed_bomb);
+        pdf.extend_from_slice(b"\nendstream\nendobj\n");
+    }
+    pdf.extend_from_slice(b"%%EOF\n");
+    assert!(pdf.len() <= 2 * 1024 * 1024);
+
+    let started = std::time::Instant::now();
+    let res = extract_pdf_text(&pdf);
+    let elapsed = started.elapsed();
+    assert!(res.is_err(), "bomb PDF has no extractable text");
+    assert!(
+        elapsed.as_millis() < 200,
+        "64x17 MiB PDF bomb took {} ms (budget < 200 ms)",
+        elapsed.as_millis()
+    );
+    Ok(())
+}
+
+#[test]
+fn uncompressed_pdf_stream_with_flags_dict_extracts_cleanly() -> Result<(), Box<dyn Error>> {
+    let stream = b"BT\n/F1 12 Tf\n(Uncompressed Flags 4 Text) Tj\nET\n";
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.4\n1 0 obj\n");
+    pdf.extend_from_slice(
+        format!(
+            "<< /Length {} /Flags 4 /Float 1.5 /Flatness 0 >>\nstream\n",
+            stream.len()
+        )
+        .as_bytes(),
+    );
+    pdf.extend_from_slice(stream);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+
+    let text = extract_pdf_text(&pdf)?;
+    assert!(
+        text.contains("Uncompressed Flags 4 Text"),
+        "expected uncompressed stream text, got: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn bm25_heading_match_outranks_body_only_match() -> Result<(), Box<dyn Error>> {
+    let mut doc = String::new();
+    for i in 1..=35 {
+        doc.push_str(&format!(
+            "# Section {i}: Routine Diagnostics\n\
+             Standard telemetry log entries and buffer polling details for subsystem {i}. \
+             Background health checks execute continuously across all idle worker threads.\n\n"
+        ));
+    }
+    doc.push_str(
+        "# Section 36: General Notes\n\
+         This miscellaneous paragraph mentions zephyrscale once inside routine body text \
+         among unrelated operational notes and ordinary configuration instructions.\n\n",
+    );
+    for i in 37..=70 {
+        doc.push_str(&format!(
+            "# Section {i}: Appendix Ledger\n\
+             Standard archival notes and compliance ledger references for block {i}.\n\n"
+        ));
+    }
+    doc.push_str(
+        "# Section 71: Zephyrscale Architecture\n\
+         Primary specification details for the target module and its wiring invariants.\n\n",
+    );
+
+    let att = TextAttachment::from_utf8("ranking.md", doc)?;
+    // Use ctx_size = 512 so retrieval budget fits only the single top-ranked chunk (~230 tokens).
+    let ctx = retrieve_relevant_document_context("zephyrscale", &[att], 512)?;
+    assert!(ctx.used_retrieval);
+    assert!(
+        ctx.formatted_prompt.contains("Zephyrscale Architecture"),
+        "heading match must outrank body-only match; got:\n{}",
+        ctx.formatted_prompt
+    );
+    Ok(())
+}

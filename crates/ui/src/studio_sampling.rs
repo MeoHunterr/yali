@@ -43,6 +43,13 @@ impl AppState {
                     .retain(|p| p.id != id || p.is_builtin);
                 self.dispatch(CoordinatorCommand::DeleteSamplingProfile(id));
             }
+            other => return self.handle_capability_toggles(other),
+        }
+        true
+    }
+
+    fn handle_capability_toggles(&mut self, msg: UiMessage) -> bool {
+        match msg {
             UiMessage::SetThinkingEnabled(enabled) => {
                 self.mutate_active_params(|p| p.thinking_enabled = enabled);
             }

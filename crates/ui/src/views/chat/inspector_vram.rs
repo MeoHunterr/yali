@@ -65,23 +65,7 @@ fn live_vram_badge(state: &AppState) -> Option<Element<'_, UiMessage>> {
         .hardware
         .as_ref()
         .map_or(0, yali_core::HardwareProfile::primary_free_vram_bytes);
-    let tint = if plan.fits_entirely_in_vram {
-        theme::SUCCESS
-    } else if free_vram > 0 && plan.estimated_vram_bytes > free_vram {
-        theme::DANGER
-    } else {
-        theme::WARNING
-    };
-
-    let primary_label = if free_vram > 0 {
-        format!(
-            "Est. {} / {}",
-            format_bytes_gib(plan.estimated_vram_bytes),
-            format_bytes_gib(free_vram)
-        )
-    } else {
-        format!("Est. {} VRAM", format_bytes_gib(plan.estimated_vram_bytes))
-    };
+    let (tint, fit_status, primary_label) = format_vram_summary(&plan, free_vram);
 
     let mut content = column![split_row(
         row![
@@ -93,16 +77,10 @@ fn live_vram_badge(state: &AppState) -> Option<Element<'_, UiMessage>> {
         ]
         .spacing(5)
         .align_y(Center),
-        single_line(if plan.fits_entirely_in_vram {
-            "Fits"
-        } else if plan.n_gpu_layers == 0 {
-            "CPU"
-        } else {
-            "Partial"
-        })
-        .size(10.5)
-        .font(theme::SEMIBOLD)
-        .color(tint),
+        single_line(fit_status)
+            .size(10.5)
+            .font(theme::SEMIBOLD)
+            .color(tint),
     )]
     .spacing(3);
 
@@ -122,4 +100,34 @@ fn live_vram_badge(state: &AppState) -> Option<Element<'_, UiMessage>> {
             .style(theme::pill(tint))
             .into(),
     )
+}
+
+fn format_vram_summary(
+    plan: &yali_core::OffloadPlan,
+    free_vram: u64,
+) -> (iced::Color, &'static str, String) {
+    let tint = if plan.fits_entirely_in_vram {
+        theme::SUCCESS
+    } else if free_vram > 0 && plan.estimated_vram_bytes > free_vram {
+        theme::DANGER
+    } else {
+        theme::WARNING
+    };
+    let fit_status = if plan.fits_entirely_in_vram {
+        "Fits"
+    } else if plan.n_gpu_layers == 0 {
+        "CPU"
+    } else {
+        "Partial"
+    };
+    let primary_label = if free_vram > 0 {
+        format!(
+            "Est. {} / {}",
+            format_bytes_gib(plan.estimated_vram_bytes),
+            format_bytes_gib(free_vram)
+        )
+    } else {
+        format!("Est. {} VRAM", format_bytes_gib(plan.estimated_vram_bytes))
+    };
+    (tint, fit_status, primary_label)
 }

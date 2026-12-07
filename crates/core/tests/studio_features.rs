@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines)]
+
 use std::error::Error;
 
 use yali_core::{

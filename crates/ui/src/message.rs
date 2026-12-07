@@ -134,6 +134,10 @@ pub enum CoordinatorCommand {
     SendServerTestRequest {
         model_id: String,
     },
+    SyncVramSaver {
+        flash_attention: bool,
+        kv_cache_quant: KvCacheQuant,
+    },
 }
 
 #[derive(Clone)]

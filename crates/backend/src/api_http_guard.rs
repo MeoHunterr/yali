@@ -9,7 +9,7 @@ use tokio::net::TcpStream;
 use yali_core::{BackendKind, ModelDescriptor, OffloadPlan};
 
 use crate::api_http::RawHttpHeaders;
-use crate::llama_process::LlamaLaunchSpec;
+use crate::llama_process::{LlamaLaunchSpec, VramSaverConfig};
 
 const SOCKET_WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const CORS_HEADERS: &str = "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Authorization, Content-Type, Accept\r\n";
@@ -245,6 +245,7 @@ pub(crate) fn build_gguf_launch_spec(
     models: Vec<ModelDescriptor>,
     model_key: &str,
     offloads: &HashMap<String, OffloadPlan>,
+    vram_saver: VramSaverConfig,
 ) -> Result<LlamaLaunchSpec, (u16, String)> {
     let descriptor = models
         .into_iter()
@@ -271,5 +272,6 @@ pub(crate) fn build_gguf_launch_spec(
                 descriptor.is_vision_capable(),
             )
         })
+        .map(|s| s.with_vram_saver(vram_saver.flash_attention, vram_saver.kv_cache_quant))
         .map_err(|e| (400_u16, e.to_string()))
 }

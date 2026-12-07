@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub mod api_server;
 pub mod attachments;
 pub mod brand;

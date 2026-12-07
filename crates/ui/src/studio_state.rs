@@ -230,14 +230,19 @@ impl AppState {
     }
 
     pub(crate) fn commit_active_params(&self) {
+        let params = self.active_params().clone();
         if let Some(conv_id) = self.active_conversation_id.clone() {
-            let params = self.active_params().clone();
             self.dispatch(CoordinatorCommand::Core(
                 AppCommand::UpdateGenerationParams {
                     conversation_id: conv_id,
                     params,
                 },
             ));
+        } else {
+            self.dispatch(CoordinatorCommand::SyncVramSaver {
+                flash_attention: params.flash_attention,
+                kv_cache_quant: params.kv_cache_quant,
+            });
         }
     }
 

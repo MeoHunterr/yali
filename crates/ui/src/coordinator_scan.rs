@@ -9,7 +9,7 @@ use yali_storage::SqliteRepository;
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY};
 use crate::coordinator_mmproj::detect_companion_mmproj;
-use crate::coordinator_model_meta::build_registered_gguf_model_with_id;
+use crate::coordinator_model_meta::{GgufRegistrationSpec, build_registered_gguf_model};
 use crate::message::UiMessage;
 
 pub const MAX_SCAN_DEPTH: usize = 4;
@@ -33,7 +33,6 @@ struct RawScanOutcome {
     skipped_invalid: usize,
 }
 
-/// Scans `root_dir` up to depth 4 (symlink-safe), imports valid chat GGUFs, and returns a report.
 pub async fn scan_and_import_folder(
     repo: &SqliteRepository,
     offload_plans: &mut std::collections::HashMap<String, yali_core::OffloadPlan>,
@@ -65,13 +64,15 @@ pub async fn scan_and_import_folder(
             .flatten();
         let path_str = item.path.to_string_lossy().into_owned();
         let unique_id = allocate_unique_model_id(&item.path, &mut existing_ids);
-        let (model, plan) = build_registered_gguf_model_with_id(
-            Some(unique_id),
-            path_str,
-            detected_mmproj,
-            None,
-            false,
-            context_length,
+        let (model, plan) = build_registered_gguf_model(
+            GgufRegistrationSpec {
+                explicit_id: Some(unique_id),
+                path: path_str,
+                detected_mmproj,
+                display_name: None,
+                supports_reasoning: false,
+                context_length,
+            },
             item.gguf,
             hardware,
         );

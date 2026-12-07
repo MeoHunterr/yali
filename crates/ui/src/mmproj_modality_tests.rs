@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines)]
+
 use std::fs;
 use std::time::{SystemTime, UNIX_EPOCH};
 

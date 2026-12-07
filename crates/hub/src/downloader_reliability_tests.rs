@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines)]
+
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::sync::Arc;

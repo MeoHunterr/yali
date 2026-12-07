@@ -17,8 +17,8 @@ pub use gguf::{
 };
 pub use inspector::{QuantFitInput, inspect_quant_fit, verify_gguf_magic, verify_gguf_magic_file};
 pub use planner::{
-    estimate_kv_cache_total_bytes, estimate_manual_offload, estimate_manual_offload_with_mmproj,
-    estimate_manual_offload_with_options, mmproj_vram_overhead, plan_offload,
-    plan_offload_with_mmproj, plan_offload_with_options,
+    ManualOffloadOptions, estimate_kv_cache_total_bytes, estimate_manual_offload,
+    estimate_manual_offload_with_mmproj, estimate_manual_offload_with_options,
+    mmproj_vram_overhead, plan_offload, plan_offload_with_mmproj, plan_offload_with_options,
 };
 pub use probe::SystemHardwareProbe;

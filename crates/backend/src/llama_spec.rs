@@ -71,6 +71,30 @@ const fn default_flash_attention() -> bool {
     true
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VramSaverConfig {
+    pub flash_attention: bool,
+    pub kv_cache_quant: KvCacheQuant,
+}
+
+impl Default for VramSaverConfig {
+    fn default() -> Self {
+        Self {
+            flash_attention: default_flash_attention(),
+            kv_cache_quant: KvCacheQuant::F16,
+        }
+    }
+}
+
+impl VramSaverConfig {
+    pub const fn new(flash_attention: bool, kv_cache_quant: KvCacheQuant) -> Self {
+        Self {
+            flash_attention: flash_attention || kv_cache_quant.requires_flash_attention(),
+            kv_cache_quant,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlamaLaunchSpec {
     pub model_path: PathBuf,

@@ -5,7 +5,6 @@ pub fn is_default_chat_title(title: &str) -> bool {
     trimmed.is_empty() || trimmed.eq_ignore_ascii_case("new chat")
 }
 
-/// Derives a clean, concise single-line title (`<= 42` chars, UTF-8 safe) from the first prompt.
 pub fn summarize_title(prompt: &str) -> String {
     let candidate = prompt
         .lines()

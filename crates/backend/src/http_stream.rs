@@ -108,18 +108,22 @@ pub(crate) async fn read_truncated_bytes_cancellable(
     Ok(collected)
 }
 
+pub(crate) struct SseStreamContext {
+    pub kind: BackendKind,
+    pub request_id: RequestId,
+    pub thinking_enabled: bool,
+    pub started_at: Instant,
+}
+
 pub(crate) async fn pump_sse_stream(
-    kind: BackendKind,
-    request_id: RequestId,
-    thinking_enabled: bool,
-    started_at: Instant,
+    ctx: SseStreamContext,
     response: reqwest::Response,
     sink: &dyn EventSink,
     stop: &mut CancelSignal,
 ) -> Result<(), CoreError> {
     let mut byte_stream = response.bytes_stream();
-    let mut parser = SseParser::with_thinking(thinking_enabled);
-    let mut tracker = StreamTimingTracker::new(started_at);
+    let mut parser = SseParser::with_thinking(ctx.thinking_enabled);
+    let mut tracker = StreamTimingTracker::new(ctx.started_at);
 
     while !parser.is_done() {
         // Poll cancellation first so buffered socket data never delays an explicit Stop action.
@@ -130,29 +134,37 @@ pub(crate) async fn pump_sse_stream(
         };
 
         let Some(chunk_res) = next_chunk else {
-            let trailing = parser.finish().map_err(|err| map_sse_err(kind, err))?;
-            emit_items(request_id, trailing, &mut tracker, sink, stop).await?;
+            let trailing = parser.finish().map_err(|err| map_sse_err(ctx.kind, err))?;
+            emit_items(ctx.request_id, trailing, &mut tracker, sink, stop).await?;
             break;
         };
 
-        let bytes = chunk_res.map_err(|err| map_reqwest_err(kind, err))?;
+        let bytes = chunk_res.map_err(|err| map_reqwest_err(ctx.kind, err))?;
         let items = parser
             .push_bytes(&bytes)
-            .map_err(|err| map_sse_err(kind, err))?;
-        if emit_items(request_id, items, &mut tracker, sink, stop).await? {
+            .map_err(|err| map_sse_err(ctx.kind, err))?;
+        if emit_items(ctx.request_id, items, &mut tracker, sink, stop).await? {
             break;
         }
     }
 
     if !tracker.emitted_usage && tracker.observed_deltas > 0 {
         let stats = tracker.build_stats(0, tracker.observed_deltas, Instant::now());
-        send_cancellable(sink, StreamEvent::UsageStats { request_id, stats }, stop).await?;
+        send_cancellable(
+            sink,
+            StreamEvent::UsageStats {
+                request_id: ctx.request_id,
+                stats,
+            },
+            stop,
+        )
+        .await?;
     }
 
     send_cancellable(
         sink,
         StreamEvent::Completed {
-            request_id,
+            request_id: ctx.request_id,
             finish_reason: tracker.finish_reason,
         },
         stop,

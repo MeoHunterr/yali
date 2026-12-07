@@ -343,3 +343,58 @@ async fn chat_completions_starts_and_switches_gguf_models_on_demand() -> TestRes
     llama.shutdown().await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn local_api_server_reuses_warm_q8_0_engine_without_restart() -> Result<(), Box<dyn Error>> {
+    use crate::api_test_ping::send_loopback_test_request;
+    use crate::llama_process::{
+        LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager, VramSaverConfig,
+    };
+    use crate::process_test_harness::{create_dummy_gguf, ensure_mock_launcher};
+
+    let model_path = create_dummy_gguf("srv-q8-reuse.gguf")?;
+    let storage = MockModelStorage::with_models(vec![gguf_descriptor(
+        "srv-q8-reuse",
+        &model_path.display().to_string(),
+    )]);
+    let llama = Arc::new(LlamaServerManager::new(LlamaServerConfig {
+        binary_path: ensure_mock_launcher()?,
+        startup_timeout: Duration::from_secs(5),
+        health_poll_interval: Duration::from_millis(20),
+        shutdown_timeout: Duration::from_secs(2),
+        extra_args: Vec::new(),
+    })?);
+    let warm_spec = LlamaLaunchSpec::new(&model_path, 4096, None)?
+        .with_vram_saver(true, yali_core::KvCacheQuant::Q8_0);
+    let cancel = CancellationToken::new();
+    let _ = llama.ensure_running(warm_spec, &cancel).await?;
+    let warm_pid = llama.active_pid().await.ok_or("missing warm pid")?;
+
+    let (log_tx, _log_rx) = mpsc::channel(16);
+    let srv = LocalApiServer::start(
+        ApiServerConfig {
+            port: 0,
+            enable_cors: false,
+            api_key: None,
+        },
+        storage,
+        Arc::clone(&llama),
+        Arc::new(RwLock::new(HashMap::new())),
+        log_tx,
+    )
+    .await?;
+    srv.set_vram_saver(VramSaverConfig::new(true, yali_core::KvCacheQuant::Q8_0));
+
+    let http = reqwest::Client::new();
+    let ping = send_loopback_test_request(&http, srv.port(), None, "srv-q8-reuse").await;
+    assert_eq!(ping.status, 200, "unexpected ping error: {:?}", ping.error);
+    assert_eq!(
+        llama.active_pid().await,
+        Some(warm_pid),
+        "LocalApiServer must reuse warm Q8_0 llama-server PID without restarting to F16"
+    );
+
+    srv.stop().await;
+    llama.shutdown().await?;
+    Ok(())
+}

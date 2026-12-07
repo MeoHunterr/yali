@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines)]
+
 use std::error::Error;
 
 use rusqlite::Connection;
@@ -6,7 +8,8 @@ use yali_core::{
     ImageAttachment, MessageId, ModelDescriptor, Role, SamplingProfile, SystemPromptPreset,
 };
 use yali_storage::{
-    LATEST_SCHEMA_VERSION, MIGRATIONS, SqliteRepository, run_migrations, run_migrations_with,
+    LATEST_SCHEMA_VERSION, MIGRATIONS, SqliteRepository, StorageError, run_migrations,
+    run_migrations_with,
 };
 
 #[test]
@@ -202,7 +205,7 @@ async fn presets_and_sampling_profiles_persist_and_protect_builtins() -> Result<
     assert!(names.contains(&"Creative"));
     assert!(matches!(
         repo.delete_sampling_profile("builtin-coding-precise").await,
-        Err(CoreError::Validation(_))
+        Err(StorageError::Core(CoreError::Validation(_)))
     ));
 
     let custom_profile = SamplingProfile {
@@ -225,7 +228,7 @@ async fn presets_and_sampling_profiles_persist_and_protect_builtins() -> Result<
 
     assert!(matches!(
         repo.delete_prompt_preset("builtin-prompt-coding").await,
-        Err(CoreError::Validation(_))
+        Err(StorageError::Core(CoreError::Validation(_)))
     ));
     let custom_preset = SystemPromptPreset {
         id: "user-preset-1".to_owned(),

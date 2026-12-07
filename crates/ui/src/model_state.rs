@@ -1,7 +1,9 @@
 use yali_core::{
     AppCommand, BackendKind, GenerationParams, KvCacheQuant, ModelDescriptor, OffloadPlan,
 };
-use yali_hardware::{estimate_kv_cache_total_bytes, estimate_manual_offload_with_options};
+use yali_hardware::{
+    ManualOffloadOptions, estimate_kv_cache_total_bytes, estimate_manual_offload_with_options,
+};
 
 use crate::message::{ActiveView, CoordinatorCommand, RemoteBackendOption, UiMessage};
 use crate::state::AppState;
@@ -99,11 +101,13 @@ impl AppState {
         let plan = estimate_manual_offload_with_options(
             metadata,
             self.hardware.as_ref(),
-            context_length,
-            fallback_layers,
-            n_gpu_layers,
-            mmproj_bytes,
-            kv_quant,
+            ManualOffloadOptions {
+                context_length,
+                fallback_total_layers: fallback_layers,
+                requested_layers: n_gpu_layers,
+                mmproj_bytes,
+                kv_cache_quant: kv_quant,
+            },
         );
         self.offload_plans.insert(model_id.to_owned(), plan);
     }
@@ -126,11 +130,13 @@ impl AppState {
         let plan = estimate_manual_offload_with_options(
             Some(gguf),
             self.hardware.as_ref(),
-            ctx,
-            total_layers,
-            requested_layers,
-            mmproj_bytes,
-            params.kv_cache_quant,
+            ManualOffloadOptions {
+                context_length: ctx,
+                fallback_total_layers: total_layers,
+                requested_layers,
+                mmproj_bytes,
+                kv_cache_quant: params.kv_cache_quant,
+            },
         );
         let f16_kv = estimate_kv_cache_total_bytes(gguf, ctx, KvCacheQuant::F16);
         let active_kv = estimate_kv_cache_total_bytes(gguf, ctx, params.kv_cache_quant);

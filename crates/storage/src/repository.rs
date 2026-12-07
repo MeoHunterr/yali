@@ -37,12 +37,12 @@ impl SqliteRepository {
                     }
                 }
                 Err(err) => {
-                    let _ = init_tx.send(Err(err.into()));
+                    let _ = init_tx.send(Err(err));
                 }
             })
             .map_err(StorageError::WorkerSpawn)?;
 
-        init_rx.await.map_err(|_| CoreError::ChannelClosed)??;
+        init_rx.await.map_err(|_| StorageError::ChannelClosed)??;
         Ok(Self { tx })
     }
 
@@ -60,7 +60,8 @@ impl SqliteRepository {
         if capacity == 0 {
             return Err(CoreError::Validation(
                 "repository channel capacity must be greater than zero".to_owned(),
-            ));
+            )
+            .into());
         }
         let (tx, mut rx) = mpsc::channel(capacity);
         thread::Builder::new()
@@ -150,8 +151,7 @@ impl SqliteRepository {
 
     pub async fn save_setting<T: Serialize>(&self, key: &str, value: &T) -> StorageResult<()> {
         let key = key.to_owned();
-        let value_json =
-            serde_json::to_string(value).map_err(|e| CoreError::Serialization(e.to_string()))?;
+        let value_json = serde_json::to_string(value)?;
         self.send_async(|reply| WorkerCommand::SaveSetting {
             key,
             value_json,
@@ -165,10 +165,8 @@ impl SqliteRepository {
         let raw = self
             .send_async(|reply| WorkerCommand::LoadSetting { key, reply })
             .await?;
-        raw.map(|json| {
-            serde_json::from_str(&json).map_err(|e| CoreError::Serialization(e.to_string()))
-        })
-        .transpose()
+        raw.map(|json| serde_json::from_str(&json).map_err(StorageError::from))
+            .transpose()
     }
 
     pub async fn delete_setting(&self, key: &str) -> StorageResult<()> {
@@ -190,8 +188,8 @@ impl SqliteRepository {
         self.tx
             .send(build(reply_tx))
             .await
-            .map_err(|_| CoreError::ChannelClosed)?;
-        reply_rx.await.map_err(|_| CoreError::ChannelClosed)?
+            .map_err(|_| StorageError::ChannelClosed)?;
+        reply_rx.await.map_err(|_| StorageError::ChannelClosed)?
     }
 
     pub(crate) fn send_sync<T: Send>(
@@ -203,10 +201,10 @@ impl SqliteRepository {
         let tx = self.tx.clone();
         let dispatch = move || -> StorageResult<T> {
             tx.blocking_send(cmd)
-                .map_err(|_| CoreError::ChannelClosed)?;
+                .map_err(|_| StorageError::ChannelClosed)?;
             reply_rx
                 .blocking_recv()
-                .map_err(|_| CoreError::ChannelClosed)?
+                .map_err(|_| StorageError::ChannelClosed)?
         };
 
         // Tokio panics if `blocking_send`/`blocking_recv` is invoked directly on an async
@@ -218,10 +216,11 @@ impl SqliteRepository {
                 tokio::task::block_in_place(dispatch)
             }
             Ok(_) => thread::scope(|scope| {
-                scope
-                    .spawn(dispatch)
-                    .join()
-                    .map_err(|_| CoreError::Storage("sync dispatch thread panicked".to_owned()))?
+                scope.spawn(dispatch).join().map_err(|_| {
+                    StorageError::Core(CoreError::Storage(
+                        "sync dispatch thread panicked".to_owned(),
+                    ))
+                })?
             }),
         }
     }
@@ -234,103 +233,126 @@ impl StorageRepository for SqliteRepository {
             conversation,
             reply,
         })
+        .map_err(Into::into)
     }
 
     fn load_conversation(&self, id: &ConversationId) -> Result<Option<Conversation>, CoreError> {
         let id = id.clone();
         self.send_sync(|reply| WorkerCommand::LoadConversation { id, reply })
+            .map_err(Into::into)
     }
 
     fn list_conversations(&self) -> Result<Vec<Conversation>, CoreError> {
         self.send_sync(|reply| WorkerCommand::ListConversations { reply })
+            .map_err(Into::into)
     }
 
     fn delete_conversation(&self, id: &ConversationId) -> Result<(), CoreError> {
         let id = id.clone();
         self.send_sync(|reply| WorkerCommand::DeleteConversation { id, reply })
+            .map_err(Into::into)
     }
 
     fn append_message(&self, message: &ChatMessage) -> Result<(), CoreError> {
         let message = message.clone();
         self.send_sync(|reply| WorkerCommand::AppendMessage { message, reply })
+            .map_err(Into::into)
     }
 
     fn upsert_model(&self, model: &ModelDescriptor) -> Result<(), CoreError> {
         let model = model.clone();
         self.send_sync(|reply| WorkerCommand::UpsertModel { model, reply })
+            .map_err(Into::into)
     }
 
     fn list_models(&self) -> Result<Vec<ModelDescriptor>, CoreError> {
         self.send_sync(|reply| WorkerCommand::ListModels { reply })
+            .map_err(Into::into)
     }
 
     fn upsert_download(&self, job: &DownloadJob) -> Result<(), CoreError> {
         let job = Box::new(job.clone());
         self.send_sync(|reply| WorkerCommand::UpsertDownload { job, reply })
+            .map_err(Into::into)
     }
 
     fn get_download(&self, id: &DownloadId) -> Result<Option<DownloadJob>, CoreError> {
         let id = id.clone();
         self.send_sync(|reply| WorkerCommand::GetDownload { id, reply })
+            .map_err(Into::into)
     }
 
     fn list_downloads(&self) -> Result<Vec<DownloadJob>, CoreError> {
         self.send_sync(|reply| WorkerCommand::ListDownloads { reply })
+            .map_err(Into::into)
     }
 
     fn delete_download(&self, id: &DownloadId) -> Result<(), CoreError> {
         let id = id.clone();
         self.send_sync(|reply| WorkerCommand::DeleteDownload { id, reply })
+            .map_err(Into::into)
     }
 
     fn save_hf_token(&self, token: Option<&str>) -> Result<(), CoreError> {
         let token = token.map(str::to_owned);
         self.send_sync(|reply| WorkerCommand::SaveHfToken { token, reply })
+            .map_err(Into::into)
     }
 
     fn load_hf_token(&self) -> Result<Option<String>, CoreError> {
         self.send_sync(|reply| WorkerCommand::LoadHfToken { reply })
+            .map_err(Into::into)
     }
 
     fn save_llama_binary_path(&self, path: Option<&str>) -> Result<(), CoreError> {
         let path = path.map(str::to_owned);
         self.send_sync(|reply| WorkerCommand::SaveLlamaBinaryPath { path, reply })
+            .map_err(Into::into)
     }
 
     fn load_llama_binary_path(&self) -> Result<Option<String>, CoreError> {
         self.send_sync(|reply| WorkerCommand::LoadLlamaBinaryPath { reply })
+            .map_err(Into::into)
     }
 
     fn save_theme_mode(&self, mode: ThemeMode) -> Result<(), CoreError> {
         self.send_sync(|reply| WorkerCommand::SaveThemeMode { mode, reply })
+            .map_err(Into::into)
     }
 
     fn load_theme_mode(&self) -> Result<ThemeMode, CoreError> {
         self.send_sync(|reply| WorkerCommand::LoadThemeMode { reply })
+            .map_err(Into::into)
     }
 
     fn save_auto_load_last_model(&self, enabled: bool) -> Result<(), CoreError> {
         self.send_sync(|reply| WorkerCommand::SaveAutoLoadLastModel { enabled, reply })
+            .map_err(Into::into)
     }
 
     fn load_auto_load_last_model(&self) -> Result<bool, CoreError> {
         self.send_sync(|reply| WorkerCommand::LoadAutoLoadLastModel { reply })
+            .map_err(Into::into)
     }
 
     fn save_eject_model_on_exit(&self, enabled: bool) -> Result<(), CoreError> {
         self.send_sync(|reply| WorkerCommand::SaveEjectModelOnExit { enabled, reply })
+            .map_err(Into::into)
     }
 
     fn load_eject_model_on_exit(&self) -> Result<bool, CoreError> {
         self.send_sync(|reply| WorkerCommand::LoadEjectModelOnExit { reply })
+            .map_err(Into::into)
     }
 
     fn save_last_used_model_id(&self, model_id: Option<&str>) -> Result<(), CoreError> {
         let model_id = model_id.map(str::to_owned);
         self.send_sync(|reply| WorkerCommand::SaveLastUsedModelId { model_id, reply })
+            .map_err(Into::into)
     }
 
     fn load_last_used_model_id(&self) -> Result<Option<String>, CoreError> {
         self.send_sync(|reply| WorkerCommand::LoadLastUsedModelId { reply })
+            .map_err(Into::into)
     }
 }

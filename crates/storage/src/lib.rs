@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod branching;
 pub mod db;
 pub mod doc_rag;
@@ -6,6 +8,7 @@ pub mod error;
 mod fs_perms;
 mod lifecycle;
 pub mod pdf;
+mod pdf_cmap;
 mod pdf_text;
 mod presets;
 mod registry;
@@ -33,4 +36,4 @@ pub use schema::{
 };
 pub use search::normalize_search_text;
 
-pub type StorageResult<T> = Result<T, yali_core::CoreError>;
+pub type StorageResult<T> = Result<T, StorageError>;

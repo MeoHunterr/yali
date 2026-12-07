@@ -207,48 +207,17 @@ impl AppState {
         if prompt.is_empty() && self.studio.pending_attachments.is_empty() {
             return None;
         }
-        let Some(model) = self
-            .active_model_id
-            .as_deref()
-            .and_then(|id| self.models.iter().find(|m| m.id == id))
-            .cloned()
-        else {
-            self.show_error("Register and select a model before sending a prompt.");
-            return None;
-        };
+        let model = self.resolve_active_model_for_send()?;
         let (text_files, images) = split_pending_attachments(&self.studio.pending_attachments);
-        if !images.is_empty() {
-            if !model.is_vision_capable() {
-                self.show_error(
-                    "Selected model does not support Vision attachments (attach an mmproj in Library or select a Vision model).",
-                );
-                return None;
-            }
-            if !self.active_params().vision_enabled {
-                self.show_error(
-                    "Vision is turned OFF — enable the Vision toggle chip to send image attachments.",
-                );
-                return None;
-            }
+        if !images.is_empty() && !self.validate_vision_for_model(&model) {
+            return None;
         }
-        let effective_ctx = model
-            .gguf
-            .as_ref()
-            .map_or(self.active_params().context_length, |g| {
-                self.active_params()
-                    .context_length
-                    .min(g.context_length.max(1))
-            });
-        let needs_bm25 =
-            !text_files.is_empty() && attachments_exceed_inline_budget(&text_files, effective_ctx);
-        let (initial_content, deferred_docs) = if needs_bm25 {
-            (prompt.to_owned(), text_files)
-        } else {
-            (
-                format_prompt_with_documents(prompt, &text_files),
-                Vec::new(),
-            )
-        };
+        let (initial_content, deferred_docs) = plan_document_injection(
+            &model,
+            self.active_params().context_length,
+            prompt,
+            text_files,
+        );
         let title_seed = if prompt.is_empty() {
             self.studio
                 .pending_attachments
@@ -266,6 +235,34 @@ impl AppState {
             images,
             deferred_docs,
         })
+    }
+
+    fn resolve_active_model_for_send(&mut self) -> Option<ModelDescriptor> {
+        let model = self
+            .active_model_id
+            .as_deref()
+            .and_then(|id| self.models.iter().find(|m| m.id == id))
+            .cloned();
+        if model.is_none() {
+            self.show_error("Register and select a model before sending a prompt.");
+        }
+        model
+    }
+
+    fn validate_vision_for_model(&mut self, model: &ModelDescriptor) -> bool {
+        if !model.is_vision_capable() {
+            self.show_error(
+                "Selected model does not support Vision attachments (attach an mmproj in Library or select a Vision model).",
+            );
+            return false;
+        }
+        if !self.active_params().vision_enabled {
+            self.show_error(
+                "Vision is turned OFF — enable the Vision toggle chip to send image attachments.",
+            );
+            return false;
+        }
+        true
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -343,6 +340,26 @@ struct PreparedSubmission {
     title_seed: String,
     images: Vec<ImageAttachment>,
     deferred_docs: Vec<TextAttachment>,
+}
+
+fn plan_document_injection(
+    model: &ModelDescriptor,
+    ctx_length: u32,
+    prompt: &str,
+    text_files: Vec<TextAttachment>,
+) -> (String, Vec<TextAttachment>) {
+    let effective_ctx = model
+        .gguf
+        .as_ref()
+        .map_or(ctx_length, |g| ctx_length.min(g.context_length.max(1)));
+    if !text_files.is_empty() && attachments_exceed_inline_budget(&text_files, effective_ctx) {
+        (prompt.to_owned(), text_files)
+    } else {
+        (
+            format_prompt_with_documents(prompt, &text_files),
+            Vec::new(),
+        )
+    }
 }
 
 fn split_pending_attachments(

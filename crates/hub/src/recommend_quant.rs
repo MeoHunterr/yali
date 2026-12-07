@@ -13,7 +13,6 @@ pub struct RecommendedQuant {
     pub reason: String,
 }
 
-/// Picks the single best quantization for the user's primary GPU VRAM and system RAM.
 pub fn recommend_quant_for_hardware(
     options: &[QuantOption],
     hardware: Option<&HardwareProfile>,

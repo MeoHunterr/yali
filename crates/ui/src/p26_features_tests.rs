@@ -1,3 +1,5 @@
+#![allow(clippy::too_many_lines)]
+
 use yali_core::{
     ApiServerStatus, BackendKind, GgufMetadata, GpuDevice, GpuVendor, HardwareProfile,
     KvCacheQuant, ModelDescriptor, PendingAttachment, TextAttachment,
@@ -203,7 +205,49 @@ fn server_developer_kit_generates_keys_renders_snippets_and_triggers_test_ping()
         None,
         true,
     );
-    assert!(env.contains("ANTHROPIC_BASE_URL"));
+    assert_eq!(
+        ServerSnippetTab::OpenCodeEnv.label(),
+        "OpenCode / OpenAI env"
+    );
+    assert!(env.contains("OPENAI_BASE_URL='http://127.0.0.1:11435/v1'"));
+    assert!(env.contains("OPENAI_MODEL='coder-text'"));
+    assert!(!env.contains("ANTHROPIC_BASE_URL"));
+    assert!(!env.contains("ANTHROPIC_API_KEY"));
+
+    let injected_curl = render_server_snippet(
+        ServerSnippetTab::Curl,
+        11435,
+        "$(id)`whoami`model",
+        Some("sk-$(touch /tmp/pwn)`id`"),
+        false,
+    );
+    assert!(!injected_curl.contains('$'));
+    assert!(!injected_curl.contains('`'));
+    assert!(injected_curl.contains("'http://127.0.0.1:11435/v1/chat/completions'"));
+
+    let injected_env = render_server_snippet(
+        ServerSnippetTab::OpenCodeEnv,
+        11435,
+        "$(id)`whoami`model",
+        Some("sk-$(id)`uname`"),
+        true,
+    );
+    assert!(!injected_env.contains('$'));
+    assert!(!injected_env.contains('`'));
+
+    assert!(matches!(
+        crate::parse_cli_args(["yali", "--version"]),
+        crate::CliAction::PrintStdout(ref s) if s.starts_with("yali ")
+    ));
+    assert!(matches!(
+        crate::parse_cli_args(["yali", "--help"]),
+        crate::CliAction::PrintStdout(ref s) if s.contains("--version")
+    ));
+    assert!(matches!(
+        crate::parse_cli_args(["yali", "--unknown-flag"]),
+        crate::CliAction::ErrorExit(ref s) if s.contains("--help")
+    ));
+    assert_eq!(crate::parse_cli_args(["yali"]), crate::CliAction::RunGui);
 
     let _ = state.update(UiMessage::Coordinator(
         CoordinatorEvent::ApiServerStatusChanged {

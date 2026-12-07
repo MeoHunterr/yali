@@ -52,6 +52,12 @@ pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMess
 
     let mut worker = match CoordinatorWorker::bootstrap(sink, hub_tx, Some(shutdown_done)).await {
         Ok((mut worker, snapshot)) => {
+            if let Some(first_conv) = snapshot.conversations.first() {
+                worker.sync_vram_saver(
+                    first_conv.params.flash_attention,
+                    first_conv.params.kv_cache_quant,
+                );
+            }
             maybe_warm_startup_model(&mut worker, &snapshot.models, &snapshot.conversations);
             let _ = output
                 .send(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
@@ -349,15 +355,16 @@ fn maybe_warm_startup_model(
         return;
     };
     let ctx_len = resolve_startup_ctx_size(model, conversations);
-    let vision_enabled = conversations
+    let defaults = GenerationParams::default();
+    let params = conversations
         .first()
         .filter(|c| c.model_id.as_deref() == Some(model.id.as_str()))
-        .map_or(model.is_vision_capable(), |c| {
-            c.params.vision_enabled && model.is_vision_capable()
-        });
+        .map_or(&defaults, |c| &c.params);
+    let vision_enabled = params.vision_enabled && model.is_vision_capable();
     let plan = worker.offload_plans.get(&model.id).copied();
     let Ok(spec) = LlamaLaunchSpec::new(&model.location, ctx_len, plan)
         .and_then(|s| s.with_mmproj_if_enabled(model.mmproj_path.as_deref(), vision_enabled))
+        .map(|s| s.with_vram_saver(params.flash_attention, params.kv_cache_quant))
     else {
         return;
     };

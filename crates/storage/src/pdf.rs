@@ -4,6 +4,8 @@ use std::io::Read;
 use flate2::read::{DeflateDecoder, ZlibDecoder};
 use yali_core::CoreError;
 
+pub(crate) use crate::pdf_cmap::parse_hex_bytes;
+use crate::pdf_cmap::parse_tounicode_cmap;
 use crate::pdf_text::extract_text_from_content_stream;
 
 const MAX_HEADER_SCAN_BYTES: usize = 1024;
@@ -16,7 +18,6 @@ pub fn has_pdf_magic_header(bytes: &[u8]) -> bool {
     head.windows(5).any(|w| w == b"%PDF-")
 }
 
-/// Pure-Rust minimal PDF stream + FlateDecode text extractor with strict decompression caps.
 pub fn extract_pdf_text(bytes: &[u8]) -> Result<String, CoreError> {
     if !has_pdf_magic_header(bytes) {
         return Err(CoreError::Validation(
@@ -56,13 +57,18 @@ pub fn extract_pdf_text(bytes: &[u8]) -> Result<String, CoreError> {
 
 fn collect_candidate_streams(bytes: &[u8]) -> Vec<Vec<u8>> {
     let mut streams = Vec::new();
+    let mut scanned_streams = 0_usize;
     let mut total_decoded = 0_usize;
     let mut cursor = 0_usize;
 
-    while cursor < bytes.len() && streams.len() < MAX_STREAMS {
+    while cursor < bytes.len()
+        && scanned_streams < MAX_STREAMS
+        && total_decoded < MAX_TOTAL_DECOMPRESSED_BYTES
+    {
         let Some(rel_stream) = find_stream_keyword(&bytes[cursor..]) else {
             break;
         };
+        scanned_streams = scanned_streams.saturating_add(1);
         let kw_pos = cursor + rel_stream;
         let Some(data_start) = skip_stream_eol(bytes, kw_pos + 6) else {
             cursor = kw_pos + 6;
@@ -84,22 +90,26 @@ fn collect_candidate_streams(bytes: &[u8]) -> Vec<Vec<u8>> {
             break;
         }
         let cap = (remaining as u64).min(MAX_STREAM_DECOMPRESSED_BYTES);
-        let decoded = if is_flate_dict(dict) {
-            decompress_flate_bounded(raw, cap)
-        } else if has_unsupported_filter(dict) {
-            None
-        } else {
-            let take_len = usize::try_from(cap).unwrap_or(raw.len()).min(raw.len());
-            Some(raw[..take_len].to_vec())
-        };
+        let (decoded, attempted_bytes) = decode_stream_bounded(dict, raw, cap);
+        total_decoded = total_decoded.saturating_add(attempted_bytes);
         if let Some(buf) = decoded
             && !buf.is_empty()
         {
-            total_decoded = total_decoded.saturating_add(buf.len());
             streams.push(buf);
         }
     }
     streams
+}
+
+fn decode_stream_bounded(dict: &[u8], raw: &[u8], cap: u64) -> (Option<Vec<u8>>, usize) {
+    if is_flate_dict(dict) {
+        decompress_flate_bounded(raw, cap)
+    } else if has_unsupported_filter(dict) {
+        (None, 0)
+    } else {
+        let take_len = usize::try_from(cap).unwrap_or(raw.len()).min(raw.len());
+        (Some(raw[..take_len].to_vec()), take_len)
+    }
 }
 
 fn find_stream_keyword(haystack: &[u8]) -> Option<usize> {
@@ -161,161 +171,77 @@ fn is_non_text_stream_dict(dict: &[u8]) -> bool {
 }
 
 fn is_flate_dict(dict: &[u8]) -> bool {
-    contains_subslice(dict, b"/FlateDecode") || contains_subslice(dict, b"/Fl")
+    contains_pdf_name_token(dict, b"/FlateDecode") || contains_pdf_name_token(dict, b"/Fl")
+}
+
+fn contains_pdf_name_token(haystack: &[u8], token: &[u8]) -> bool {
+    let mut offset = 0_usize;
+    while offset < haystack.len() {
+        let Some(rel) = find_subslice(&haystack[offset..], token) else {
+            return false;
+        };
+        let end = offset + rel + token.len();
+        if end == haystack.len() || is_pdf_token_delimiter(haystack[end]) {
+            return true;
+        }
+        offset += rel + 1;
+    }
+    false
+}
+
+const fn is_pdf_token_delimiter(b: u8) -> bool {
+    b.is_ascii_whitespace() || matches!(b, b'/' | b'[' | b']' | b'>' | b'<' | b'(' | b')')
 }
 
 fn has_unsupported_filter(dict: &[u8]) -> bool {
     contains_subslice(dict, b"/Filter") && !is_flate_dict(dict)
 }
 
-fn decompress_flate_bounded(raw: &[u8], cap: u64) -> Option<Vec<u8>> {
+fn decompress_flate_bounded(raw: &[u8], cap: u64) -> (Option<Vec<u8>>, usize) {
+    let probe_limit = cap.saturating_add(1);
+    let (zlib_buf, zlib_attempted) = read_decoder_bounded(ZlibDecoder::new(raw), cap, probe_limit);
+    if zlib_buf.is_some() || (zlib_attempted as u64) > cap {
+        return (zlib_buf, zlib_attempted);
+    }
+    let deflate_limit = probe_limit.saturating_sub(zlib_attempted as u64);
+    let (deflate_buf, deflate_attempted) =
+        read_decoder_bounded(DeflateDecoder::new(raw), cap, deflate_limit);
+    (
+        deflate_buf,
+        zlib_attempted.saturating_add(deflate_attempted),
+    )
+}
+
+fn read_decoder_bounded<R: Read>(
+    mut reader: R,
+    cap: u64,
+    probe_limit: u64,
+) -> (Option<Vec<u8>>, usize) {
     let mut out = Vec::new();
-    let ok = ZlibDecoder::new(raw)
-        .take(cap.saturating_add(1))
-        .read_to_end(&mut out)
-        .is_ok();
-    if ok && !out.is_empty() && (out.len() as u64) <= cap {
-        return Some(out);
-    }
-    out.clear();
-    let ok_raw = DeflateDecoder::new(raw)
-        .take(cap.saturating_add(1))
-        .read_to_end(&mut out)
-        .is_ok();
-    (ok_raw && !out.is_empty() && (out.len() as u64) <= cap).then_some(out)
-}
-
-fn parse_tounicode_cmap(stream: &[u8], out: &mut HashMap<Vec<u8>, String>) {
-    let text = String::from_utf8_lossy(stream);
-    let mut mode = 0_u8;
-    for raw_line in text.lines() {
-        let line = raw_line.trim();
-        if line.ends_with("beginbfchar") {
-            mode = 1;
-            continue;
+    let mut chunk = [0_u8; 64 * 1024];
+    let mut total = 0_usize;
+    loop {
+        let remaining = probe_limit.saturating_sub(total as u64);
+        if remaining == 0 {
+            break;
         }
-        if line.ends_with("beginbfrange") {
-            mode = 2;
-            continue;
-        }
-        if line == "endbfchar" || line == "endbfrange" {
-            mode = 0;
-            continue;
-        }
-        if mode == 1 {
-            parse_bfchar_line(line, out);
-        } else if mode == 2 {
-            parse_bfrange_line(line, out);
-        }
-    }
-}
-
-fn parse_bfchar_line(line: &str, out: &mut HashMap<Vec<u8>, String>) {
-    let hexes = extract_hex_tokens(line);
-    if hexes.len() >= 2
-        && let Some(decoded) = decode_utf16be_hex(&hexes[1])
-    {
-        out.insert(hexes[0].clone(), decoded);
-    }
-}
-
-fn parse_bfrange_line(line: &str, out: &mut HashMap<Vec<u8>, String>) {
-    let hexes = extract_hex_tokens(line);
-    if hexes.len() < 3 {
-        return;
-    }
-    let Some(start) = bytes_to_u32(&hexes[0]) else {
-        return;
-    };
-    let Some(end) = bytes_to_u32(&hexes[1]) else {
-        return;
-    };
-    let Some(dst_start) = bytes_to_u32(&hexes[2]) else {
-        return;
-    };
-    let width = hexes[0].len();
-    if end < start || end - start > 512 || (width != 1 && width != 2) {
-        return;
-    }
-    for offset in 0..=(end - start) {
-        let code = start + offset;
-        let key = if width == 1 {
-            vec![code as u8]
-        } else {
-            vec![(code >> 8) as u8, (code & 0xFF) as u8]
-        };
-        if let Some(ch) = char::from_u32(dst_start.saturating_add(offset)) {
-            out.insert(key, ch.to_string());
-        }
-    }
-}
-
-fn extract_hex_tokens(line: &str) -> Vec<Vec<u8>> {
-    let mut out = Vec::new();
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'<'
-            && bytes.get(i + 1) != Some(&b'<')
-            && let Some(end_rel) = bytes[i + 1..].iter().position(|&b| b == b'>')
-        {
-            if let Some(decoded) = parse_hex_bytes(&bytes[i + 1..i + 1 + end_rel]) {
-                out.push(decoded);
+        let max_read = usize::try_from(remaining)
+            .unwrap_or(chunk.len())
+            .min(chunk.len());
+        match reader.read(&mut chunk[..max_read]) {
+            Ok(0) => break,
+            Ok(n) => {
+                total = total.saturating_add(n);
+                if (total as u64) > cap {
+                    return (None, total);
+                }
+                out.extend_from_slice(&chunk[..n]);
             }
-            i += end_rel + 2;
-        } else {
-            i += 1;
+            Err(_) => return (None, total),
         }
     }
-    out
-}
-
-pub(crate) fn parse_hex_bytes(raw: &[u8]) -> Option<Vec<u8>> {
-    let mut nibbles = Vec::new();
-    for &b in raw {
-        if b.is_ascii_whitespace() {
-            continue;
-        }
-        let val = match b {
-            b'0'..=b'9' => b - b'0',
-            b'a'..=b'f' => b - b'a' + 10,
-            b'A'..=b'F' => b - b'A' + 10,
-            _ => return None,
-        };
-        nibbles.push(val);
-    }
-    if nibbles.len() % 2 == 1 {
-        nibbles.push(0);
-    }
-    let mut out = Vec::with_capacity(nibbles.len() / 2);
-    for [hi, lo] in nibbles.as_chunks::<2>().0 {
-        out.push((hi << 4) | lo);
-    }
-    Some(out)
-}
-
-fn decode_utf16be_hex(bytes: &[u8]) -> Option<String> {
-    if bytes.is_empty() || !bytes.len().is_multiple_of(2) {
-        return None;
-    }
-    let units: Vec<u16> = bytes
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&pair| u16::from_be_bytes(pair))
-        .collect();
-    String::from_utf16(&units).ok()
-}
-
-fn bytes_to_u32(bytes: &[u8]) -> Option<u32> {
-    if bytes.is_empty() || bytes.len() > 4 {
-        return None;
-    }
-    let mut val = 0_u32;
-    for &b in bytes {
-        val = (val << 8) | u32::from(b);
-    }
-    Some(val)
+    let accepted = (!out.is_empty() && (total as u64) <= cap).then_some(out);
+    (accepted, total)
 }
 
 fn normalize_extracted_page(raw: &str) -> String {
