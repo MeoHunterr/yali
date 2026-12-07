@@ -105,6 +105,7 @@ impl AppState {
             .map(|msg| {
                 let nav = conv.sibling_nav(&msg.id);
                 let mut entry = MessageEntry::from_message(msg.clone()).with_sibling_nav(nav);
+                entry.reasoning_expanded = self.settings.expand_reasoning_by_default;
                 if let Some((live_id, expanded)) = live_asst
                     && &entry.message.id == live_id
                 {

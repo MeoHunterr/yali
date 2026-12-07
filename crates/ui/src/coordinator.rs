@@ -8,7 +8,7 @@ use tokio::sync::{Notify, mpsc};
 use yali_backend::{MpscEventSink, UnifiedInferenceProvider};
 use yali_core::{
     CancellationToken, CoreError, HardwareProbe, HardwareProfile, InferenceProvider, OffloadPlan,
-    RequestId, StreamEvent,
+    RequestId,
 };
 use yali_hardware::SystemHardwareProbe;
 use yali_hub::{DownloadManager, HubClient};
@@ -197,39 +197,7 @@ impl CoordinatorWorker {
         })
     }
 
-    pub(crate) async fn run_loop(
-        &mut self,
-        cmd_rx: &mut mpsc::UnboundedReceiver<CoordinatorCommand>,
-        stream_rx: &mut mpsc::Receiver<StreamEvent>,
-        hub_rx: &mut mpsc::Receiver<CoordinatorEvent>,
-        output: &mut futures_mpsc::Sender<UiMessage>,
-    ) {
-        loop {
-            tokio::select! {
-                biased;
-                Some(first_ev) = stream_rx.recv() => {
-                    self.forward_coalesced_events(first_ev, stream_rx, output).await;
-                }
-                Some(hub_ev) = hub_rx.recv() => {
-                    self.forward_hub_event(hub_ev, output).await;
-                }
-                Some(cmd) = cmd_rx.recv() => {
-                    self.handle_command(cmd, output).await;
-                }
-                else => break,
-            }
-        }
-        if let Some(srv) = self.server_rt.api_server.take() {
-            srv.stop().await;
-        }
-        if self.settings.eject_model_on_exit
-            && let Some(unified) = &self.unified_provider
-        {
-            let _ = unified.shutdown().await;
-        }
-    }
-
-    async fn handle_command(
+    pub(crate) async fn handle_command(
         &mut self,
         cmd: CoordinatorCommand,
         output: &mut futures_mpsc::Sender<UiMessage>,

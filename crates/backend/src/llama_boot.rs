@@ -84,9 +84,11 @@ impl LlamaServerManager {
         let cfg = self.config_snapshot();
         if let Some(running) = write_guard.as_ref() {
             if running.spec == spec && running.is_alive() {
-                let url = format!("http://127.0.0.1:{}", running.port);
-                let key = running.api_key.clone();
-                return Ok(UpstreamLease::managed(url, key, write_guard.downgrade()));
+                return Ok(self.managed_lease(
+                    running.port,
+                    running.api_key.clone(),
+                    write_guard.downgrade(),
+                ));
             }
             if let Some(mut old) = write_guard.take() {
                 abort_child(&mut old, cfg.shutdown_timeout).await;
@@ -97,11 +99,26 @@ impl LlamaServerManager {
         let instance = self
             .boot_fresh_instance(&cfg, spec, cancel, entry_epoch)
             .await?;
-        let url = format!("http://127.0.0.1:{}", instance.port);
-        let key = instance.api_key.clone();
+        let (port, key) = (instance.port, instance.api_key.clone());
         self.record_active_identity(instance.pid().unwrap_or(0), instance.expected_exe_name());
+        self.touch_activity();
         *write_guard = Some(instance);
-        Ok(UpstreamLease::managed(url, key, write_guard.downgrade()))
+        Ok(self.managed_lease(port, key, write_guard.downgrade()))
+    }
+
+    fn managed_lease(
+        &self,
+        port: u16,
+        key: String,
+        guard: tokio::sync::OwnedRwLockReadGuard<Option<RunningInstance>>,
+    ) -> UpstreamLease {
+        UpstreamLease::managed(
+            format!("http://127.0.0.1:{port}"),
+            key,
+            guard,
+            Arc::clone(&self.active_leases),
+            Arc::clone(&self.last_activity_unix_ms),
+        )
     }
 
     async fn try_fast_read_lease(
@@ -126,9 +143,11 @@ impl LlamaServerManager {
             && &running.spec == spec
             && running.is_alive()
         {
-            let url = format!("http://127.0.0.1:{}", running.port);
-            let key = running.api_key.clone();
-            return Ok(Some(UpstreamLease::managed(url, key, read_guard)));
+            return Ok(Some(self.managed_lease(
+                running.port,
+                running.api_key.clone(),
+                read_guard,
+            )));
         }
         Ok(None)
     }

@@ -131,6 +131,7 @@ impl AppState {
             msg @ (UiMessage::HubSearchQueryChanged(_) | UiMessage::HubCopyRepoId(_)) => {
                 self.handle_hub_task_message(msg)
             }
+            UiMessage::Settings(action) => self.handle_settings_action(action),
             other => {
                 self.handle_sync_message(other);
                 Task::none()
@@ -194,7 +195,7 @@ impl AppState {
                 self.pending_confirm = None;
                 self.delete_conversation(id);
             }
-            UiMessage::RequestConfirm(target) => self.pending_confirm = Some(target),
+            UiMessage::RequestConfirm(target) => self.handle_confirm_request(target),
             UiMessage::CancelConfirm => self.pending_confirm = None,
             UiMessage::SearchChanged(query) => {
                 self.fts_matched_ids = None;
@@ -229,6 +230,23 @@ impl AppState {
             }
             other => self.handle_secondary_message(other),
         }
+    }
+
+    fn handle_confirm_request(&mut self, target: crate::message::PendingConfirm) {
+        if !self.settings.confirm_before_delete {
+            match target {
+                crate::message::PendingConfirm::DeleteConversation(id) => {
+                    self.delete_conversation(id);
+                    return;
+                }
+                crate::message::PendingConfirm::DeleteModel(id) => {
+                    self.remove_model(id);
+                    return;
+                }
+                crate::message::PendingConfirm::CancelDownload(_) => {}
+            }
+        }
+        self.pending_confirm = Some(target);
     }
 
     fn handle_secondary_message(&mut self, message: UiMessage) {

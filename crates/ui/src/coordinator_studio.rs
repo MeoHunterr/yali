@@ -39,7 +39,9 @@ impl CoordinatorWorker {
                 .await
                 .map_err(|e| e.to_string()),
             CoordinatorCommand::LoadAttachment { path } => {
-                let attachment = load_attachment_from_disk(Path::new(&path)).await?;
+                let max_dim = self.settings.max_image_dimension.max_px();
+                let attachment =
+                    load_attachment_from_disk_with_limit(Path::new(&path), max_dim).await?;
                 let _ = output
                     .send(UiMessage::Coordinator(CoordinatorEvent::AttachmentLoaded(
                         attachment,
@@ -138,14 +140,27 @@ impl CoordinatorWorker {
     }
 }
 
+#[cfg(test)]
 pub(crate) async fn load_attachment_from_disk(path: &Path) -> Result<PendingAttachment, String> {
-    let owned_path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || load_attachment_from_disk_sync(&owned_path))
-        .await
-        .map_err(|e| format!("Attachment loading task failed: {e}"))?
+    load_attachment_from_disk_with_limit(path, None).await
 }
 
-fn load_attachment_from_disk_sync(path: &Path) -> Result<PendingAttachment, String> {
+pub(crate) async fn load_attachment_from_disk_with_limit(
+    path: &Path,
+    max_image_dimension: Option<u32>,
+) -> Result<PendingAttachment, String> {
+    let owned_path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || {
+        load_attachment_from_disk_sync(&owned_path, max_image_dimension)
+    })
+    .await
+    .map_err(|e| format!("Attachment loading task failed: {e}"))?
+}
+
+fn load_attachment_from_disk_sync(
+    path: &Path,
+    max_image_dimension: Option<u32>,
+) -> Result<PendingAttachment, String> {
     let filename = path
         .file_name()
         .and_then(|n| n.to_str())
@@ -168,6 +183,14 @@ fn load_attachment_from_disk_sync(path: &Path) -> Result<PendingAttachment, Stri
         if !has_valid_image_magic_bytes(expected_mime, &bytes) {
             return Err(format!(
                 "Image '{filename}' does not match a valid {expected_mime} file signature."
+            ));
+        }
+        if let Some(max_px) = max_image_dimension
+            && let Some((w, h)) = parse_image_dimensions(expected_mime, &bytes)
+            && (w > max_px || h > max_px)
+        {
+            return Err(format!(
+                "Image '{filename}' ({w}x{h}) exceeds max image dimension limit ({max_px} px — adjust in Settings -> Model Defaults)."
             ));
         }
         let img = ImageAttachment::from_bytes(filename, &bytes).map_err(|e| e.to_string())?;
@@ -240,4 +263,49 @@ fn read_bounded_regular_file_sync(
         });
     }
     Ok(bytes)
+}
+
+fn parse_image_dimensions(mime: &str, bytes: &[u8]) -> Option<(u32, u32)> {
+    match mime {
+        "image/png" if bytes.len() >= 24 => {
+            let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+            let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+            Some((w, h))
+        }
+        "image/jpeg" => parse_jpeg_dimensions(bytes),
+        "image/webp" if bytes.len() >= 30 && &bytes[12..16] == b"VP8X" => {
+            let w = 1
+                + (u32::from(bytes[24])
+                    | (u32::from(bytes[25]) << 8)
+                    | (u32::from(bytes[26]) << 16));
+            let h = 1
+                + (u32::from(bytes[27])
+                    | (u32::from(bytes[28]) << 8)
+                    | (u32::from(bytes[29]) << 16));
+            Some((w, h))
+        }
+        _ => None,
+    }
+}
+
+fn parse_jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    let mut i = 2_usize;
+    while i + 9 < bytes.len() {
+        if bytes[i] != 0xFF {
+            i += 1;
+            continue;
+        }
+        let marker = bytes[i + 1];
+        if matches!(marker, 0xC0..=0xC3) {
+            let h = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
+            let w = u32::from(u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]));
+            return Some((w, h));
+        }
+        let seg_len = usize::from(u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]));
+        if seg_len < 2 {
+            break;
+        }
+        i = i.saturating_add(2 + seg_len);
+    }
+    None
 }

@@ -4,7 +4,7 @@ use iced::{Center, Element, Fill, Font};
 
 use crate::icons::{Icon, icon};
 use crate::message::UiMessage;
-use crate::state::AppState;
+use crate::state::{ActiveStream, AppState, MessageEntry};
 use crate::theme;
 use crate::views::widgets::{Tone, text_button, with_tooltip, wrapped};
 
@@ -143,4 +143,35 @@ pub(crate) fn render_reasoning_block<'a>(
     ]
     .spacing(theme::SPACE_XS)
     .into()
+}
+
+pub(crate) fn format_metrics_summary(
+    entry: &MessageEntry,
+    live_stream: Option<&ActiveStream>,
+) -> Option<(String, iced::Color)> {
+    match live_stream {
+        Some(s) => {
+            let ttft = s
+                .live_ttft_ms()
+                .map_or_else(String::new, |ms| format!("TTFT {ms}ms · "));
+            let tail = if s.delta_chunks > 0 {
+                format!("{ttft}{:.1} tok/s · {} tok", s.live_tps, s.delta_chunks)
+            } else {
+                format!("{ttft}{:.1} tok/s", s.live_tps)
+            };
+            Some((tail, theme::p().accent))
+        }
+        None => entry.message.metrics.as_ref().map(|m| {
+            let ttft = m
+                .ttft_ms
+                .map_or_else(String::new, |ms| format!("TTFT {ms}ms · "));
+            (
+                format!(
+                    "{ttft}{:.1} tok/s · {} tok",
+                    m.tokens_per_second, m.completion_tokens
+                ),
+                theme::p().text_muted,
+            )
+        }),
+    }
 }

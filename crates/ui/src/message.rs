@@ -15,6 +15,7 @@ pub use crate::message_types::{
     format_bytes_gib,
 };
 pub use crate::server_snippets::ServerSnippetTab;
+pub use crate::settings_state::SettingsAction;
 
 #[derive(Clone)]
 pub enum UiMessage {
@@ -186,6 +187,7 @@ pub enum UiMessage {
     SendServerTestRequest,
     ClearServerLogs,
     OpenFilePicker(FilePickerTarget),
+    Settings(SettingsAction),
     Coordinator(CoordinatorEvent),
     Stream(StreamEvent),
     StreamBatch {

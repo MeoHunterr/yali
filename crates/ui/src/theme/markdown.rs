@@ -12,6 +12,11 @@ const CODE_HEADER_TEXT: Color = color!(0x9BA3B0);
 const CODE_BTN_HOVER: Color = color!(0x252B36);
 
 pub fn markdown_settings() -> markdown::Settings {
+    markdown_settings_scaled(14.5)
+}
+
+pub fn markdown_settings_scaled(base_px: f32) -> markdown::Settings {
+    let base = base_px.clamp(12.0, 20.0);
     let pal = p();
     let is_light = mode() == ThemeMode::Light;
     let inline_bg = if is_light {
@@ -37,15 +42,15 @@ pub fn markdown_settings() -> markdown::Settings {
         link_color: pal.accent_hover,
     };
     markdown::Settings {
-        text_size: 14.5.into(),
-        h1_size: 21.0.into(),
-        h2_size: 18.0.into(),
-        h3_size: 16.0.into(),
-        h4_size: 15.0.into(),
-        h5_size: 14.5.into(),
-        h6_size: 14.0.into(),
-        code_size: 13.0.into(),
-        spacing: 13.0.into(),
+        text_size: base.into(),
+        h1_size: (base + 6.5).into(),
+        h2_size: (base + 3.5).into(),
+        h3_size: (base + 1.5).into(),
+        h4_size: (base + 0.5).into(),
+        h5_size: base.into(),
+        h6_size: (base - 0.5).into(),
+        code_size: (base - 1.5).max(11.0).into(),
+        spacing: (base - 1.5).max(10.0).into(),
         style,
     }
 }

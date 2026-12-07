@@ -13,14 +13,18 @@ impl AppState {
         let Some(model) = self.models.iter().find(|m| m.id == model_id).cloned() else {
             return;
         };
-        let reasoning_default = model.supports_reasoning;
+        let reasoning_default = model.supports_reasoning && self.settings.default_thinking_enabled;
         let vision_default = model.is_vision_capable();
+        let default_ctx = self
+            .settings
+            .resolve_context_length_for(Some(&model), self.hardware.as_ref());
         self.active_model_id = Some(model_id.clone());
         self.settings.active_model_id = Some(model_id.clone());
         self.settings.last_used_model_id = Some(model_id.clone());
         self.layout.ejected_model_id = None;
         self.layout.model_switcher_open = false;
         self.preload.clear();
+        self.studio.default_params.context_length = default_ctx;
         self.studio.default_params.thinking_enabled = reasoning_default;
         self.studio.default_params.vision_enabled = vision_default;
         self.dispatch(CoordinatorCommand::SaveActiveModel {

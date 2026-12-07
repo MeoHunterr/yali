@@ -1,5 +1,5 @@
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, RwLock as StdRwLock};
 use std::time::Duration;
@@ -34,6 +34,9 @@ pub struct LlamaServerManager {
     pub(crate) active_pid_atomic: AtomicU32,
     active_exe_name: StdMutex<Option<String>>,
     pub(crate) lease_wait_timeout: Duration,
+    pub(crate) active_leases: Arc<AtomicUsize>,
+    pub(crate) last_activity_unix_ms: Arc<AtomicU64>,
+    cpu_threads: AtomicU32,
 }
 
 impl fmt::Debug for LlamaServerManager {
@@ -72,6 +75,9 @@ impl LlamaServerManager {
             active_pid_atomic: AtomicU32::new(0),
             active_exe_name: StdMutex::new(None),
             lease_wait_timeout: DEFAULT_LEASE_WAIT_TIMEOUT,
+            active_leases: Arc::new(AtomicUsize::new(0)),
+            last_activity_unix_ms: Arc::new(AtomicU64::new(crate::llama_spec::now_unix_ms_u64())),
+            cpu_threads: AtomicU32::new(0),
         }
     }
 
@@ -108,6 +114,29 @@ impl LlamaServerManager {
 
     pub fn binary_path(&self) -> PathBuf {
         self.config_snapshot().binary_path
+    }
+
+    pub fn runtime_dir(&self) -> &Path {
+        &self.runtime_dir
+    }
+
+    pub fn active_lease_count(&self) -> usize {
+        self.active_leases.load(Ordering::Acquire)
+    }
+
+    pub fn set_cpu_threads(&self, threads: Option<u32>) {
+        self.cpu_threads
+            .store(threads.unwrap_or(0), Ordering::Release);
+    }
+
+    pub fn cpu_threads(&self) -> Option<u32> {
+        let n = self.cpu_threads.load(Ordering::Acquire);
+        (n > 0).then_some(n)
+    }
+
+    pub(crate) fn touch_activity(&self) {
+        self.last_activity_unix_ms
+            .store(crate::llama_spec::now_unix_ms_u64(), Ordering::Release);
     }
 
     pub async fn set_binary_path(&self, new_path: PathBuf) -> Result<(), CoreError> {
@@ -250,10 +279,17 @@ impl LlamaServerManager {
     }
 
     pub(crate) fn config_snapshot(&self) -> LlamaServerConfig {
-        match self.config.read() {
+        let mut cfg = match self.config.read() {
             Ok(g) => g.clone(),
             Err(poisoned) => poisoned.into_inner().clone(),
+        };
+        if let Some(threads) = self.cpu_threads()
+            && !cfg.extra_args.iter().any(|a| a == "--threads" || a == "-t")
+        {
+            cfg.extra_args.push("--threads".to_owned());
+            cfg.extra_args.push(threads.to_string());
         }
+        cfg
     }
 
     pub(crate) fn register_boot_token(&self, token: Option<CancellationToken>) {

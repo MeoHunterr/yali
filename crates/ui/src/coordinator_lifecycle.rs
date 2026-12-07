@@ -119,7 +119,7 @@ impl CoordinatorWorker {
                 })
                 .await
             }
-            other => self.execute_studio_command(other, output).await,
+            other => self.execute_settings_command(other, output).await,
         }
     }
     pub(crate) async fn save_active_model_selection(

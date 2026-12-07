@@ -97,7 +97,7 @@ fn feed(state: &AppState) -> Element<'_, UiMessage> {
     if state.active_entries.is_empty() {
         return welcome(state);
     }
-    let md_settings = theme::markdown_settings();
+    let md_settings = theme::markdown_settings_scaled(state.settings.chat_font_scale.px());
     let live_id = state
         .active_stream
         .as_ref()
@@ -113,21 +113,16 @@ fn feed(state: &AppState) -> Element<'_, UiMessage> {
         render_entry(state, entry, md_settings, is_last_asst)
     });
 
-    scrollable(
-        container(
-            column(cards)
-                .spacing(theme::SPACE_MD)
-                .max_width(FEED_MAX_WIDTH)
-                .width(Fill),
-        )
-        .center_x(Fill)
-        .padding(theme::pad(
-            theme::SPACE_XL,
-            theme::SPACE_LG,
-            FEED_BOTTOM_PADDING,
-            theme::SPACE_LG,
-        )),
-    )
+    let mut list_col = column(cards).spacing(theme::SPACE_MD).width(Fill);
+    if !state.settings.expand_chat_full_width {
+        list_col = list_col.max_width(FEED_MAX_WIDTH);
+    }
+    scrollable(container(list_col).center_x(Fill).padding(theme::pad(
+        theme::SPACE_XL,
+        theme::SPACE_LG,
+        FEED_BOTTOM_PADDING,
+        theme::SPACE_LG,
+    )))
     .id(CHAT_FEED_SCROLL_ID)
     .on_scroll(|viewport| {
         let max_y = (viewport.content_bounds().height - viewport.bounds().height).max(0.0);

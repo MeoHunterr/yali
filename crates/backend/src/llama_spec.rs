@@ -1,6 +1,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedRwLockReadGuard;
@@ -12,6 +14,25 @@ pub struct UpstreamLease {
     pub base_url: String,
     pub api_key: Option<String>,
     _guard: Option<OwnedRwLockReadGuard<Option<RunningInstance>>>,
+    active_leases: Option<Arc<AtomicUsize>>,
+    last_activity_unix_ms: Option<Arc<AtomicU64>>,
+}
+
+impl Drop for UpstreamLease {
+    fn drop(&mut self) {
+        if let Some(last) = &self.last_activity_unix_ms {
+            last.store(now_unix_ms_u64(), Ordering::Release);
+        }
+        if let Some(active) = &self.active_leases {
+            active.fetch_sub(1, Ordering::AcqRel);
+        }
+    }
+}
+
+pub(crate) fn now_unix_ms_u64() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 impl fmt::Debug for UpstreamLease {
@@ -30,6 +51,8 @@ impl UpstreamLease {
             base_url,
             api_key: None,
             _guard: None,
+            active_leases: None,
+            last_activity_unix_ms: None,
         }
     }
 
@@ -37,11 +60,17 @@ impl UpstreamLease {
         base_url: String,
         api_key: String,
         guard: OwnedRwLockReadGuard<Option<RunningInstance>>,
+        active_leases: Arc<AtomicUsize>,
+        last_activity_unix_ms: Arc<AtomicU64>,
     ) -> Self {
+        active_leases.fetch_add(1, Ordering::AcqRel);
+        last_activity_unix_ms.store(now_unix_ms_u64(), Ordering::Release);
         Self {
             base_url,
             api_key: Some(api_key),
             _guard: Some(guard),
+            active_leases: Some(active_leases),
+            last_activity_unix_ms: Some(last_activity_unix_ms),
         }
     }
 }

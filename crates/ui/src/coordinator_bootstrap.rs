@@ -52,19 +52,14 @@ pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMess
 
     let mut worker = match CoordinatorWorker::bootstrap(sink, hub_tx, Some(shutdown_done)).await {
         Ok((mut worker, snapshot)) => {
-            if let Some(first_conv) = snapshot.conversations.first() {
-                worker.sync_engine_spec(
-                    first_conv.params.context_length,
-                    first_conv.params.flash_attention,
-                    first_conv.params.kv_cache_quant,
-                );
-            }
+            worker.sync_startup_engine_spec(&snapshot.conversations);
             maybe_warm_startup_model(&mut worker, &snapshot.models, &snapshot.conversations);
             let _ = output
                 .send(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
                     Box::new(snapshot),
                 )))
                 .await;
+            worker.maybe_autostart_api_server(&mut output).await;
             let mode = worker.repo.load_theme_mode().await.unwrap_or_default();
             let loaded = CoordinatorEvent::ThemeModeLoaded(mode);
             let _ = output.send(UiMessage::Coordinator(loaded)).await;
@@ -315,6 +310,9 @@ pub(crate) fn build_provider(
     provider
         .llama_manager()
         .set_eject_on_exit(settings.eject_model_on_exit);
+    provider
+        .llama_manager()
+        .set_cpu_threads(settings.cpu_threads);
     Ok(provider)
 }
 

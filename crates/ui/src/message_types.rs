@@ -1,11 +1,9 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
-use yali_core::{
-    BackendKind, DEFAULT_API_SERVER_PORT, HubSortOrder, ModelDescriptor, SamplingProfile,
-    SystemPromptPreset,
-};
+use yali_core::{BackendKind, HubSortOrder, ModelDescriptor, SamplingProfile, SystemPromptPreset};
+
+pub use crate::settings_types::StudioSettings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveView {
@@ -164,85 +162,6 @@ impl fmt::Display for RemoteBackendOption {
             BackendKind::Ollama => f.write_str("Ollama"),
             BackendKind::OpenAiCompatible => f.write_str("OpenAI-Compatible"),
             BackendKind::LlamaServerLocal => f.write_str("Local GGUF"),
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StudioSettings {
-    pub llama_binary_path: String,
-    pub ollama_url: String,
-    pub openai_url: String,
-    pub openai_api_key: Option<String>,
-    pub active_model_id: Option<String>,
-    #[serde(default = "default_models_dir")]
-    pub default_models_dir: String,
-    #[serde(default = "default_api_port")]
-    pub api_server_port: u16,
-    #[serde(default = "default_enable_cors")]
-    pub api_server_cors: bool,
-    #[serde(default)]
-    pub api_server_key: Option<String>,
-    #[serde(default)]
-    pub auto_load_last_model: bool,
-    #[serde(default = "default_eject_model_on_exit")]
-    pub eject_model_on_exit: bool,
-    #[serde(default)]
-    pub last_used_model_id: Option<String>,
-}
-
-impl fmt::Debug for StudioSettings {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("StudioSettings")
-            .field("llama_binary_path", &self.llama_binary_path)
-            .field("ollama_url", &self.ollama_url)
-            .field("openai_url", &self.openai_url)
-            .field(
-                "openai_api_key",
-                &self.openai_api_key.as_ref().map(|_| "<redacted>"),
-            )
-            .field("active_model_id", &self.active_model_id)
-            .field("default_models_dir", &self.default_models_dir)
-            .field("api_server_port", &self.api_server_port)
-            .field("api_server_cors", &self.api_server_cors)
-            .field(
-                "api_server_key",
-                &self.api_server_key.as_ref().map(|_| "<redacted>"),
-            )
-            .field("auto_load_last_model", &self.auto_load_last_model)
-            .field("eject_model_on_exit", &self.eject_model_on_exit)
-            .field("last_used_model_id", &self.last_used_model_id)
-            .finish()
-    }
-}
-
-const fn default_api_port() -> u16 {
-    DEFAULT_API_SERVER_PORT
-}
-
-const fn default_enable_cors() -> bool {
-    false
-}
-
-const fn default_eject_model_on_exit() -> bool {
-    true
-}
-
-impl Default for StudioSettings {
-    fn default() -> Self {
-        Self {
-            llama_binary_path: String::new(),
-            ollama_url: "http://127.0.0.1:11434".to_owned(),
-            openai_url: "https://api.openai.com/v1".to_owned(),
-            openai_api_key: None,
-            active_model_id: None,
-            default_models_dir: default_models_dir(),
-            api_server_port: DEFAULT_API_SERVER_PORT,
-            api_server_cors: false,
-            api_server_key: None,
-            auto_load_last_model: false,
-            eject_model_on_exit: true,
-            last_used_model_id: None,
         }
     }
 }

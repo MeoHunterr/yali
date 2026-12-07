@@ -1,6 +1,4 @@
-use yali_core::GenerationParams;
-
-use crate::message::{BootstrapSnapshot, CoordinatorEvent};
+use crate::message::{BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent};
 use crate::state::AppState;
 
 impl AppState {
@@ -47,6 +45,7 @@ impl AppState {
                 self.llama_binary_input
                     .clone_from(&settings.llama_binary_path);
                 self.server.engine_configured = llama_binary_available;
+                self.settings_ui.sync_from_settings(&settings);
                 self.settings = settings;
                 self.show_notice(notice);
             }
@@ -111,6 +110,32 @@ impl AppState {
                 self.show_notice(format!("Exported .{format} conversation to {path}"));
             }
             CoordinatorEvent::PathPicked { target, path } => self.apply_picked_path(target, path),
+            other => self.handle_settings_coordinator_event(other),
+        }
+    }
+
+    fn handle_settings_coordinator_event(&mut self, event: CoordinatorEvent) {
+        match event {
+            CoordinatorEvent::UpdateCheckFinished(status) => {
+                self.settings_ui.update_status = status;
+            }
+            CoordinatorEvent::OllamaPingFinished { ok, detail } => {
+                self.settings_ui.ollama_ping_in_flight = false;
+                self.settings_ui.ollama_ping_status = Some((ok, detail));
+            }
+            CoordinatorEvent::EngineStderrTailLoaded(tail) => {
+                self.settings_ui.stderr_tail = tail;
+            }
+            CoordinatorEvent::ModelIdleUnloaded { notice } => {
+                if let Some(prev) = self.active_model_id.take() {
+                    self.layout.ejected_model_id = Some(prev);
+                }
+                self.settings.active_model_id = None;
+                self.show_notice(notice);
+                self.dispatch(CoordinatorCommand::Core(
+                    yali_core::AppCommand::ProbeHardware,
+                ));
+            }
             other => self.handle_hub_coordinator_event(other),
         }
     }
@@ -171,7 +196,10 @@ impl AppState {
         self.layout.ejected_model_id = None;
         settings.last_used_model_id = last_used;
         settings.active_model_id.clone_from(&self.active_model_id);
+        self.settings_ui.sync_from_settings(&settings);
         self.settings = settings;
-        self.studio.default_params = GenerationParams::for_model(self.active_model());
+        self.studio.default_params = self
+            .settings
+            .default_generation_params(self.active_model(), self.hardware.as_ref());
     }
 }

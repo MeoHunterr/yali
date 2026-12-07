@@ -21,6 +21,7 @@ use crate::message::{
 };
 use crate::preload_state::PreloadState;
 use crate::server_state::ServerUiState;
+use crate::settings_state::SettingsUiState;
 use crate::studio_state::StudioUxState;
 use crate::theme;
 
@@ -57,6 +58,7 @@ pub struct AppState {
     pub default_models_dir_input: String,
     pub hub: HubState,
     pub server: ServerUiState,
+    pub settings_ui: SettingsUiState,
     pub studio: StudioUxState,
     pub layout: LayoutState,
     pub preload: PreloadState,
@@ -106,6 +108,7 @@ impl Default for AppState {
             default_models_dir_input: settings.default_models_dir.clone(),
             hub: HubState::default(),
             server: ServerUiState::default(),
+            settings_ui: SettingsUiState::default(),
             studio: StudioUxState::default(),
             layout: LayoutState::default(),
             preload: PreloadState::default(),

@@ -4,10 +4,12 @@ use yali_core::{Role, SiblingNav};
 
 use crate::icons::{Icon, icon};
 use crate::message::UiMessage;
+use crate::settings_types::MessageLayoutStyle;
 use crate::state::{ActiveStream, AppState, MessageEntry};
 use crate::theme;
 use crate::views::chat::card_parts::{
-    render_inline_user_editor, render_reasoning_block, render_streaming_code_tail,
+    format_metrics_summary, render_inline_user_editor, render_reasoning_block,
+    render_streaming_code_tail,
 };
 use crate::views::chat::markdown_view::StudioMarkdownViewer;
 use crate::views::widgets::{action_icon_button, icon_tag, single_line, wrapped};
@@ -130,27 +132,50 @@ fn render_user_message<'a>(
             .map(|img| icon_tag(Icon::Eye, img.filename.as_str(), theme::p().text_secondary));
         body = body.push(row(tags).spacing(6).wrap());
     }
+    let font_px = state.settings.chat_font_scale.px();
     body = body.push(
         text(&entry.message.content)
-            .size(14.5)
+            .size(font_px)
             .line_height(PROSE_LINE_HEIGHT)
             .wrapping(text::Wrapping::WordOrGlyph)
             .color(theme::p().text),
     );
-    let bubble = row![
-        space::horizontal().width(iced::FillPortion(1)),
-        container(body)
-            .padding([10, 14])
-            .max_width(620)
-            .style(theme::user_bubble),
-    ];
-
+    let is_block = state.settings.message_layout_style == MessageLayoutStyle::Block;
+    let content = wrap_user_shell(body.into(), is_block);
     let bar = compose_action_bar(
         entry.sibling_nav.as_ref(),
         state.is_streaming(),
         show_actions.then(|| user_actions(state, entry)),
     );
-    with_hover_actions(entry.message.id.clone(), bubble.into(), bar, true)
+    with_hover_actions(entry.message.id.clone(), content, bar, !is_block)
+}
+
+fn wrap_user_shell<'a>(body: Element<'a, UiMessage>, is_block: bool) -> Element<'a, UiMessage> {
+    if is_block {
+        container(
+            column![
+                single_line("You")
+                    .size(11.5)
+                    .font(theme::SEMIBOLD)
+                    .color(theme::p().text_muted),
+                body,
+            ]
+            .spacing(4),
+        )
+        .width(Fill)
+        .padding([10, 14])
+        .style(theme::recessed_box)
+        .into()
+    } else {
+        row![
+            space::horizontal().width(iced::FillPortion(1)),
+            container(body)
+                .padding([10, 14])
+                .max_width(620)
+                .style(theme::user_bubble),
+        ]
+        .into()
+    }
 }
 
 fn compose_action_bar<'a>(
@@ -201,8 +226,17 @@ fn render_assistant_message<'a>(
         .as_ref()
         .filter(|s| s.assistant_message_id == entry.message.id);
     let is_live = live_stream.is_some();
-    let header = assistant_header(entry, live_stream);
+    let header = assistant_header(entry, live_stream, state.settings.show_message_telemetry);
     let items = build_assistant_body(state, entry, live_stream, header, md_settings);
+    let content = if state.settings.message_layout_style == MessageLayoutStyle::Block {
+        container(items)
+            .width(Fill)
+            .padding([12, 14])
+            .style(theme::user_bubble)
+            .into()
+    } else {
+        items
+    };
     let bar = if is_live {
         None
     } else {
@@ -212,7 +246,7 @@ fn render_assistant_message<'a>(
             show_actions.then(|| assistant_actions(state, entry)),
         )
     };
-    with_hover_actions(entry.message.id.clone(), items, bar, false)
+    with_hover_actions(entry.message.id.clone(), content, bar, false)
 }
 
 fn build_assistant_body<'a>(
@@ -249,63 +283,68 @@ fn build_assistant_body<'a>(
             is_live,
         ));
     }
-    if live_text.is_empty() && is_live {
-        items = items.push(text("Generating…").size(13.5).color(theme::p().text_muted));
-    } else if !entry.markdown.items().is_empty() {
-        let viewer = StudioMarkdownViewer::new(&entry.message.id, state.last_copied_code.as_ref());
-        items = items.push(markdown::view_with(
-            entry.markdown.items(),
-            md_settings,
-            &viewer,
-        ));
-    } else if !live_text.is_empty() && pending_tail.is_none() {
-        items = items.push(
-            wrapped(live_text)
-                .size(14.5)
-                .line_height(PROSE_LINE_HEIGHT)
-                .color(theme::p().text),
-        );
+    if let Some(prose) =
+        render_assistant_prose(state, entry, live_text, is_live, pending_tail, md_settings)
+    {
+        items = items.push(prose);
     }
-    if let Some(tail) = pending_tail {
+    if state.settings.render_markdown_by_default
+        && let Some(tail) = pending_tail
+    {
         items = items.push(render_streaming_code_tail(tail));
     }
     items.into()
 }
 
-fn format_metrics_summary(
-    entry: &MessageEntry,
-    live_stream: Option<&ActiveStream>,
-) -> Option<(String, iced::Color)> {
-    match live_stream {
-        Some(s) => {
-            let ttft = s
-                .live_ttft_ms()
-                .map_or_else(String::new, |ms| format!("TTFT {ms}ms · "));
-            let tail = if s.delta_chunks > 0 {
-                format!("{ttft}{:.1} tok/s · {} tok", s.live_tps, s.delta_chunks)
-            } else {
-                format!("{ttft}{:.1} tok/s", s.live_tps)
-            };
-            Some((tail, theme::p().accent))
-        }
-        None => entry.message.metrics.as_ref().map(|m| {
-            let ttft = m
-                .ttft_ms
-                .map_or_else(String::new, |ms| format!("TTFT {ms}ms · "));
-            (
-                format!(
-                    "{ttft}{:.1} tok/s · {} tok",
-                    m.tokens_per_second, m.completion_tokens
-                ),
-                theme::p().text_muted,
-            )
-        }),
+fn render_assistant_prose<'a>(
+    state: &'a AppState,
+    entry: &'a MessageEntry,
+    live_text: &'a str,
+    is_live: bool,
+    pending_tail: Option<&'a str>,
+    md_settings: markdown::Settings,
+) -> Option<Element<'a, UiMessage>> {
+    let font_px = state.settings.chat_font_scale.px();
+    if live_text.is_empty() && is_live {
+        Some(
+            text("Generating…")
+                .size(13.5)
+                .color(theme::p().text_muted)
+                .into(),
+        )
+    } else if !state.settings.render_markdown_by_default {
+        Some(
+            wrapped(live_text)
+                .size(font_px)
+                .line_height(PROSE_LINE_HEIGHT)
+                .font(Font::MONOSPACE)
+                .color(theme::p().text)
+                .into(),
+        )
+    } else if !entry.markdown.items().is_empty() {
+        let viewer = StudioMarkdownViewer::new(&entry.message.id, state.last_copied_code.as_ref());
+        Some(markdown::view_with(
+            entry.markdown.items(),
+            md_settings,
+            &viewer,
+        ))
+    } else if !live_text.is_empty() && pending_tail.is_none() {
+        Some(
+            wrapped(live_text)
+                .size(font_px)
+                .line_height(PROSE_LINE_HEIGHT)
+                .color(theme::p().text)
+                .into(),
+        )
+    } else {
+        None
     }
 }
 
 fn assistant_header<'a>(
     entry: &'a MessageEntry,
     live_stream: Option<&'a ActiveStream>,
+    show_telemetry: bool,
 ) -> Element<'a, UiMessage> {
     let speaker = entry
         .message
@@ -322,7 +361,7 @@ fn assistant_header<'a>(
     ]
     .spacing(6)
     .align_y(Center);
-    if let Some((label, tint)) = format_metrics_summary(entry, live_stream) {
+    if show_telemetry && let Some((label, tint)) = format_metrics_summary(entry, live_stream) {
         header = header.push(
             single_line(format!("· {label}"))
                 .size(11)

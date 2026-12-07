@@ -1,12 +1,13 @@
 use std::time::{Duration, Instant};
 
-use yali_core::{AppCommand, BackendKind, KvCacheQuant, ModelDescriptor, OffloadPlan};
+use yali_core::{AppCommand, BackendKind, FitVerdict, KvCacheQuant, ModelDescriptor, OffloadPlan};
 use yali_hardware::{
     ManualOffloadOptions, estimate_kv_cache_total_bytes, estimate_manual_offload_with_options,
 };
 
 use crate::layout_state::LoadingModelState;
 use crate::message::{CoordinatorCommand, UiMessage};
+use crate::settings_types::MemoryGuardrailMode;
 use crate::state::AppState;
 use crate::studio_sampling::{MIN_CTX_SIZE, clamp_ctx_size};
 
@@ -118,7 +119,10 @@ impl AppState {
         let Some(model) = self.models.iter().find(|m| m.id == model_id).cloned() else {
             return;
         };
-        if model.backend != BackendKind::LlamaServerLocal || model.gguf.is_none() {
+        if model.backend != BackendKind::LlamaServerLocal
+            || model.gguf.is_none()
+            || !self.settings.always_show_preload_panel
+        {
             self.preload.clear();
             self.apply_active_model(model_id);
             return;
@@ -141,7 +145,10 @@ impl AppState {
             .get(&model.id)
             .map_or(total_layers, |p| p.n_gpu_layers.min(total_layers));
         let max_ctx = gguf.context_length.max(MIN_CTX_SIZE);
-        let ctx_size = params.context_length.clamp(MIN_CTX_SIZE, max_ctx);
+        let ctx_size = self
+            .settings
+            .resolve_context_length_for(Some(&model), self.hardware.as_ref())
+            .clamp(MIN_CTX_SIZE, max_ctx);
         self.preload.draft = Some(PreloadDraft {
             model_id,
             ctx_size,
@@ -193,6 +200,9 @@ impl AppState {
             })
             .max(1);
         let offload_plan = self.offload_plans.get(&model.id).copied();
+        if !self.check_memory_guardrail(model, offload_plan) {
+            return;
+        }
         let vision_enabled = params.vision_enabled && model.is_vision_capable();
         let load_seq = self.allocate_request_seq();
         self.layout.loading_model = Some(LoadingModelState {
@@ -210,6 +220,43 @@ impl AppState {
             vision_enabled,
             load_seq,
         });
+    }
+
+    fn check_memory_guardrail(
+        &mut self,
+        model: &ModelDescriptor,
+        offload_plan: Option<OffloadPlan>,
+    ) -> bool {
+        let (Some(hw), Some(gguf)) = (self.hardware.as_ref(), model.gguf.as_ref()) else {
+            return true;
+        };
+        match self.settings.memory_guardrail {
+            MemoryGuardrailMode::Relaxed => true,
+            MemoryGuardrailMode::Strict => {
+                let verdict = FitVerdict::evaluate(hw, gguf.file_size_bytes, offload_plan.as_ref());
+                if verdict == FitVerdict::LikelyTooLarge {
+                    self.show_error(format!(
+                        "Blocked by Strict memory guardrail: '{}' exceeds available VRAM + system RAM.",
+                        model.display_name
+                    ));
+                    return false;
+                }
+                true
+            }
+            MemoryGuardrailMode::Balanced => {
+                if !hw.gpus.is_empty()
+                    && let Some(plan) = offload_plan
+                    && plan.total_layers > 0
+                    && plan.n_gpu_layers.saturating_mul(2) < plan.total_layers
+                {
+                    self.show_notice(format!(
+                        "Memory guardrail: '{}' spills heavily to system RAM ({}/{} GPU layers).",
+                        model.display_name, plan.n_gpu_layers, plan.total_layers
+                    ));
+                }
+                true
+            }
+        }
     }
 
     pub(crate) fn handle_model_load_finished(

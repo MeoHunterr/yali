@@ -17,6 +17,7 @@ mod coordinator_preload;
 pub mod coordinator_resync;
 pub mod coordinator_scan;
 pub mod coordinator_server;
+pub mod coordinator_settings;
 mod coordinator_signal;
 mod coordinator_studio;
 mod coordinator_turns;
@@ -37,6 +38,9 @@ mod model_state;
 pub mod preload_state;
 pub mod server_snippets;
 pub mod server_state;
+mod settings_actions;
+pub mod settings_state;
+pub mod settings_types;
 pub mod state;
 mod state_dispatch;
 mod stream_state;
@@ -69,6 +73,8 @@ mod p28_ergonomics_tests;
 mod p29_branching_tests;
 #[cfg(test)]
 mod p30_discovery_tests;
+#[cfg(test)]
+mod p31_settings_tests;
 #[cfg(test)]
 mod security_ui_tests;
 #[cfg(test)]

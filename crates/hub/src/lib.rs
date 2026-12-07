@@ -24,6 +24,7 @@ pub mod recommend;
 pub mod recommend_quant;
 mod transfer;
 mod transfer_io;
+pub mod update_check;
 pub mod verify;
 
 pub use brand::{VERIFIED_AUTHORS, infer_model_brand, is_verified_author};
@@ -56,6 +57,10 @@ pub use recommend::{
     recommend_models_for_hardware, recommend_models_for_hardware_with_seed,
 };
 pub use recommend_quant::{RecommendedQuant, recommend_quant_for_hardware};
+pub use update_check::{
+    AppUpdateCheck, YALI_RELEASES_LATEST_URL, check_latest_app_release,
+    check_latest_app_release_at, is_newer_semver,
+};
 
 #[cfg(test)]
 mod client_schema_tests;

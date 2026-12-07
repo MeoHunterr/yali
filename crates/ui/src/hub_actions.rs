@@ -192,7 +192,9 @@ impl AppState {
                 "Download already {} for {}:{}",
                 existing.state, existing.repo_id, existing.quant_label
             );
-            self.hub.download_drawer_open = true;
+            if self.settings.auto_open_downloads_popover {
+                self.hub.download_drawer_open = true;
+            }
             self.show_notice(notice);
             return;
         }
@@ -213,7 +215,9 @@ impl AppState {
         ) {
             upsert_local_download(&mut self.hub.downloads, job);
         }
-        self.hub.download_drawer_open = true;
+        if self.settings.auto_open_downloads_popover {
+            self.hub.download_drawer_open = true;
+        }
         self.dispatch(CoordinatorCommand::StartHubDownload {
             download_id,
             summary: Box::new(summary),

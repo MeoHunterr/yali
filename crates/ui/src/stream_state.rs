@@ -13,7 +13,10 @@ const CODE_FENCE_DEFER_BYTES: usize = 2048;
 
 impl AppState {
     pub(crate) fn snap_chat_to_bottom(&self) -> Task<UiMessage> {
-        if self.active_view == ActiveView::Chat && self.layout.chat_pinned_to_bottom {
+        if self.active_view == ActiveView::Chat
+            && self.settings.auto_scroll_while_generating
+            && self.layout.chat_pinned_to_bottom
+        {
             operation::snap_to_end(CHAT_FEED_SCROLL_ID)
         } else {
             Task::none()
@@ -138,12 +141,14 @@ impl AppState {
         delta: &str,
         count: u32,
     ) -> Option<(ConversationId, MessageId, bool, Option<String>)> {
+        let auto_collapse = self.settings.auto_collapse_reasoning_on_answer;
         let stream = self
             .active_stream
             .as_mut()
             .filter(|s| s.request_id == request_id)?;
         stream.live_content.push_str(delta);
-        let auto_collapsed = if !stream.reasoning_user_toggled
+        let auto_collapsed = if auto_collapse
+            && !stream.reasoning_user_toggled
             && stream.reasoning_expanded
             && !stream.live_reasoning.is_empty()
         {

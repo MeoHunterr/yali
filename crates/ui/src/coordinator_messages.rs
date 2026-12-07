@@ -8,6 +8,7 @@ use yali_core::{
 };
 
 use crate::message_types::{FilePickerTarget, StudioSettings};
+use crate::settings_state::UpdateCheckState;
 
 #[derive(Clone)]
 pub struct BootstrapSnapshot {
@@ -147,6 +148,15 @@ pub enum CoordinatorCommand {
         vision_enabled: bool,
         load_seq: u64,
     },
+    SaveStudioSettings(Box<StudioSettings>),
+    CheckForAppUpdates,
+    TestOllamaEndpoint {
+        base_url: String,
+    },
+    FetchEngineStderrTail,
+    OpenLocalDirectory {
+        path: String,
+    },
 }
 
 #[derive(Clone)]
@@ -227,6 +237,15 @@ pub enum CoordinatorEvent {
         path: String,
     },
     ThemeModeLoaded(ThemeMode),
+    UpdateCheckFinished(UpdateCheckState),
+    OllamaPingFinished {
+        ok: bool,
+        detail: String,
+    },
+    EngineStderrTailLoaded(Option<String>),
+    ModelIdleUnloaded {
+        notice: String,
+    },
     ExitReady,
     Error(String),
 }
