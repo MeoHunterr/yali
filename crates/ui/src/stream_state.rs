@@ -56,7 +56,11 @@ impl AppState {
                     stream.live_tps = stats.tokens_per_second;
                     let conv_id = stream.conversation_id.clone();
                     let msg_id = stream.assistant_message_id.clone();
-                    self.set_message_metrics(&conv_id, &msg_id, TokenMetrics::from(stats));
+                    let mut metrics = TokenMetrics::from(stats);
+                    if metrics.ttft_ms.is_none() {
+                        metrics.ttft_ms = stream.live_ttft_ms();
+                    }
+                    self.set_message_metrics(&conv_id, &msg_id, metrics);
                 }
             }
             StreamEvent::Completed { request_id, .. } => {
@@ -278,6 +282,7 @@ impl AppState {
                 0.0
             },
             elapsed_ms,
+            ttft_ms: stream.live_ttft_ms(),
         });
 
         let mut persisted = None;
@@ -337,15 +342,24 @@ impl AppState {
                     .find(|m| m.id == stream.assistant_message_id)
                     .cloned();
             } else {
+                let removed_parent = conv
+                    .messages
+                    .iter()
+                    .find(|m| m.id == stream.assistant_message_id)
+                    .and_then(|m| m.parent_id.clone());
                 conv.messages
                     .retain(|m| m.id != stream.assistant_message_id);
+                if conv.active_leaf_id.as_ref() == Some(&stream.assistant_message_id) {
+                    conv.active_leaf_id = removed_parent
+                        .and_then(|pid| conv.deepest_leaf_under(&pid, None))
+                        .or_else(|| conv.messages.last().map(|m| m.id.clone()));
+                }
             }
         }
         if non_empty_message.is_none()
             && self.active_conversation_id.as_ref() == Some(&stream.conversation_id)
         {
-            self.active_entries
-                .retain(|e| e.message.id != stream.assistant_message_id);
+            self.rebuild_active_entries();
         }
         if let Some(message) = non_empty_message {
             self.dispatch(CoordinatorCommand::PersistMessage(message));

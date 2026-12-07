@@ -90,6 +90,26 @@ pub fn model_badge(model: &ModelDescriptor) -> String {
     }
 }
 
+pub fn format_model_attribution(model: &ModelDescriptor) -> String {
+    let base = model.display_name.trim();
+    let name = if base.is_empty() {
+        model.id.as_str()
+    } else {
+        base
+    };
+    if let Some(gguf) = &model.gguf {
+        let quant = gguf.quantization.trim();
+        if !quant.is_empty()
+            && !name
+                .to_ascii_lowercase()
+                .contains(&quant.to_ascii_lowercase())
+        {
+            return format!("{name} ({quant})");
+        }
+    }
+    name.to_owned()
+}
+
 impl AppState {
     pub fn active_model(&self) -> Option<&ModelDescriptor> {
         let id = self.active_model_id.as_deref()?;

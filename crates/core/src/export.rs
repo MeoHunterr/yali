@@ -59,7 +59,7 @@ pub fn export_conversation_markdown(conv: &Conversation) -> String {
         out.push('\n');
     }
 
-    for msg in &conv.messages {
+    for msg in conv.active_branch() {
         append_message_markdown(&mut out, msg);
     }
     out
@@ -73,6 +73,14 @@ fn append_message_markdown(out: &mut String, msg: &ChatMessage) {
     };
     out.push_str("\n---\n\n### ");
     out.push_str(heading);
+    if msg.role == Role::Assistant
+        && let Some(label) = msg.model_label.as_deref()
+        && !label.trim().is_empty()
+    {
+        out.push_str(" (");
+        out.push_str(label.trim());
+        out.push(')');
+    }
     out.push_str("\n\n");
 
     if !msg.images.is_empty() {

@@ -65,6 +65,7 @@ impl InferenceProvider for GatedProvider {
                     completion_tokens: 2,
                     tokens_per_second: 52.4,
                     elapsed_ms: 38,
+                    ttft_ms: None,
                 },
             })
             .await?;
@@ -105,6 +106,7 @@ async fn boot_gated_session() -> anyhow::Result<(AppState, CoordinatorHandle, Ar
         messages: Vec::new(),
         created_at_unix_ms: 1_700_000_000_000,
         updated_at_unix_ms: 1_700_000_000_000,
+        active_leaf_id: None,
     };
     StorageRepository::save_conversation(&repo, &seed_conv)?;
 

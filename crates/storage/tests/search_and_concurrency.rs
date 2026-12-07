@@ -22,6 +22,7 @@ fn build_conv(
             ..GenerationParams::default()
         },
         messages: Vec::new(),
+        active_leaf_id: None,
         created_at_unix_ms: 1_000,
         updated_at_unix_ms: updated_at,
     })
@@ -49,6 +50,8 @@ async fn search_queries_cover_fts_substrings_and_updates() -> Result<(), Box<dyn
         reasoning_content: Some("Compute KV cache bandwidth budget.".to_owned()),
         metrics: None,
         created_at_unix_ms: 1_100,
+        parent_id: None,
+        model_label: None,
     })
     .await?;
 
@@ -117,6 +120,8 @@ async fn concurrent_async_calls_serialize_cleanly_on_memory_db() -> Result<(), B
                     reasoning_content: None,
                     metrics: None,
                     created_at_unix_ms: 2_000 + i64::try_from(msg_idx).unwrap_or(0),
+                    parent_id: None,
+                    model_label: None,
                 };
                 cloned.append_message(&msg).await?;
             }
@@ -155,6 +160,8 @@ fn exercise_dyn_trait(storage: &dyn StorageRepository) -> Result<(), CoreError> 
         reasoning_content: None,
         metrics: None,
         created_at_unix_ms: 5_100,
+        parent_id: None,
+        model_label: None,
     })?;
 
     let loaded = storage

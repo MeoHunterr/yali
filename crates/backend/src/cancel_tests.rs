@@ -36,6 +36,8 @@ fn sample_cancel_request(kind: BackendKind, base_url: &str) -> Result<InferenceR
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: 1_700_000_000_000,
+            parent_id: None,
+            model_label: None,
         }],
         params: GenerationParams::default(),
         offload_plan: None,

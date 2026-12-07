@@ -43,6 +43,8 @@ pub struct UsageStats {
     pub completion_tokens: u32,
     pub tokens_per_second: f64,
     pub elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u64>,
 }
 
 impl From<UsageStats> for TokenMetrics {
@@ -52,6 +54,7 @@ impl From<UsageStats> for TokenMetrics {
             completion_tokens: stats.completion_tokens,
             tokens_per_second: stats.tokens_per_second,
             elapsed_ms: stats.elapsed_ms,
+            ttft_ms: stats.ttft_ms,
         }
     }
 }

@@ -42,6 +42,8 @@ fn sample_conversation() -> Result<Conversation, CoreError> {
         reasoning_content: None,
         metrics: None,
         created_at_unix_ms: 1_700_000_000_000,
+        parent_id: None,
+        model_label: None,
     };
     let assistant_msg = ChatMessage {
         id: MessageId::new("msg-002")?,
@@ -55,8 +57,11 @@ fn sample_conversation() -> Result<Conversation, CoreError> {
             completion_tokens: 12,
             tokens_per_second: 64.5,
             elapsed_ms: 186,
+            ttft_ms: None,
         }),
         created_at_unix_ms: 1_700_000_001_000,
+        parent_id: None,
+        model_label: None,
     };
     Ok(Conversation {
         id: conversation_id,
@@ -79,6 +84,7 @@ fn sample_conversation() -> Result<Conversation, CoreError> {
         messages: vec![user_msg, assistant_msg],
         created_at_unix_ms: 1_700_000_000_000,
         updated_at_unix_ms: 1_700_000_001_000,
+        active_leaf_id: None,
     })
 }
 
@@ -217,6 +223,7 @@ fn stream_events_roundtrip_json() -> Result<(), Box<dyn Error>> {
                 completion_tokens: 20,
                 tokens_per_second: 88.25,
                 elapsed_ms: 227,
+                ttft_ms: Some(42),
             },
         },
         StreamEvent::Completed {

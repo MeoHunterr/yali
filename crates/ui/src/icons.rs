@@ -35,6 +35,7 @@ pub enum Icon {
     Check,
     XClose,
     ChevronDown,
+    ChevronLeft,
     ChevronRight,
     ExternalSplit,
     Fork,
@@ -46,7 +47,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 37] = [
         Self::Chat,
         Self::Search,
         Self::Library,
@@ -75,6 +76,7 @@ impl Icon {
         Self::Check,
         Self::XClose,
         Self::ChevronDown,
+        Self::ChevronLeft,
         Self::ChevronRight,
         Self::ExternalSplit,
         Self::Fork,
@@ -97,7 +99,7 @@ impl Icon {
     }
 }
 
-const GEOMETRY: [&str; 36] = [
+const GEOMETRY: [&str; 37] = [
     r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
     r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>"#,
     r#"<path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/>"#,
@@ -126,6 +128,7 @@ const GEOMETRY: [&str; 36] = [
     r#"<path d="M20 6 9 17l-5-5"/>"#,
     r#"<path d="M18 6 6 18M6 6l12 12"/>"#,
     r#"<path d="m6 9 6 6 6-6"/>"#,
+    r#"<path d="m15 18-6-6 6-6"/>"#,
     r#"<path d="m9 18 6-6-6-6"/>"#,
     r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/>"#,
     r#"<circle cx="12" cy="18" r="2.5"/><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M18 8.5v1.5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8.5"/><path d="M12 12v3.5"/>"#,

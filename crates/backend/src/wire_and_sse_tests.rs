@@ -42,6 +42,8 @@ fn sample_request(
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: 1,
+            parent_id: None,
+            model_label: None,
         }],
         params: GenerationParams {
             temperature: 0.6,

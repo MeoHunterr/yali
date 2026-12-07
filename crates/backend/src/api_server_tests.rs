@@ -69,6 +69,8 @@ fn sample_stream_request(model_id: &str, url: String) -> Result<InferenceRequest
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: 1,
+            parent_id: None,
+            model_label: None,
         }],
         params: GenerationParams {
             thinking_enabled: true,
@@ -376,8 +378,7 @@ async fn local_api_server_reuses_warm_q8_0_engine_without_restart() -> TestResul
     let srv = LocalApiServer::start(
         ApiServerConfig {
             port: 0,
-            enable_cors: false,
-            api_key: None,
+            ..ApiServerConfig::default()
         },
         storage,
         Arc::clone(&llama),

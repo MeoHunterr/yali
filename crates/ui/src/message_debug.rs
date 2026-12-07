@@ -60,6 +60,14 @@ fn fmt_non_secret_command(cmd: &CoordinatorCommand, f: &mut fmt::Formatter<'_>) 
         CoordinatorCommand::SyncConversation(c) => {
             f.debug_tuple("SyncConversation").field(&c.id).finish()
         }
+        CoordinatorCommand::SetActiveLeaf {
+            conversation_id,
+            active_leaf_id,
+        } => f
+            .debug_struct("SetActiveLeaf")
+            .field("conversation_id", conversation_id)
+            .field("active_leaf_id", active_leaf_id)
+            .finish(),
         CoordinatorCommand::PersistMessage(m) => {
             f.debug_tuple("PersistMessage").field(&m.id).finish()
         }

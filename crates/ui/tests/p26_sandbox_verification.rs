@@ -175,10 +175,12 @@ async fn verify_live_llama_answer(prompt_with_rag: &str) -> anyhow::Result<()> {
         messages: vec![ChatMessage {
             id: MessageId::new("m-rag-1")?,
             conversation_id: conv_id,
+            parent_id: None,
             role: Role::User,
             content: prompt_with_rag.to_owned(),
             images: Vec::new(),
             reasoning_content: None,
+            model_label: None,
             metrics: None,
             created_at_unix_ms: 1,
         }],

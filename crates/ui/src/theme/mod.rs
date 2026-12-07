@@ -1,12 +1,14 @@
 mod buttons;
 mod controls;
+mod markdown;
 mod palette;
 
 pub use buttons::*;
 pub use controls::*;
+pub use markdown::*;
 pub use palette::{DARK, LIGHT, Palette, mode, p, palette_for, set_mode};
 
-use iced::widget::{container, markdown, rule};
+use iced::widget::{container, rule};
 use iced::{Background, Color, Font, Padding, Shadow, Theme, Vector, border, color, font};
 use yali_core::ThemeMode;
 
@@ -64,23 +66,6 @@ pub fn app_theme(mode: ThemeMode) -> Theme {
             danger: DANGER,
         },
     )
-}
-
-pub fn markdown_settings() -> markdown::Settings {
-    let pal = p();
-    let style = markdown::Style {
-        font: Font::default(),
-        inline_code_highlight: markdown::Highlight {
-            background: pal.recessed.into(),
-            border: border::rounded(4.0),
-        },
-        inline_code_padding: pad(1.0, 4.0, 1.0, 4.0),
-        inline_code_color: pal.accent_pressed,
-        inline_code_font: Font::MONOSPACE,
-        code_block_font: Font::MONOSPACE,
-        link_color: pal.accent_hover,
-    };
-    markdown::Settings::with_text_size(14.5, style)
 }
 
 pub fn hairline(_theme: &Theme) -> rule::Style {
@@ -176,20 +161,6 @@ pub fn user_bubble(_theme: &Theme) -> container::Style {
     container::Style {
         border: border::rounded(RADIUS_CARD).width(1.0).color(p().border),
         ..fill(p().surface)
-    }
-}
-
-pub fn code_shell(_theme: &Theme) -> container::Style {
-    container::Style {
-        border: border::rounded(RADIUS).width(1.0).color(p().border),
-        ..fill(p().recessed)
-    }
-}
-
-pub fn code_header(_theme: &Theme) -> container::Style {
-    container::Style {
-        text_color: Some(p().text_muted),
-        ..container::Style::default()
     }
 }
 

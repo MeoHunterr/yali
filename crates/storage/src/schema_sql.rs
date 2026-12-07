@@ -271,3 +271,13 @@ pub(crate) const MIGRATION_V6_SQL: &str = "
 ALTER TABLE conversations ADD COLUMN flash_attention INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE conversations ADD COLUMN kv_cache_quant TEXT NOT NULL DEFAULT 'f16';
 ";
+
+pub(crate) const MIGRATION_V7_SQL: &str = "
+ALTER TABLE conversations ADD COLUMN active_leaf_id TEXT;
+ALTER TABLE messages ADD COLUMN parent_id TEXT;
+ALTER TABLE messages ADD COLUMN model_label TEXT;
+ALTER TABLE messages ADD COLUMN ttft_ms INTEGER;
+
+CREATE INDEX idx_messages_conversation_parent
+    ON messages(conversation_id, parent_id, created_at ASC);
+";

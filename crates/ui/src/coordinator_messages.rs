@@ -30,6 +30,10 @@ pub enum CoordinatorCommand {
     Core(AppCommand),
     SaveConversation(Conversation),
     SyncConversation(Conversation),
+    SetActiveLeaf {
+        conversation_id: ConversationId,
+        active_leaf_id: Option<MessageId>,
+    },
     PersistMessage(ChatMessage),
     SearchConversations {
         query: String,

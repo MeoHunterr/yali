@@ -1,6 +1,6 @@
 use iced::widget::{Space, column, container, markdown, mouse_area, row, space, text};
 use iced::{Center, Element, Fill, Font, Length};
-use yali_core::Role;
+use yali_core::{Role, SiblingNav};
 
 use crate::icons::{Icon, icon};
 use crate::message::UiMessage;
@@ -10,9 +10,10 @@ use crate::views::chat::card_parts::{
     render_inline_user_editor, render_reasoning_block, render_streaming_code_tail,
 };
 use crate::views::chat::markdown_view::StudioMarkdownViewer;
-use crate::views::widgets::{action_icon_button, icon_tag, wrapped};
+use crate::views::widgets::{action_icon_button, icon_tag, single_line, wrapped};
 
 const ACTION_ROW_HEIGHT: f32 = 24.0;
+const PROSE_LINE_HEIGHT: text::LineHeight = text::LineHeight::Relative(1.48);
 
 pub(crate) fn render_entry<'a>(
     state: &'a AppState,
@@ -38,17 +39,17 @@ pub(crate) fn render_entry<'a>(
 fn with_hover_actions<'a>(
     message_id: yali_core::MessageId,
     content: Element<'a, UiMessage>,
-    actions: Option<Element<'a, UiMessage>>,
+    bar: Option<Element<'a, UiMessage>>,
     align_end: bool,
 ) -> Element<'a, UiMessage> {
-    let slot: Element<'a, UiMessage> = match actions {
-        Some(bar) if align_end => container(bar)
+    let slot: Element<'a, UiMessage> = match bar {
+        Some(el) if align_end => container(el)
             .width(Fill)
             .height(Length::Fixed(ACTION_ROW_HEIGHT))
             .align_right(Fill)
             .align_y(Center)
             .into(),
-        Some(bar) => container(bar)
+        Some(el) => container(el)
             .width(Fill)
             .height(Length::Fixed(ACTION_ROW_HEIGHT))
             .align_left(Fill)
@@ -64,6 +65,35 @@ fn with_hover_actions<'a>(
         .on_enter(UiMessage::HoverMessage(message_id.clone()))
         .on_exit(UiMessage::UnhoverMessage(message_id))
         .into()
+}
+
+fn sibling_switcher<'a>(nav: &'a SiblingNav, busy: bool) -> Element<'a, UiMessage> {
+    let counter = format!("{} / {}", nav.index + 1, nav.total);
+    row![
+        action_icon_button(
+            Icon::ChevronLeft,
+            "Previous version",
+            (!busy)
+                .then(|| nav.prev_id.clone())
+                .flatten()
+                .map(UiMessage::SwitchBranch),
+        ),
+        single_line(counter)
+            .size(11)
+            .font(Font::MONOSPACE)
+            .color(theme::p().text_secondary),
+        action_icon_button(
+            Icon::ChevronRight,
+            "Next version",
+            (!busy)
+                .then(|| nav.next_id.clone())
+                .flatten()
+                .map(UiMessage::SwitchBranch),
+        ),
+    ]
+    .spacing(2)
+    .align_y(Center)
+    .into()
 }
 
 fn copy_action<'a>(state: &AppState, entry: &'a MessageEntry) -> Element<'a, UiMessage> {
@@ -103,6 +133,7 @@ fn render_user_message<'a>(
     body = body.push(
         text(&entry.message.content)
             .size(14.5)
+            .line_height(PROSE_LINE_HEIGHT)
             .wrapping(text::Wrapping::WordOrGlyph)
             .color(theme::p().text),
     );
@@ -114,8 +145,30 @@ fn render_user_message<'a>(
             .style(theme::user_bubble),
     ];
 
-    let actions = show_actions.then(|| user_actions(state, entry));
-    with_hover_actions(entry.message.id.clone(), bubble.into(), actions, true)
+    let bar = compose_action_bar(
+        entry.sibling_nav.as_ref(),
+        state.is_streaming(),
+        show_actions.then(|| user_actions(state, entry)),
+    );
+    with_hover_actions(entry.message.id.clone(), bubble.into(), bar, true)
+}
+
+fn compose_action_bar<'a>(
+    sibling_nav: Option<&'a SiblingNav>,
+    busy: bool,
+    actions: Option<Element<'a, UiMessage>>,
+) -> Option<Element<'a, UiMessage>> {
+    match (sibling_nav, actions) {
+        (None, None) => None,
+        (Some(nav), None) => Some(sibling_switcher(nav, busy)),
+        (None, Some(acts)) => Some(acts),
+        (Some(nav), Some(acts)) => Some(
+            row![sibling_switcher(nav, busy), acts]
+                .spacing(6)
+                .align_y(Center)
+                .into(),
+        ),
+    }
 }
 
 fn user_actions<'a>(state: &AppState, entry: &'a MessageEntry) -> Element<'a, UiMessage> {
@@ -124,12 +177,12 @@ fn user_actions<'a>(state: &AppState, entry: &'a MessageEntry) -> Element<'a, Ui
         copy_action(state, entry),
         action_icon_button(
             Icon::Pencil,
-            "Edit & regenerate",
+            "Edit & branch",
             (!busy).then(|| UiMessage::BeginEditMessage(entry.message.id.clone())),
         ),
         action_icon_button(
             Icon::Fork,
-            "Fork from here",
+            "Clone active branch to new conversation",
             (!busy).then(|| UiMessage::ForkConversationHere(entry.message.id.clone())),
         ),
     ]
@@ -150,8 +203,16 @@ fn render_assistant_message<'a>(
     let is_live = live_stream.is_some();
     let header = assistant_header(entry, live_stream);
     let items = build_assistant_body(state, entry, live_stream, header, md_settings);
-    let actions = (!is_live && show_actions).then(|| assistant_actions(state, entry));
-    with_hover_actions(entry.message.id.clone(), items, actions, false)
+    let bar = if is_live {
+        None
+    } else {
+        compose_action_bar(
+            entry.sibling_nav.as_ref(),
+            state.is_streaming(),
+            show_actions.then(|| assistant_actions(state, entry)),
+        )
+    };
+    with_hover_actions(entry.message.id.clone(), items, bar, false)
 }
 
 fn build_assistant_body<'a>(
@@ -198,7 +259,12 @@ fn build_assistant_body<'a>(
             &viewer,
         ));
     } else if !live_text.is_empty() && pending_tail.is_none() {
-        items = items.push(wrapped(live_text).size(14.5).color(theme::p().text));
+        items = items.push(
+            wrapped(live_text)
+                .size(14.5)
+                .line_height(PROSE_LINE_HEIGHT)
+                .color(theme::p().text),
+        );
     }
     if let Some(tail) = pending_tail {
         items = items.push(render_streaming_code_tail(tail));
@@ -206,34 +272,63 @@ fn build_assistant_body<'a>(
     items.into()
 }
 
-fn assistant_header<'a>(
-    entry: &'a MessageEntry,
-    live_stream: Option<&'a ActiveStream>,
-) -> Element<'a, UiMessage> {
-    let metrics = match live_stream {
-        Some(s) if s.delta_chunks > 0 => Some((
-            format!("{:.1} tok/s · {} tok", s.live_tps, s.delta_chunks),
-            theme::p().accent,
-        )),
-        Some(s) => Some((format!("{:.1} tok/s", s.live_tps), theme::p().accent)),
+fn format_metrics_summary(
+    entry: &MessageEntry,
+    live_stream: Option<&ActiveStream>,
+) -> Option<(String, iced::Color)> {
+    match live_stream {
+        Some(s) => {
+            let ttft = s
+                .live_ttft_ms()
+                .map_or_else(String::new, |ms| format!("TTFT {ms}ms · "));
+            let tail = if s.delta_chunks > 0 {
+                format!("{ttft}{:.1} tok/s · {} tok", s.live_tps, s.delta_chunks)
+            } else {
+                format!("{ttft}{:.1} tok/s", s.live_tps)
+            };
+            Some((tail, theme::p().accent))
+        }
         None => entry.message.metrics.as_ref().map(|m| {
+            let ttft = m
+                .ttft_ms
+                .map_or_else(String::new, |ms| format!("TTFT {ms}ms · "));
             (
                 format!(
-                    "{:.1} tok/s · {} tok",
+                    "{ttft}{:.1} tok/s · {} tok",
                     m.tokens_per_second, m.completion_tokens
                 ),
                 theme::p().text_muted,
             )
         }),
-    };
+    }
+}
+
+fn assistant_header<'a>(
+    entry: &'a MessageEntry,
+    live_stream: Option<&'a ActiveStream>,
+) -> Element<'a, UiMessage> {
+    let speaker = entry
+        .message
+        .model_label
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("Assistant");
     let mut header = row![
         icon(Icon::Sparkles, 13.0, theme::p().accent),
-        text("Assistant").size(12).color(theme::p().text_secondary),
+        single_line(speaker)
+            .size(12)
+            .font(theme::SEMIBOLD)
+            .color(theme::p().text_secondary),
     ]
     .spacing(6)
     .align_y(Center);
-    if let Some((label, tint)) = metrics {
-        header = header.push(text(label).size(11).font(Font::MONOSPACE).color(tint));
+    if let Some((label, tint)) = format_metrics_summary(entry, live_stream) {
+        header = header.push(
+            single_line(format!("· {label}"))
+                .size(11)
+                .font(Font::MONOSPACE)
+                .color(tint),
+        );
     }
     header.into()
 }
@@ -244,7 +339,7 @@ fn assistant_actions<'a>(state: &AppState, entry: &'a MessageEntry) -> Element<'
         copy_action(state, entry),
         action_icon_button(
             Icon::Refresh,
-            "Regenerate",
+            "Regenerate (new branch)",
             (!busy).then(|| UiMessage::RegenerateResponse(entry.message.id.clone())),
         ),
         action_icon_button(
@@ -254,7 +349,7 @@ fn assistant_actions<'a>(state: &AppState, entry: &'a MessageEntry) -> Element<'
         ),
         action_icon_button(
             Icon::Fork,
-            "Fork from here",
+            "Clone active branch to new conversation",
             (!busy).then(|| UiMessage::ForkConversationHere(entry.message.id.clone())),
         ),
     ]

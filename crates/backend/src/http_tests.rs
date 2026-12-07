@@ -41,6 +41,8 @@ fn build_request(
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: 1_700_000_000_000,
+            parent_id: None,
+            model_label: None,
         }],
         params: GenerationParams {
             system_prompt: Some("Reply tersely.".to_owned()),

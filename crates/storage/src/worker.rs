@@ -16,6 +16,11 @@ pub(crate) enum WorkerCommand {
         conversation: Conversation,
         reply: oneshot::Sender<StorageResult<()>>,
     },
+    SetActiveLeaf {
+        conversation_id: ConversationId,
+        active_leaf_id: Option<MessageId>,
+        reply: oneshot::Sender<StorageResult<()>>,
+    },
     LoadConversation {
         id: ConversationId,
         reply: oneshot::Sender<StorageResult<Option<Conversation>>>,
@@ -207,6 +212,13 @@ fn handle_branch_command(db: &mut Database, cmd: WorkerCommand) {
             reply,
         } => {
             let _ = reply.send(db.sync_conversation_messages(&conversation));
+        }
+        WorkerCommand::SetActiveLeaf {
+            conversation_id,
+            active_leaf_id,
+            reply,
+        } => {
+            let _ = reply.send(db.set_active_leaf(&conversation_id, active_leaf_id.as_ref()));
         }
         WorkerCommand::TruncateMessagesFrom {
             conversation_id,

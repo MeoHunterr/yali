@@ -62,6 +62,7 @@ Read before any edit. Mirror verbatim to `.agent/rules/anti-regression.md`. Budg
 - **[STORAGE-NO-SILENT-FALLBACK]:** NEVER silently fall back from `SqliteRepository::connect` to `open_in_memory()` -> ALWAYS `tracing::error!`, set `BootstrapSnapshot::storage_warning`, and show error Toast + persistent memory-only banner.
 - **[SEARCH-VN-UNICODE] Shadow Cols:** NEVER rely on ASCII `LOWER()` for Vietnamese/Unicode -> ALWAYS normalize shadow cols (`title_search`/`system_prompt_search`/`content_search`/`reasoning_search`) + queries (Unicode lower, strip combining marks, `đ->d`), FTS5 `unicode61 remove_diacritics 2`.
 - **[SEARCH-VN-UNICODE] Query Safety:** NEVER interpolate raw queries into FTS5 `MATCH` or omit `UNINDEXED` cols in `bm25()` -> ALWAYS quote alphanumeric `"{tok}"*`, pass `0.0` weight for `UNINDEXED` cols, and fall back to parameterized `INSTR`.
+- **[TREE-BRANCHING]:** NEVER delete/truncate messages on Regenerate/Edit or render raw `messages` -> ALWAYS append siblings under `parent_id`, update `active_leaf_id`, render/export `active_branch()`, and backfill linear parents transactionally.
 
 ## [DOWNLOAD-STATE] Queue, ETag/416, & Hub Sync
 - **Restart & Duplicates:** NEVER leave `Queued` unspawned on restart or allow duplicate `(repo_id, quant/filename)` -> ALWAYS set `Queued|Downloading|Verifying` to `Paused` in `restore_persisted`, reject duplicates in `HubState` + `DownloadManager::enqueue`.

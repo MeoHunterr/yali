@@ -97,6 +97,8 @@ pub struct TokenMetrics {
     pub completion_tokens: u32,
     pub tokens_per_second: f64,
     pub elapsed_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ttft_ms: Option<u64>,
 }
 
 impl TokenMetrics {
@@ -109,11 +111,15 @@ impl TokenMetrics {
 pub struct ChatMessage {
     pub id: MessageId,
     pub conversation_id: ConversationId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<MessageId>,
     pub role: Role,
     pub content: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub images: Vec<ImageAttachment>,
     pub reasoning_content: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_label: Option<String>,
     pub metrics: Option<TokenMetrics>,
     pub created_at_unix_ms: i64,
 }
@@ -266,6 +272,8 @@ pub struct Conversation {
     pub model_id: Option<String>,
     pub params: GenerationParams,
     pub messages: Vec<ChatMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_leaf_id: Option<MessageId>,
     pub created_at_unix_ms: i64,
     pub updated_at_unix_ms: i64,
 }
@@ -291,73 +299,12 @@ impl Conversation {
                     "message conversation_id does not match parent conversation".to_owned(),
                 ));
             }
+            if message.parent_id.as_ref() == Some(&message.id) {
+                return Err(CoreError::Validation(
+                    "message parent_id must not reference itself".to_owned(),
+                ));
+            }
         }
         Ok(())
-    }
-
-    /// Clones conversation history up to and including `up_to_message_id` into a new conversation.
-    pub fn fork_up_to(
-        &self,
-        up_to_message_id: &MessageId,
-        new_id: ConversationId,
-        new_title: Option<String>,
-        now_unix_ms: i64,
-    ) -> Result<Self, CoreError> {
-        let pos = self
-            .messages
-            .iter()
-            .position(|m| &m.id == up_to_message_id)
-            .ok_or_else(|| CoreError::NotFound {
-                entity: "message".to_owned(),
-                id: up_to_message_id.to_string(),
-            })?;
-        let mut messages = Vec::with_capacity(pos + 1);
-        for (idx, src) in self.messages[..=pos].iter().enumerate() {
-            let mut cloned = src.clone();
-            cloned.id = MessageId::new(format!("{new_id}-m-{}", idx + 1))?;
-            cloned.conversation_id = new_id.clone();
-            messages.push(cloned);
-        }
-        let title = new_title
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| {
-                let base = if self.title.trim().is_empty() {
-                    "Untitled"
-                } else {
-                    self.title.trim()
-                };
-                format!("{base} (Fork)")
-            });
-        let forked = Self {
-            id: new_id,
-            title,
-            model_id: self.model_id.clone(),
-            params: self.params.clone(),
-            messages,
-            created_at_unix_ms: now_unix_ms,
-            updated_at_unix_ms: now_unix_ms,
-        };
-        forked.validate()?;
-        Ok(forked)
-    }
-
-    /// Truncates messages starting at `from_message_id` (inclusive) or strictly after it.
-    pub fn truncate_from(
-        &mut self,
-        from_message_id: &MessageId,
-        inclusive: bool,
-    ) -> Result<usize, CoreError> {
-        let pos = self
-            .messages
-            .iter()
-            .position(|m| &m.id == from_message_id)
-            .ok_or_else(|| CoreError::NotFound {
-                entity: "message".to_owned(),
-                id: from_message_id.to_string(),
-            })?;
-        let keep_len = if inclusive { pos } else { pos + 1 };
-        let removed = self.messages.len().saturating_sub(keep_len);
-        self.messages.truncate(keep_len);
-        Ok(removed)
     }
 }

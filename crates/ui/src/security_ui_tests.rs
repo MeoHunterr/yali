@@ -225,6 +225,7 @@ fn startup_ctx_size_matches_default_or_conversation_clamped_to_gguf() -> TestRes
             ..GenerationParams::default()
         },
         messages: Vec::new(),
+        active_leaf_id: None,
         created_at_unix_ms: 1,
         updated_at_unix_ms: 1,
     };

@@ -20,6 +20,20 @@ impl SqliteRepository {
         .await
     }
 
+    pub async fn set_active_leaf(
+        &self,
+        conversation_id: &ConversationId,
+        active_leaf_id: Option<MessageId>,
+    ) -> StorageResult<()> {
+        let conversation_id = conversation_id.clone();
+        self.send_async(|reply| WorkerCommand::SetActiveLeaf {
+            conversation_id,
+            active_leaf_id,
+            reply,
+        })
+        .await
+    }
+
     pub async fn truncate_messages_from(
         &self,
         conversation_id: &ConversationId,

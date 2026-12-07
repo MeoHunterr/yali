@@ -207,11 +207,16 @@ impl StreamTimingTracker {
             f64::from(completion_tokens) / window_secs
         };
 
+        let ttft_ms = self.first_token_at.map(|ft| {
+            u64::try_from(ft.saturating_duration_since(self.started_at).as_millis())
+                .unwrap_or(u64::MAX)
+        });
         UsageStats {
             prompt_tokens,
             completion_tokens,
             tokens_per_second: if raw_tps.is_finite() { raw_tps } else { 0.0 },
             elapsed_ms,
+            ttft_ms,
         }
     }
 }

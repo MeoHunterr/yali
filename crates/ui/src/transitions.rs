@@ -5,6 +5,7 @@ use yali_core::{
     TextAttachment, attachments_exceed_inline_budget, format_prompt_with_documents,
 };
 
+use crate::layout_state::format_model_attribution;
 use crate::message::{ActiveView, CoordinatorCommand};
 use crate::state::{ActiveStream, AppState, MessageEntry, now_unix_ms};
 use crate::title_summary::{is_default_chat_title, summarize_title};
@@ -23,6 +24,7 @@ impl AppState {
             model_id: self.active_model_id.clone(),
             params: params.clone(),
             messages: Vec::new(),
+            active_leaf_id: None,
             created_at_unix_ms: now,
             updated_at_unix_ms: now,
         };
@@ -98,11 +100,11 @@ impl AppState {
             .filter(|s| &s.conversation_id == active_id)
             .map(|s| (&s.assistant_message_id, s.reasoning_expanded));
         self.active_entries = conv
-            .messages
-            .iter()
-            .cloned()
+            .active_branch()
+            .into_iter()
             .map(|msg| {
-                let mut entry = MessageEntry::from_message(msg);
+                let nav = conv.sibling_nav(&msg.id);
+                let mut entry = MessageEntry::from_message(msg.clone()).with_sibling_nav(nav);
                 if let Some((live_id, expanded)) = live_asst
                     && &entry.message.id == live_id
                 {
@@ -129,7 +131,7 @@ impl AppState {
         };
         let Some((conv_for_storage, params, messages)) = self.append_turn_messages(
             &conv_id,
-            &sub.model.id,
+            &sub.model,
             &sub.initial_content,
             &sub.title_seed,
             sub.images,
@@ -273,7 +275,7 @@ impl AppState {
     fn append_turn_messages(
         &mut self,
         conv_id: &ConversationId,
-        model_id: &str,
+        model: &ModelDescriptor,
         prompt: &str,
         title_seed: &str,
         images: Vec<ImageAttachment>,
@@ -283,46 +285,48 @@ impl AppState {
     ) -> Option<(Conversation, GenerationParams, Vec<ChatMessage>)> {
         let idx = self.conversations.iter().position(|c| &c.id == conv_id)?;
         let mut conv = self.conversations.remove(idx);
+        conv.normalize_linear_parents();
         if conv.messages.is_empty() && is_default_chat_title(&conv.title) {
             conv.title = summarize_title(title_seed);
         }
-        conv.model_id = Some(model_id.to_owned());
+        conv.model_id = Some(model.id.clone());
         conv.updated_at_unix_ms = now.max(conv.created_at_unix_ms);
-
-        let user_msg = ChatMessage {
-            id: user_id,
+        conv.messages.push(ChatMessage {
+            id: user_id.clone(),
             conversation_id: conv_id.clone(),
+            parent_id: conv.active_leaf().cloned(),
             role: Role::User,
             content: prompt.to_owned(),
             images,
             reasoning_content: None,
+            model_label: None,
             metrics: None,
             created_at_unix_ms: conv.updated_at_unix_ms,
-        };
-        conv.messages.push(user_msg.clone());
+        });
+        conv.active_leaf_id = Some(user_id.clone());
         let conv_for_storage = conv.clone();
-        let history = conv.messages.clone();
+        let history = conv
+            .path_to_message(&user_id)
+            .unwrap_or_default()
+            .into_iter()
+            .cloned()
+            .collect();
         let params = conv.params.clone();
-
-        let asst_msg = ChatMessage {
-            id: asst_id,
+        conv.messages.push(ChatMessage {
+            id: asst_id.clone(),
             conversation_id: conv_id.clone(),
+            parent_id: Some(user_id),
             role: Role::Assistant,
             content: String::new(),
             images: Vec::new(),
             reasoning_content: None,
+            model_label: Some(format_model_attribution(model)),
             metrics: None,
             created_at_unix_ms: conv.updated_at_unix_ms.saturating_add(1),
-        };
-        conv.messages.push(asst_msg.clone());
+        });
+        conv.active_leaf_id = Some(asst_id);
         self.conversations.insert(0, conv);
-
-        if self.active_conversation_id.as_ref() == Some(conv_id) {
-            self.active_entries
-                .push(MessageEntry::from_message(user_msg));
-            self.active_entries
-                .push(MessageEntry::from_message(asst_msg));
-        }
+        self.rebuild_active_entries();
         Some((conv_for_storage, params, history))
     }
 

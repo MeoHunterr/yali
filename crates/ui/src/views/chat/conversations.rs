@@ -106,7 +106,7 @@ fn conversation_row(
                 .width(Fill)
                 .clip(true),
             container(
-                text(conv.messages.len().to_string())
+                text(conv.active_branch().len().to_string())
                     .size(10.5)
                     .color(pal.text_muted),
             )

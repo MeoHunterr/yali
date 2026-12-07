@@ -18,11 +18,34 @@ pub(crate) fn validate_message_metrics(message: &ChatMessage) -> Result<(), Core
     Ok(())
 }
 
+const UPSERT_MESSAGE_SQL: &str = "
+INSERT INTO messages (
+    id, conversation_id, parent_id, role, content, attachments_json, reasoning_content,
+    model_label, tokens_per_sec, prompt_tokens, completion_tokens, elapsed_ms, ttft_ms,
+    created_at, content_search, reasoning_search
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+ON CONFLICT(id) DO UPDATE SET
+    parent_id = excluded.parent_id,
+    role = excluded.role,
+    content = excluded.content,
+    attachments_json = excluded.attachments_json,
+    reasoning_content = excluded.reasoning_content,
+    model_label = excluded.model_label,
+    tokens_per_sec = excluded.tokens_per_sec,
+    prompt_tokens = excluded.prompt_tokens,
+    completion_tokens = excluded.completion_tokens,
+    elapsed_ms = excluded.elapsed_ms,
+    ttft_ms = excluded.ttft_ms,
+    created_at = excluded.created_at,
+    content_search = excluded.content_search,
+    reasoning_search = excluded.reasoning_search
+WHERE messages.conversation_id = excluded.conversation_id";
+
 pub(crate) fn upsert_message_row(
     conn: &Connection,
     message: &ChatMessage,
 ) -> Result<(), StorageError> {
-    let (tps, prompt, completion, elapsed) = unpack_metrics(message.metrics.as_ref());
+    let (tps, prompt, completion, elapsed, ttft) = unpack_metrics(message.metrics.as_ref());
     let attachments_json = (!message.images.is_empty())
         .then(|| serde_json::to_string(&message.images))
         .transpose()?;
@@ -32,35 +55,21 @@ pub(crate) fn upsert_message_row(
         .as_deref()
         .map_or_else(String::new, normalize_search_text);
     let updated = conn.execute(
-        "INSERT INTO messages (
-            id, conversation_id, role, content, attachments_json, reasoning_content,
-            tokens_per_sec, prompt_tokens, completion_tokens, elapsed_ms, created_at,
-            content_search, reasoning_search
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-         ON CONFLICT(id) DO UPDATE SET
-            role = excluded.role,
-            content = excluded.content,
-            attachments_json = excluded.attachments_json,
-            reasoning_content = excluded.reasoning_content,
-            tokens_per_sec = excluded.tokens_per_sec,
-            prompt_tokens = excluded.prompt_tokens,
-            completion_tokens = excluded.completion_tokens,
-            elapsed_ms = excluded.elapsed_ms,
-            created_at = excluded.created_at,
-            content_search = excluded.content_search,
-            reasoning_search = excluded.reasoning_search
-         WHERE messages.conversation_id = excluded.conversation_id",
+        UPSERT_MESSAGE_SQL,
         params![
             message.id.as_str(),
             message.conversation_id.as_str(),
+            message.parent_id.as_ref().map(MessageId::as_str),
             message.role.to_string(),
             message.content,
             attachments_json,
             message.reasoning_content,
+            message.model_label,
             tps,
             prompt,
             completion,
             elapsed,
+            ttft,
             message.created_at_unix_ms,
             content_search,
             reasoning_search,
@@ -68,24 +77,31 @@ pub(crate) fn upsert_message_row(
     )?;
     if updated == 0 {
         return Err(CoreError::Validation(
-            "message id already belongs to a different conversation".to_owned(),
+            "message id already belongs to a different conversation".into(),
         )
         .into());
     }
     Ok(())
 }
 
-fn unpack_metrics(
-    metrics: Option<&TokenMetrics>,
-) -> (Option<f64>, Option<i64>, Option<i64>, Option<i64>) {
+type UnpackedMetrics = (
+    Option<f64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
+
+fn unpack_metrics(metrics: Option<&TokenMetrics>) -> UnpackedMetrics {
     match metrics {
         Some(m) => (
             Some(m.tokens_per_second),
             Some(i64::from(m.prompt_tokens)),
             Some(i64::from(m.completion_tokens)),
             Some(i64::from_ne_bytes(m.elapsed_ms.to_ne_bytes())),
+            m.ttft_ms.map(|v| i64::from_ne_bytes(v.to_ne_bytes())),
         ),
-        None => (None, None, None, None),
+        None => (None, None, None, None, None),
     }
 }
 
@@ -104,6 +120,11 @@ pub(crate) fn map_conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversati
     let kv_quant_raw: String = row.get(14)?;
     let kv_cache_quant =
         KvCacheQuant::from_db_str(&kv_quant_raw).ok_or_else(|| invalid_col("kv_cache_quant"))?;
+    let active_leaf_id = row
+        .get::<_, Option<String>>(15)?
+        .map(MessageId::new)
+        .transpose()
+        .map_err(to_from_sql_err)?;
 
     let conv = Conversation {
         id,
@@ -124,8 +145,9 @@ pub(crate) fn map_conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversati
             kv_cache_quant,
         },
         messages: Vec::new(),
-        created_at_unix_ms: row.get(15)?,
-        updated_at_unix_ms: row.get(16)?,
+        active_leaf_id,
+        created_at_unix_ms: row.get(16)?,
+        updated_at_unix_ms: row.get(17)?,
     };
     conv.validate().map_err(to_from_sql_err)?;
     Ok(conv)
@@ -134,7 +156,12 @@ pub(crate) fn map_conversation_row(row: &Row<'_>) -> rusqlite::Result<Conversati
 pub(crate) fn map_message_row(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
     let id = MessageId::new(row.get::<_, String>(0)?).map_err(to_from_sql_err)?;
     let conversation_id = ConversationId::new(row.get::<_, String>(1)?).map_err(to_from_sql_err)?;
-    let role_str: String = row.get(2)?;
+    let parent_id = row
+        .get::<_, Option<String>>(2)?
+        .map(MessageId::new)
+        .transpose()
+        .map_err(to_from_sql_err)?;
+    let role_str: String = row.get(3)?;
     let role = match role_str.as_str() {
         "system" => Role::System,
         "user" => Role::User,
@@ -142,7 +169,7 @@ pub(crate) fn map_message_row(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
         _ => return Err(invalid_col("role")),
     };
 
-    let attachments_raw: Option<String> = row.get(4)?;
+    let attachments_raw: Option<String> = row.get(5)?;
     let images: Vec<ImageAttachment> = match attachments_raw {
         Some(raw) if !raw.trim().is_empty() => {
             serde_json::from_str(&raw).map_err(to_from_sql_err)?
@@ -150,16 +177,18 @@ pub(crate) fn map_message_row(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
         _ => Vec::new(),
     };
 
-    let tps: Option<f64> = row.get(6)?;
-    let prompt: Option<i64> = row.get(7)?;
-    let completion: Option<i64> = row.get(8)?;
-    let elapsed: Option<i64> = row.get(9)?;
+    let tps: Option<f64> = row.get(8)?;
+    let prompt: Option<i64> = row.get(9)?;
+    let completion: Option<i64> = row.get(10)?;
+    let elapsed: Option<i64> = row.get(11)?;
+    let ttft: Option<i64> = row.get(12)?;
     let metrics = match (tps, prompt, completion) {
         (Some(tokens_per_second), Some(p), Some(c)) => Some(TokenMetrics {
             prompt_tokens: u32::try_from(p).map_err(|_| invalid_col("prompt_tokens"))?,
             completion_tokens: u32::try_from(c).map_err(|_| invalid_col("completion_tokens"))?,
             tokens_per_second,
             elapsed_ms: elapsed.map_or(0, |e| u64::from_ne_bytes(e.to_ne_bytes())),
+            ttft_ms: ttft.map(|v| u64::from_ne_bytes(v.to_ne_bytes())),
         }),
         _ => None,
     };
@@ -167,12 +196,14 @@ pub(crate) fn map_message_row(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
     let msg = ChatMessage {
         id,
         conversation_id,
+        parent_id,
         role,
-        content: row.get(3)?,
+        content: row.get(4)?,
         images,
-        reasoning_content: row.get(5)?,
+        reasoning_content: row.get(6)?,
+        model_label: row.get(7)?,
         metrics,
-        created_at_unix_ms: row.get(10)?,
+        created_at_unix_ms: row.get(13)?,
     };
     msg.validate().map_err(to_from_sql_err)?;
     validate_message_metrics(&msg).map_err(to_from_sql_err)?;

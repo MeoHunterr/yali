@@ -161,6 +161,7 @@ fn streams_tokens_and_markdown_incrementally() -> anyhow::Result<()> {
             completion_tokens: 24,
             tokens_per_second: 64.5,
             elapsed_ms: 372,
+            ttft_ms: None,
         },
     }));
     let _ = state.update(UiMessage::Stream(StreamEvent::Completed {

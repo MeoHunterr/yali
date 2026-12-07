@@ -171,6 +171,7 @@ async fn forward_sse_items(
                     completion_tokens: u.completion_tokens,
                     tokens_per_second: 128.5,
                     elapsed_ms: 62,
+                    ttft_ms: None,
                 };
                 sink.send(StreamEvent::UsageStats { request_id, stats })
                     .await?;
@@ -203,6 +204,7 @@ fn seed_memory_repo(repo: &dyn StorageRepository) -> anyhow::Result<(Conversatio
         messages: Vec::new(),
         created_at_unix_ms: 1_700_000_000_000,
         updated_at_unix_ms: 1_700_000_000_000,
+        active_leaf_id: None,
     })?;
     Ok((conv_id, model_id))
 }

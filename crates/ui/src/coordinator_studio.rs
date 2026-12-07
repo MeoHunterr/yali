@@ -30,6 +30,14 @@ impl CoordinatorWorker {
                 .sync_conversation_messages(&conv)
                 .await
                 .map_err(|e| e.to_string()),
+            CoordinatorCommand::SetActiveLeaf {
+                conversation_id,
+                active_leaf_id,
+            } => self
+                .repo
+                .set_active_leaf(&conversation_id, active_leaf_id)
+                .await
+                .map_err(|e| e.to_string()),
             CoordinatorCommand::LoadAttachment { path } => {
                 let attachment = load_attachment_from_disk(Path::new(&path)).await?;
                 let _ = output

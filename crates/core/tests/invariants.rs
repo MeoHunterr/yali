@@ -97,6 +97,7 @@ fn conversation_validates_timestamps_and_message_ownership() -> Result<(), Box<d
         messages: Vec::new(),
         created_at_unix_ms: 200,
         updated_at_unix_ms: 100,
+        active_leaf_id: None,
     };
     assert!(matches!(
         bad_timestamps.validate(),
@@ -117,9 +118,12 @@ fn conversation_validates_timestamps_and_message_ownership() -> Result<(), Box<d
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: 150,
+            parent_id: None,
+            model_label: None,
         }],
         created_at_unix_ms: 100,
         updated_at_unix_ms: 200,
+        active_leaf_id: None,
     };
     assert!(matches!(
         mismatched_message.validate(),
@@ -235,6 +239,7 @@ fn usage_stats_converts_to_token_metrics() {
         completion_tokens: 50,
         tokens_per_second: 42.5,
         elapsed_ms: 1_176,
+        ttft_ms: None,
     };
     let metrics = TokenMetrics::from(stats);
     assert_eq!(metrics.total_tokens(), 150);
@@ -336,6 +341,8 @@ fn context_cap_attachment_limits_magic_bytes_fences_exports_and_debug_redaction(
         reasoning_content: None,
         metrics: None,
         created_at_unix_ms: 1,
+        parent_id: None,
+        model_label: None,
     };
     assert!(matches!(
         too_many_imgs.validate(),

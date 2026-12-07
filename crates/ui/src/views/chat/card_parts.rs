@@ -15,7 +15,7 @@ pub(crate) fn render_inline_user_editor(state: &AppState) -> Element<'_, UiMessa
     container(
         column![
             text_editor(&state.studio.edit_draft_content)
-                .placeholder("Edit message… (Ctrl+Enter to save & regenerate)")
+                .placeholder("Edit message… (Ctrl+Enter to save & submit new branch)")
                 .on_action(UiMessage::EditDraftAction)
                 .key_binding(inline_edit_key_binding)
                 .min_height(64.0)
@@ -24,7 +24,7 @@ pub(crate) fn render_inline_user_editor(state: &AppState) -> Element<'_, UiMessa
                 .padding([8, 10])
                 .style(theme::studio_text_editor),
             row![
-                text("Ctrl+Enter to save · Esc to cancel")
+                text("Ctrl+Enter to branch · Esc to cancel")
                     .size(11)
                     .color(theme::p().text_muted),
                 space::horizontal(),
@@ -35,7 +35,7 @@ pub(crate) fn render_inline_user_editor(state: &AppState) -> Element<'_, UiMessa
                     Some(UiMessage::ForkEditAndRegenerate)
                 ),
                 text_button(
-                    "Save & regenerate",
+                    "Save & Submit",
                     Tone::Primary,
                     Some(UiMessage::ConfirmEditAndRegenerate)
                 ),

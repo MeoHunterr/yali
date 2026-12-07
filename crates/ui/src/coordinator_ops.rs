@@ -3,13 +3,12 @@ use std::sync::Arc;
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
 use yali_core::{
-    AppCommand, CancellationToken, ChatMessage, Conversation, ConversationId, EventSink,
-    HardwareProbe, InferenceRequest, MessageId, RetrievalSummary, Role, TextAttachment,
+    AppCommand, CancellationToken, Conversation, ConversationId, EventSink, HardwareProbe,
+    InferenceRequest, MessageId, RetrievalSummary, TextAttachment,
 };
 use yali_hardware::SystemHardwareProbe;
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY};
-use crate::coordinator_turns::InFlightTurn;
 use crate::message::{CoordinatorEvent, UiMessage};
 use crate::state::now_unix_ms;
 
@@ -134,6 +133,7 @@ impl CoordinatorWorker {
             model_id,
             params,
             messages: Vec::new(),
+            active_leaf_id: None,
             created_at_unix_ms: now,
             updated_at_unix_ms: now,
         };
@@ -179,60 +179,6 @@ impl CoordinatorWorker {
             )))
             .await;
         Ok(())
-    }
-
-    async fn dispatch_core_send(
-        &mut self,
-        request_id: yali_core::RequestId,
-        conversation_id: ConversationId,
-        model_id: String,
-        content: String,
-    ) -> Result<(), String> {
-        let model = self
-            .repo
-            .get_model(&model_id)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("model not found: {model_id}"))?;
-        let mut conv = self
-            .repo
-            .load_conversation(&conversation_id)
-            .await
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| format!("conversation not found: {conversation_id}"))?;
-        let now = now_unix_ms().max(conv.updated_at_unix_ms);
-        let req_seq = request_id.as_u64();
-        let user_msg_id =
-            MessageId::new(format!("msg-user-{now}-{req_seq}")).map_err(|e| e.to_string())?;
-        let asst_msg_id =
-            MessageId::new(format!("msg-asst-{now}-{req_seq}")).map_err(|e| e.to_string())?;
-        if conv.messages.is_empty() && crate::title_summary::is_default_chat_title(&conv.title) {
-            conv.title = crate::title_summary::summarize_title(&content);
-        }
-        conv.messages.push(ChatMessage {
-            id: user_msg_id,
-            conversation_id: conversation_id.clone(),
-            role: Role::User,
-            content,
-            images: Vec::new(),
-            reasoning_content: None,
-            metrics: None,
-            created_at_unix_ms: now,
-        });
-        conv.updated_at_unix_ms = now;
-        let offload_plan = self.offload_plans.get(&model.id).copied();
-        let request = InferenceRequest {
-            request_id,
-            model,
-            messages: conv.messages.clone(),
-            params: conv.params.clone(),
-            offload_plan,
-        };
-        self.in_flight_turns.insert(
-            request_id,
-            InFlightTurn::new(conversation_id, asst_msg_id, now.saturating_add(1)),
-        );
-        self.start_stream(conv, request, false).await
     }
 
     pub(crate) async fn search_conversations(

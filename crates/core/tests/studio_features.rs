@@ -91,6 +91,8 @@ fn builtins_context_meter_and_fork_truncate_invariants() -> Result<(), Box<dyn E
                 reasoning_content: None,
                 metrics: None,
                 created_at_unix_ms: 10,
+                parent_id: None,
+                model_label: None,
             },
             ChatMessage {
                 id: m2_id.clone(),
@@ -101,6 +103,8 @@ fn builtins_context_meter_and_fork_truncate_invariants() -> Result<(), Box<dyn E
                 reasoning_content: Some("Think 1".to_owned()),
                 metrics: None,
                 created_at_unix_ms: 20,
+                parent_id: None,
+                model_label: None,
             },
             ChatMessage {
                 id: m3_id,
@@ -111,10 +115,13 @@ fn builtins_context_meter_and_fork_truncate_invariants() -> Result<(), Box<dyn E
                 reasoning_content: None,
                 metrics: None,
                 created_at_unix_ms: 30,
+                parent_id: None,
+                model_label: None,
             },
         ],
         created_at_unix_ms: 10,
         updated_at_unix_ms: 30,
+        active_leaf_id: None,
     };
 
     let forked = conv.fork_up_to(&m2_id, ConversationId::new("conv-fork")?, None, 50)?;

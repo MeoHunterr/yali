@@ -238,6 +238,8 @@ pub(crate) async fn stream_first_token(
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: 1,
+            parent_id: None,
+            model_label: None,
         }],
         params: GenerationParams::default(),
         offload_plan,

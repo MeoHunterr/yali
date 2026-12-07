@@ -97,6 +97,8 @@ fn build_local_launch_spec_clamps_ctx_size_to_gguf_context_length() -> TestResul
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: 1,
+            parent_id: None,
+            model_label: None,
         }],
         params: GenerationParams {
             context_length: param_ctx,

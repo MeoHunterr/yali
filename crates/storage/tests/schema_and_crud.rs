@@ -40,6 +40,7 @@ fn make_conversation(id: &str, title: &str, created: i64) -> Result<Conversation
         messages: Vec::new(),
         created_at_unix_ms: created,
         updated_at_unix_ms: created,
+        active_leaf_id: None,
     })
 }
 
@@ -59,6 +60,8 @@ fn make_message(
         reasoning_content: None,
         metrics: None,
         created_at_unix_ms: created,
+        parent_id: None,
+        model_label: None,
     })
 }
 
@@ -149,6 +152,7 @@ fn conversation_crud_metadata_updates_and_cascading_deletes() -> Result<(), Box<
         completion_tokens: 19,
         tokens_per_second: 75.5,
         elapsed_ms: 251,
+        ttft_ms: None,
     });
     let user = make_message("msg-1", &conv.id, Role::User, "Hello", 1_100)?;
     db.append_message(&user)?;

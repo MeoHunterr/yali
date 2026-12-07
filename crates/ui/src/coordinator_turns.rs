@@ -5,11 +5,16 @@ use std::time::{Duration, Instant};
 use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
 use tokio::sync::mpsc;
-use yali_core::{ChatMessage, ConversationId, MessageId, Role, StreamEvent, TokenMetrics};
+use yali_core::{
+    ChatMessage, ConversationId, InferenceRequest, MessageId, RequestId, Role, StreamEvent,
+    TokenMetrics,
+};
 
 use crate::coordinator::CoordinatorWorker;
 use crate::coordinator_bootstrap::run_coordinator_task;
+use crate::layout_state::format_model_attribution;
 use crate::message::UiMessage;
+use crate::state::now_unix_ms;
 
 const MAX_COALESCED_DELTAS: u32 = 64;
 const MAX_COALESCED_BYTES: usize = 16 * 1024;
@@ -54,8 +59,11 @@ impl futures::Stream for SubscriptionStream {
 pub(crate) struct InFlightTurn {
     conversation_id: ConversationId,
     assistant_message_id: MessageId,
+    parent_id: Option<MessageId>,
+    model_label: Option<String>,
     created_at_unix_ms: i64,
     started_at: Instant,
+    first_token_at: Option<Instant>,
     content: String,
     reasoning_content: Option<String>,
     metrics: Option<TokenMetrics>,
@@ -66,13 +74,18 @@ impl InFlightTurn {
     pub(crate) fn new(
         conversation_id: ConversationId,
         assistant_message_id: MessageId,
+        parent_id: Option<MessageId>,
+        model_label: Option<String>,
         created_at_unix_ms: i64,
     ) -> Self {
         Self {
             conversation_id,
             assistant_message_id,
+            parent_id,
+            model_label,
             created_at_unix_ms,
             started_at: Instant::now(),
+            first_token_at: None,
             content: String::new(),
             reasoning_content: None,
             metrics: None,
@@ -82,6 +95,9 @@ impl InFlightTurn {
 
     fn record_token_batch(&mut self, delta: &str, count: u32) {
         if !delta.is_empty() {
+            if self.first_token_at.is_none() {
+                self.first_token_at = Some(Instant::now());
+            }
             self.content.push_str(delta);
             self.delta_chunks = self.delta_chunks.saturating_add(count.max(1));
         }
@@ -89,11 +105,21 @@ impl InFlightTurn {
 
     fn record_reasoning_batch(&mut self, delta: &str, count: u32) {
         if !delta.is_empty() {
+            if self.first_token_at.is_none() {
+                self.first_token_at = Some(Instant::now());
+            }
             self.reasoning_content
                 .get_or_insert_with(String::new)
                 .push_str(delta);
             self.delta_chunks = self.delta_chunks.saturating_add(count.max(1));
         }
+    }
+
+    fn live_ttft_ms(&self) -> Option<u64> {
+        self.first_token_at.map(|ft| {
+            u64::try_from(ft.saturating_duration_since(self.started_at).as_millis())
+                .unwrap_or(u64::MAX)
+        })
     }
 
     fn has_content(&self) -> bool {
@@ -105,6 +131,12 @@ impl InFlightTurn {
     }
 
     fn into_message(mut self, include_fallback_metrics: bool) -> ChatMessage {
+        let ttft_ms = self.live_ttft_ms();
+        if let Some(m) = self.metrics.as_mut()
+            && m.ttft_ms.is_none()
+        {
+            m.ttft_ms = ttft_ms;
+        }
         if include_fallback_metrics && self.metrics.is_none() && self.delta_chunks > 0 {
             let elapsed = self.started_at.elapsed();
             let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
@@ -115,15 +147,18 @@ impl InFlightTurn {
                 completion_tokens: self.delta_chunks,
                 tokens_per_second: if tps.is_finite() { tps } else { 0.0 },
                 elapsed_ms,
+                ttft_ms,
             });
         }
         ChatMessage {
             id: self.assistant_message_id,
             conversation_id: self.conversation_id,
+            parent_id: self.parent_id,
             role: Role::Assistant,
             content: self.content,
             images: Vec::new(),
             reasoning_content: self.reasoning_content,
+            model_label: self.model_label,
             metrics: self.metrics,
             created_at_unix_ms: self.created_at_unix_ms,
         }
@@ -131,6 +166,36 @@ impl InFlightTurn {
 }
 
 impl CoordinatorWorker {
+    pub(crate) async fn dispatch_core_send(
+        &mut self,
+        request_id: RequestId,
+        conversation_id: ConversationId,
+        model_id: String,
+        content: String,
+    ) -> Result<(), String> {
+        let model = self
+            .repo
+            .get_model(&model_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("model not found: {model_id}"))?;
+        let mut conv = self
+            .repo
+            .load_conversation(&conversation_id)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| format!("conversation not found: {conversation_id}"))?;
+        let (request, turn) = build_core_send_turn(
+            request_id,
+            &mut conv,
+            model,
+            content,
+            self.offload_plans.get(&model_id).copied(),
+        )?;
+        self.in_flight_turns.insert(request_id, turn);
+        self.start_stream(conv, request, false).await
+    }
+
     pub(crate) async fn forward_coalesced_events(
         &mut self,
         first: StreamEvent,
@@ -220,6 +285,62 @@ impl CoordinatorWorker {
             }
         }
     }
+}
+
+fn build_core_send_turn(
+    request_id: RequestId,
+    conv: &mut yali_core::Conversation,
+    model: yali_core::ModelDescriptor,
+    content: String,
+    offload_plan: Option<yali_core::OffloadPlan>,
+) -> Result<(InferenceRequest, InFlightTurn), String> {
+    let now = now_unix_ms().max(conv.updated_at_unix_ms);
+    let req_seq = request_id.as_u64();
+    let user_msg_id =
+        MessageId::new(format!("msg-user-{now}-{req_seq}")).map_err(|e| e.to_string())?;
+    let asst_msg_id =
+        MessageId::new(format!("msg-asst-{now}-{req_seq}")).map_err(|e| e.to_string())?;
+    if conv.messages.is_empty() && crate::title_summary::is_default_chat_title(&conv.title) {
+        conv.title = crate::title_summary::summarize_title(&content);
+    }
+    conv.normalize_linear_parents();
+    let parent_for_user = conv.active_leaf().cloned();
+    let model_label = Some(format_model_attribution(&model));
+    conv.messages.push(ChatMessage {
+        id: user_msg_id.clone(),
+        conversation_id: conv.id.clone(),
+        parent_id: parent_for_user,
+        role: Role::User,
+        content,
+        images: Vec::new(),
+        reasoning_content: None,
+        model_label: None,
+        metrics: None,
+        created_at_unix_ms: now,
+    });
+    conv.active_leaf_id = Some(user_msg_id.clone());
+    conv.updated_at_unix_ms = now;
+    let history = conv
+        .path_to_message(&user_msg_id)
+        .unwrap_or_default()
+        .into_iter()
+        .cloned()
+        .collect();
+    let request = InferenceRequest {
+        request_id,
+        offload_plan,
+        model,
+        messages: history,
+        params: conv.params.clone(),
+    };
+    let turn = InFlightTurn::new(
+        conv.id.clone(),
+        asst_msg_id,
+        Some(user_msg_id),
+        model_label,
+        now.saturating_add(1),
+    );
+    Ok((request, turn))
 }
 
 const fn is_delta_event(event: &StreamEvent) -> bool {

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use yali_core::{Conversation, ConversationId, CoreError, MessageId};
 
 use crate::db::{Database, upsert_conversation_header};
@@ -113,4 +113,49 @@ impl Database {
         self.save_conversation(&forked)?;
         Ok(forked)
     }
+
+    pub fn set_active_leaf(
+        &mut self,
+        conversation_id: &ConversationId,
+        active_leaf_id: Option<&MessageId>,
+    ) -> Result<(), StorageError> {
+        self.conn.execute(
+            "UPDATE conversations SET active_leaf_id = ?1 WHERE id = ?2",
+            params![
+                active_leaf_id.map(MessageId::as_str),
+                conversation_id.as_str()
+            ],
+        )?;
+        Ok(())
+    }
+}
+
+pub(crate) fn backfill_message_tree_parents(tx: &Transaction<'_>) -> Result<(), StorageError> {
+    let conv_ids: Vec<String> = {
+        let mut stmt = tx.prepare("SELECT id FROM conversations")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        rows.collect::<Result<Vec<_>, _>>()?
+    };
+    for conv_id in conv_ids {
+        let msg_ids: Vec<String> = {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM messages WHERE conversation_id = ?1 ORDER BY created_at ASC, rowid ASC",
+            )?;
+            let rows = stmt.query_map(params![conv_id], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let mut prev: Option<&str> = None;
+        for id in &msg_ids {
+            tx.execute(
+                "UPDATE messages SET parent_id = ?1 WHERE id = ?2",
+                params![prev, id],
+            )?;
+            prev = Some(id.as_str());
+        }
+        tx.execute(
+            "UPDATE conversations SET active_leaf_id = ?1 WHERE id = ?2",
+            params![prev, conv_id],
+        )?;
+    }
+    Ok(())
 }

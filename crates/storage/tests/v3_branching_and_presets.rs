@@ -37,7 +37,7 @@ fn v2_database_migrates_to_v3_preserving_rows_and_seeding_builtins() -> Result<(
     )?;
 
     assert_eq!(run_migrations(&mut conn)?, LATEST_SCHEMA_VERSION);
-    assert_eq!(LATEST_SCHEMA_VERSION, 6);
+    assert_eq!(LATEST_SCHEMA_VERSION, 7);
 
     let (min_p, repeat_penalty, seed, thinking, vision_enabled, flash_attn, kv_quant): (
         f32,
@@ -123,6 +123,8 @@ async fn fork_truncate_and_multimodal_messages_persist_and_clean_fts() -> Result
                 reasoning_content: None,
                 metrics: None,
                 created_at_unix_ms: 1_000,
+                parent_id: None,
+                model_label: None,
             },
             ChatMessage {
                 id: MessageId::new("m2")?,
@@ -133,6 +135,8 @@ async fn fork_truncate_and_multimodal_messages_persist_and_clean_fts() -> Result
                 reasoning_content: None,
                 metrics: None,
                 created_at_unix_ms: 1_100,
+                parent_id: None,
+                model_label: None,
             },
             ChatMessage {
                 id: MessageId::new("m3")?,
@@ -143,8 +147,11 @@ async fn fork_truncate_and_multimodal_messages_persist_and_clean_fts() -> Result
                 reasoning_content: None,
                 metrics: None,
                 created_at_unix_ms: 1_200,
+                parent_id: None,
+                model_label: None,
             },
         ],
+        active_leaf_id: None,
         created_at_unix_ms: 1_000,
         updated_at_unix_ms: 1_200,
     };

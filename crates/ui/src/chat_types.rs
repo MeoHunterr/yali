@@ -2,7 +2,8 @@ use std::time::Instant;
 
 use iced::widget::markdown;
 use yali_core::{
-    ChatMessage, ConversationId, DownloadId, MessageId, RequestId, parse_retrieval_badges,
+    ChatMessage, ConversationId, DownloadId, MessageId, RequestId, SiblingNav,
+    parse_retrieval_badges,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +19,7 @@ pub struct MessageEntry {
     pub markdown: markdown::Content,
     pub reasoning_expanded: bool,
     pub retrieval_badges: Vec<String>,
+    pub sibling_nav: Option<SiblingNav>,
 }
 
 impl MessageEntry {
@@ -29,7 +31,13 @@ impl MessageEntry {
             markdown,
             reasoning_expanded: false,
             retrieval_badges,
+            sibling_nav: None,
         }
+    }
+
+    pub fn with_sibling_nav(mut self, sibling_nav: Option<SiblingNav>) -> Self {
+        self.sibling_nav = sibling_nav;
+        self
     }
 }
 
@@ -76,6 +84,13 @@ impl ActiveStream {
             in_code_fence: false,
             fence_line_prefix: String::new(),
         }
+    }
+
+    pub(crate) fn live_ttft_ms(&self) -> Option<u64> {
+        self.first_token_at.map(|ft| {
+            u64::try_from(ft.saturating_duration_since(self.started_at).as_millis())
+                .unwrap_or(u64::MAX)
+        })
     }
 
     pub(crate) fn track_code_fence(&mut self, delta: &str) -> bool {

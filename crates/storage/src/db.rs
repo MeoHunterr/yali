@@ -96,7 +96,7 @@ impl Database {
                 "SELECT id, title, model_id, system_prompt, temperature, top_p,
                         min_p, repeat_penalty, max_tokens, context_length, seed,
                         thinking_enabled, vision_enabled, flash_attention, kv_cache_quant,
-                        created_at, updated_at
+                        active_leaf_id, created_at, updated_at
                  FROM conversations
                  WHERE id = ?1",
                 params![id.as_str()],
@@ -115,7 +115,7 @@ impl Database {
             "SELECT id, title, model_id, system_prompt, temperature, top_p,
                     min_p, repeat_penalty, max_tokens, context_length, seed,
                     thinking_enabled, vision_enabled, flash_attention, kv_cache_quant,
-                    created_at, updated_at
+                    active_leaf_id, created_at, updated_at
              FROM conversations
              ORDER BY updated_at DESC, created_at DESC, id ASC",
         )?;
@@ -160,9 +160,18 @@ impl Database {
         upsert_message_row(&tx, message)?;
         tx.execute(
             "UPDATE conversations
-             SET updated_at = MAX(updated_at, ?1)
-             WHERE id = ?2",
-            params![message.created_at_unix_ms, message.conversation_id.as_str()],
+             SET updated_at = MAX(updated_at, ?1),
+                 active_leaf_id = CASE
+                     WHEN active_leaf_id IS NULL OR active_leaf_id = ?3 THEN ?2
+                     ELSE active_leaf_id
+                 END
+             WHERE id = ?4",
+            params![
+                message.created_at_unix_ms,
+                message.id.as_str(),
+                message.parent_id.as_ref().map(yali_core::MessageId::as_str),
+                message.conversation_id.as_str(),
+            ],
         )?;
         tx.commit()?;
         Ok(())
@@ -180,8 +189,9 @@ impl Database {
         conversation_id: &ConversationId,
     ) -> Result<Vec<ChatMessage>, StorageError> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, conversation_id, role, content, attachments_json, reasoning_content,
-                    tokens_per_sec, prompt_tokens, completion_tokens, elapsed_ms, created_at
+            "SELECT id, conversation_id, parent_id, role, content, attachments_json,
+                    reasoning_content, model_label, tokens_per_sec, prompt_tokens,
+                    completion_tokens, elapsed_ms, ttft_ms, created_at
              FROM messages
              WHERE conversation_id = ?1
              ORDER BY created_at ASC, rowid ASC",
@@ -190,6 +200,34 @@ impl Database {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 }
+
+const UPSERT_CONVERSATION_SQL: &str = "
+INSERT INTO conversations (
+    id, title, model_id, system_prompt, temperature, top_p,
+    min_p, repeat_penalty, max_tokens, context_length, seed,
+    thinking_enabled, vision_enabled, flash_attention, kv_cache_quant,
+    active_leaf_id, created_at, updated_at, title_search, system_prompt_search
+) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+ON CONFLICT(id) DO UPDATE SET
+    title = excluded.title,
+    model_id = excluded.model_id,
+    system_prompt = excluded.system_prompt,
+    temperature = excluded.temperature,
+    top_p = excluded.top_p,
+    min_p = excluded.min_p,
+    repeat_penalty = excluded.repeat_penalty,
+    max_tokens = excluded.max_tokens,
+    context_length = excluded.context_length,
+    seed = excluded.seed,
+    thinking_enabled = excluded.thinking_enabled,
+    vision_enabled = excluded.vision_enabled,
+    flash_attention = excluded.flash_attention,
+    kv_cache_quant = excluded.kv_cache_quant,
+    active_leaf_id = excluded.active_leaf_id,
+    created_at = excluded.created_at,
+    updated_at = excluded.updated_at,
+    title_search = excluded.title_search,
+    system_prompt_search = excluded.system_prompt_search";
 
 pub(crate) fn upsert_conversation_header(
     conn: &Connection,
@@ -202,31 +240,7 @@ pub(crate) fn upsert_conversation_header(
         .as_deref()
         .map_or_else(String::new, normalize_search_text);
     conn.execute(
-        "INSERT INTO conversations (
-            id, title, model_id, system_prompt, temperature, top_p,
-            min_p, repeat_penalty, max_tokens, context_length, seed,
-            thinking_enabled, vision_enabled, flash_attention, kv_cache_quant,
-            created_at, updated_at, title_search, system_prompt_search
-         ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
-         ON CONFLICT(id) DO UPDATE SET
-            title = excluded.title,
-            model_id = excluded.model_id,
-            system_prompt = excluded.system_prompt,
-            temperature = excluded.temperature,
-            top_p = excluded.top_p,
-            min_p = excluded.min_p,
-            repeat_penalty = excluded.repeat_penalty,
-            max_tokens = excluded.max_tokens,
-            context_length = excluded.context_length,
-            seed = excluded.seed,
-            thinking_enabled = excluded.thinking_enabled,
-            vision_enabled = excluded.vision_enabled,
-            flash_attention = excluded.flash_attention,
-            kv_cache_quant = excluded.kv_cache_quant,
-            created_at = excluded.created_at,
-            updated_at = excluded.updated_at,
-            title_search = excluded.title_search,
-            system_prompt_search = excluded.system_prompt_search",
+        UPSERT_CONVERSATION_SQL,
         params![
             conversation.id.as_str(),
             conversation.title,
@@ -243,6 +257,10 @@ pub(crate) fn upsert_conversation_header(
             i64::from(conversation.params.vision_enabled),
             i64::from(conversation.params.flash_attention),
             conversation.params.kv_cache_quant.as_cli_arg(),
+            conversation
+                .active_leaf_id
+                .as_ref()
+                .map(yali_core::MessageId::as_str),
             conversation.created_at_unix_ms,
             conversation.updated_at_unix_ms,
             title_search,

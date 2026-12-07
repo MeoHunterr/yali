@@ -23,6 +23,7 @@ fn sample_export_conv(id: &str) -> Result<Conversation, Box<dyn Error + Send + S
         messages: Vec::new(),
         created_at_unix_ms: 1,
         updated_at_unix_ms: 1,
+        active_leaf_id: None,
     })
 }
 

@@ -227,6 +227,8 @@ fn continue_response_appends_continuation_and_launches_stream() -> anyhow::Resul
                 reasoning_content: None,
                 metrics: None,
                 created_at_unix_ms: 100,
+                parent_id: None,
+                model_label: None,
             },
             ChatMessage {
                 id: a1.clone(),
@@ -237,10 +239,13 @@ fn continue_response_appends_continuation_and_launches_stream() -> anyhow::Resul
                 reasoning_content: None,
                 metrics: None,
                 created_at_unix_ms: 101,
+                parent_id: None,
+                model_label: None,
             },
         ],
         created_at_unix_ms: 100,
         updated_at_unix_ms: 101,
+        active_leaf_id: None,
     });
     state.active_conversation_id = Some(conv_id);
     state.rebuild_active_entries();

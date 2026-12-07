@@ -1,12 +1,18 @@
 use std::cell::Cell;
 
-use iced::widget::{button, column, container, markdown, row, space, text};
-use iced::{Center, Element, Fill, Font};
+use iced::widget::{
+    button, column, container, markdown, rich_text, row, rule, scrollable, space, text,
+};
+use iced::{Center, Color, Element, Fill, Font, Length};
 use yali_core::MessageId;
 
 use crate::icons::{Icon, icon};
 use crate::message::UiMessage;
 use crate::theme;
+
+const PROSE_LINE_HEIGHT: text::LineHeight = text::LineHeight::Relative(1.48);
+const CODE_LINE_HEIGHT: text::LineHeight = text::LineHeight::Relative(1.42);
+const CODE_COPY_ICON_TINT: Color = Color::from_rgb(0.65, 0.70, 0.78);
 
 pub(crate) struct StudioMarkdownViewer<'a> {
     pub message_id: &'a MessageId,
@@ -32,6 +38,18 @@ impl<'a> markdown::Viewer<'a, UiMessage> for StudioMarkdownViewer<'a> {
         UiMessage::MarkdownLinkClicked(url)
     }
 
+    fn paragraph(
+        &self,
+        settings: markdown::Settings,
+        md_text: &markdown::Text,
+    ) -> Element<'a, UiMessage> {
+        rich_text(md_text.spans(settings.style))
+            .size(settings.text_size)
+            .line_height(PROSE_LINE_HEIGHT)
+            .on_link_click(Self::on_link_click)
+            .into()
+    }
+
     fn code_block(
         &self,
         settings: markdown::Settings,
@@ -41,45 +59,166 @@ impl<'a> markdown::Viewer<'a, UiMessage> for StudioMarkdownViewer<'a> {
     ) -> Element<'a, UiMessage> {
         let code_index = self.code_counter.get();
         self.code_counter.set(code_index.saturating_add(1));
-        let lang_label = language.filter(|s| !s.is_empty()).unwrap_or("code");
+        let lang_label = normalize_language_label(language);
         let copied = self
             .copied_code
             .is_some_and(|(id, idx)| id == self.message_id && *idx == code_index);
-        let (copy_icon, copy_label) = if copied {
-            (Icon::Check, "Copied")
-        } else {
-            (Icon::Copy, "Copy")
-        };
-        let header = container(
+        let header = code_block_header(self.message_id, code_index, lang_label, copied);
+        let code_lines = column(lines.iter().map(|line| {
+            rich_text(line.spans(settings.style))
+                .on_link_click(Self::on_link_click)
+                .font(settings.style.code_block_font)
+                .size(settings.code_size)
+                .line_height(CODE_LINE_HEIGHT)
+                .into()
+        }))
+        .spacing(1);
+        let body = scrollable(container(code_lines).padding([10, 14]))
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::default().width(6).scroller_width(6),
+            ))
+            .style(theme::studio_scrollable);
+        container(column![
+            header,
+            rule::horizontal(1).style(theme::code_divider),
+            body,
+        ])
+        .width(Fill)
+        .style(theme::code_shell)
+        .into()
+    }
+
+    fn quote(
+        &self,
+        settings: markdown::Settings,
+        contents: &'a [markdown::Item],
+    ) -> Element<'a, UiMessage> {
+        let inner = markdown::items(self, settings, contents);
+        container(
             row![
-                text(lang_label).size(11).font(Font::MONOSPACE),
-                space::horizontal(),
-                button(
-                    row![
-                        icon(copy_icon, 12.0, theme::p().text_secondary),
-                        text(copy_label).size(11)
-                    ]
-                    .spacing(5)
-                    .align_y(Center),
-                )
-                .padding([3, 8])
-                .style(theme::ghost_button)
-                .on_press(UiMessage::CopyCode {
-                    message_id: self.message_id.clone(),
-                    code_index,
-                }),
+                rule::vertical(3).style(theme::blockquote_bar),
+                container(inner).width(Fill),
             ]
-            .align_y(Center),
+            .spacing(theme::SPACE_MD)
+            .height(Length::Shrink),
         )
         .width(Fill)
-        .padding(theme::pad(4.0, 6.0, 0.0, 12.0))
-        .style(theme::code_header);
+        .padding([8, 12])
+        .style(theme::blockquote_shell)
+        .into()
+    }
 
-        let body = markdown::code_block(settings, lines, Self::on_link_click);
-        container(column![header, container(body).padding([0, 4])])
+    fn rule(&self, _settings: markdown::Settings) -> Element<'a, UiMessage> {
+        rule::horizontal(1).style(theme::hairline).into()
+    }
+
+    fn table(
+        &self,
+        settings: markdown::Settings,
+        columns: &'a [markdown::Column],
+        rows: &'a [markdown::Row],
+    ) -> Element<'a, UiMessage> {
+        let table_settings = markdown::Settings {
+            text_size: 13.5.into(),
+            spacing: 14.0.into(),
+            ..settings
+        };
+        let rendered = markdown::table(self, table_settings, columns, rows);
+        container(rendered)
             .width(Fill)
-            .style(theme::code_shell)
+            .padding([6, 10])
+            .style(theme::table_shell)
             .into()
+    }
+}
+
+fn code_block_header<'a>(
+    message_id: &MessageId,
+    code_index: usize,
+    lang_label: &'a str,
+    copied: bool,
+) -> Element<'a, UiMessage> {
+    let (copy_icon, copy_label, tint) = if copied {
+        (Icon::Check, "Copied ✓", theme::SUCCESS)
+    } else {
+        (Icon::Copy, "Copy", CODE_COPY_ICON_TINT)
+    };
+    container(
+        row![
+            text(lang_label)
+                .size(11)
+                .font(Font::MONOSPACE)
+                .color(CODE_COPY_ICON_TINT),
+            space::horizontal(),
+            button(
+                row![
+                    icon(copy_icon, 12.0, tint),
+                    text(copy_label).size(11).font(theme::SEMIBOLD).color(tint),
+                ]
+                .spacing(5)
+                .align_y(Center),
+            )
+            .padding([3, 8])
+            .style(theme::code_copy_button)
+            .on_press(UiMessage::CopyCode {
+                message_id: message_id.clone(),
+                code_index,
+            }),
+        ]
+        .align_y(Center),
+    )
+    .width(Fill)
+    .padding(theme::pad(5.0, 8.0, 5.0, 12.0))
+    .style(theme::code_header)
+    .into()
+}
+
+pub(crate) fn normalize_language_label(language: Option<&str>) -> &str {
+    let raw = language
+        .map(str::trim)
+        .and_then(|s| {
+            s.split(|c: char| c.is_whitespace() || c == ',' || c == '{')
+                .next()
+        })
+        .unwrap_or("");
+    if raw.is_empty() {
+        return "text";
+    }
+    if raw.eq_ignore_ascii_case("rs") || raw.eq_ignore_ascii_case("rust") {
+        "rust"
+    } else if raw.eq_ignore_ascii_case("py")
+        || raw.eq_ignore_ascii_case("python")
+        || raw.eq_ignore_ascii_case("python3")
+    {
+        "python"
+    } else if raw.eq_ignore_ascii_case("sh")
+        || raw.eq_ignore_ascii_case("shell")
+        || raw.eq_ignore_ascii_case("zsh")
+        || raw.eq_ignore_ascii_case("bash")
+    {
+        "bash"
+    } else if raw.eq_ignore_ascii_case("js") || raw.eq_ignore_ascii_case("javascript") {
+        "javascript"
+    } else if raw.eq_ignore_ascii_case("ts") || raw.eq_ignore_ascii_case("typescript") {
+        "typescript"
+    } else if raw.eq_ignore_ascii_case("json") || raw.eq_ignore_ascii_case("jsonc") {
+        "json"
+    } else if raw.eq_ignore_ascii_case("yml") || raw.eq_ignore_ascii_case("yaml") {
+        "yaml"
+    } else if raw.eq_ignore_ascii_case("md") || raw.eq_ignore_ascii_case("markdown") {
+        "markdown"
+    } else if raw.eq_ignore_ascii_case("c++") || raw.eq_ignore_ascii_case("cpp") {
+        "cpp"
+    } else if raw.eq_ignore_ascii_case("sql") {
+        "sql"
+    } else if raw.eq_ignore_ascii_case("toml") {
+        "toml"
+    } else if raw.eq_ignore_ascii_case("html") {
+        "html"
+    } else if raw.eq_ignore_ascii_case("css") {
+        "css"
+    } else {
+        raw
     }
 }
 

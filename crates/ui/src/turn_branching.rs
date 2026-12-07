@@ -6,6 +6,46 @@ use crate::state::{AppState, now_unix_ms};
 const CONTINUE_PROMPT: &str = "Continue from where you left off without repeating.";
 
 impl AppState {
+    pub(crate) fn switch_branch(&mut self, target_msg_id: MessageId) {
+        if self.is_streaming() {
+            return;
+        }
+        let Some(conv_id) = self.active_conversation_id.clone() else {
+            return;
+        };
+        let Some(conv) = self.conversations.iter_mut().find(|c| c.id == conv_id) else {
+            return;
+        };
+        conv.normalize_linear_parents();
+        let active_edges: Vec<(MessageId, MessageId)> = conv
+            .active_branch()
+            .into_iter()
+            .filter_map(|m| m.parent_id.clone().map(|pid| (pid, m.id.clone())))
+            .collect();
+        for (pid, cid) in active_edges {
+            self.studio.branch_memory.insert(pid, cid);
+        }
+        if let Some(pid) = conv
+            .messages
+            .iter()
+            .find(|m| m.id == target_msg_id)
+            .and_then(|m| m.parent_id.clone())
+        {
+            self.studio.branch_memory.insert(pid, target_msg_id.clone());
+        }
+        let Some(leaf_id) = conv.select_branch(&target_msg_id, Some(&self.studio.branch_memory))
+        else {
+            return;
+        };
+        self.studio.clear_edit_draft();
+        self.layout.hovered_message_id = None;
+        self.rebuild_active_entries();
+        self.dispatch(CoordinatorCommand::SetActiveLeaf {
+            conversation_id: conv_id,
+            active_leaf_id: Some(leaf_id),
+        });
+    }
+
     pub(crate) fn continue_assistant_turn(&mut self, asst_msg_id: MessageId) {
         if self.is_streaming() {
             return;
@@ -13,7 +53,7 @@ impl AppState {
         let Some(model) = self.require_selected_model() else {
             return;
         };
-        let Some((conv_id, sync_messages, is_empty, has_prior_images)) =
+        let Some((conv_id, is_empty, has_prior_images)) =
             self.inspect_continue_target(&asst_msg_id)
         else {
             return;
@@ -31,10 +71,10 @@ impl AppState {
         ) else {
             return;
         };
-        let Some((conv_for_storage, history, params)) = self.truncate_and_append_user(
+        let Some((conv_for_storage, history, params)) = self.append_branch_user_turn(
             &conv_id,
-            sync_messages.then_some((&asst_msg_id, false)),
-            &model.id,
+            Some(asst_msg_id),
+            &model,
             CONTINUE_PROMPT.to_owned(),
             Vec::new(),
             user_id,
@@ -50,24 +90,21 @@ impl AppState {
             conv_for_storage,
             history,
             params,
-            sync_messages,
+            false,
         );
     }
 
     fn inspect_continue_target(
         &self,
         asst_msg_id: &MessageId,
-    ) -> Option<(ConversationId, bool, bool, bool)> {
+    ) -> Option<(ConversationId, bool, bool)> {
         let conv_id = self.active_conversation_id.clone()?;
         let conv = self.conversations.iter().find(|c| c.id == conv_id)?;
-        let pos = conv
-            .messages
-            .iter()
-            .position(|m| &m.id == asst_msg_id && m.role == Role::Assistant)?;
-        let sync_messages = pos + 1 < conv.messages.len();
-        let is_empty = conv.messages[pos].content.trim().is_empty();
-        let has_prior_images = conv.messages[..=pos].iter().any(|m| !m.images.is_empty());
-        Some((conv_id, sync_messages, is_empty, has_prior_images))
+        let chain = conv.path_to_message(asst_msg_id)?;
+        let target = chain.last().filter(|m| m.role == Role::Assistant)?;
+        let is_empty = target.content.trim().is_empty();
+        let has_prior_images = chain.iter().any(|m| !m.images.is_empty());
+        Some((conv_id, is_empty, has_prior_images))
     }
 
     pub(crate) fn fork_conversation_here(&mut self, up_to_msg_id: MessageId) {

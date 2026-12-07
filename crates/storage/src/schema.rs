@@ -1,9 +1,10 @@
 use rusqlite::Connection;
 
+use crate::branching::backfill_message_tree_parents;
 use crate::error::StorageError;
 use crate::schema_sql::{
     MIGRATION_V1_SQL, MIGRATION_V2_SQL, MIGRATION_V3_SQL, MIGRATION_V4_SQL, MIGRATION_V5_SQL,
-    MIGRATION_V6_SQL,
+    MIGRATION_V6_SQL, MIGRATION_V7_SQL,
 };
 use crate::search::backfill_normalized_search;
 
@@ -14,9 +15,10 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
-pub const LATEST_SCHEMA_VERSION: u32 = 6;
+pub const LATEST_SCHEMA_VERSION: u32 = 7;
 
 const VIETNAMESE_SEARCH_MIGRATION_NAME: &str = "vietnamese_search_normalization";
+const TREE_BRANCHING_MIGRATION_NAME: &str = "message_tree_branching_and_attribution";
 
 pub const MIGRATIONS: &[Migration] = &[
     Migration {
@@ -48,6 +50,11 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 6,
         name: "vram_saver_kv_cache_and_flash_attention",
         sql: MIGRATION_V6_SQL,
+    },
+    Migration {
+        version: 7,
+        name: TREE_BRANCHING_MIGRATION_NAME,
+        sql: MIGRATION_V7_SQL,
     },
 ];
 
@@ -92,6 +99,9 @@ pub fn run_migrations_with(
         tx.execute_batch(migration.sql)?;
         if migration.version == 5 && migration.name == VIETNAMESE_SEARCH_MIGRATION_NAME {
             backfill_normalized_search(&tx)?;
+        }
+        if migration.version == 7 && migration.name == TREE_BRANCHING_MIGRATION_NAME {
+            backfill_message_tree_parents(&tx)?;
         }
         tx.pragma_update(None, "user_version", migration.version)?;
         tx.commit()?;

@@ -11,6 +11,7 @@ use crate::views::chat::CHAT_FEED_SCROLL_ID;
 use crate::views::chat::markdown_view::find_code_block_by_index;
 
 const TOAST_AUTO_DISMISS_SECS: u64 = 4;
+const CODE_COPY_FEEDBACK_SECS: u64 = 2;
 
 impl AppState {
     pub fn update(&mut self, message: UiMessage) -> Task<UiMessage> {
@@ -46,6 +47,12 @@ impl AppState {
                 message_id,
                 code_index,
             } => self.copy_code_block(message_id, code_index),
+            UiMessage::CodeCopyFeedbackExpired(seq) => {
+                if self.studio.copy_code_seq == seq {
+                    self.last_copied_code = None;
+                }
+                Task::none()
+            }
             UiMessage::CopyMessage(message_id) => self.copy_message_content(message_id),
             UiMessage::CopyServerEndpoint => self.copy_server_endpoint(),
             UiMessage::CopyServerApiKey => self.copy_server_api_key(),
@@ -141,8 +148,17 @@ impl AppState {
         let Some(code) = code else {
             return Task::none();
         };
+        self.studio.copy_code_seq = self.studio.copy_code_seq.saturating_add(1);
+        let seq = self.studio.copy_code_seq;
         self.last_copied_code = Some((message_id, code_index));
-        iced::clipboard::write(code)
+        let timer = Task::perform(
+            async move {
+                tokio::time::sleep(Duration::from_secs(CODE_COPY_FEEDBACK_SECS)).await;
+                seq
+            },
+            UiMessage::CodeCopyFeedbackExpired,
+        );
+        Task::batch([iced::clipboard::write(code), timer])
     }
 
     fn copy_message_content(&mut self, message_id: MessageId) -> Task<UiMessage> {

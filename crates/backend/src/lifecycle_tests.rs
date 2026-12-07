@@ -43,6 +43,8 @@ fn wire_payload_encodes_enable_thinking_and_ollama_think_flags() -> TestResult {
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: 1,
+            parent_id: None,
+            model_label: None,
         }],
         params: GenerationParams::for_model(None),
         offload_plan: None,

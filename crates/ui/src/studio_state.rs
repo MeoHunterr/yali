@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use iced::widget::text_editor;
 use yali_core::{
     AppCommand, ContextLevel, ContextMeter, GenerationParams, MessageId, PendingAttachment,
@@ -25,6 +27,8 @@ pub struct StudioUxState {
     pub editing_message_id: Option<MessageId>,
     pub edit_draft_content: text_editor::Content,
     pub last_copied_message_id: Option<MessageId>,
+    pub copy_code_seq: u64,
+    pub branch_memory: HashMap<MessageId, MessageId>,
     pub gguf_mmproj_input: String,
     pub remote_supports_vision: bool,
 }
@@ -45,6 +49,8 @@ impl Default for StudioUxState {
             editing_message_id: None,
             edit_draft_content: text_editor::Content::new(),
             last_copied_message_id: None,
+            copy_code_seq: 0,
+            branch_memory: HashMap::new(),
             gguf_mmproj_input: String::new(),
             remote_supports_vision: false,
             default_params,
@@ -172,10 +178,11 @@ impl AppState {
 
     pub fn context_meter(&self) -> ContextMeter {
         let params = self.active_params();
-        let history = self
+        let history: Vec<yali_core::ChatMessage> = self
             .active_conversation()
-            .map_or(&[][..], |c| c.messages.as_slice());
-        let mut meter = estimate_context_meter(params, history, "", &[]);
+            .map(|c| c.active_branch().into_iter().cloned().collect())
+            .unwrap_or_default();
+        let mut meter = estimate_context_meter(params, &history, "", &[]);
         let mut doc_tokens: u32 = 0;
         let mut image_tokens: u32 = 0;
         for att in &self.studio.pending_attachments {

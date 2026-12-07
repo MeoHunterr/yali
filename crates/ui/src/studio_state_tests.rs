@@ -141,7 +141,7 @@ fn turn_actions_edit_multiline_regenerate_fork_copy_and_export() -> anyhow::Resu
     assert!(matches!(
         regen_cmd,
         CoordinatorCommand::StartChatStream {
-            sync_messages: true,
+            sync_messages: false,
             ..
         }
     ));
@@ -149,6 +149,13 @@ fn turn_actions_edit_multiline_regenerate_fork_copy_and_export() -> anyhow::Resu
     assert_eq!(
         state.active_entries[3].message.content,
         "Regenerated second answer"
+    );
+    assert_eq!(
+        state.active_entries[3]
+            .sibling_nav
+            .as_ref()
+            .map(|n| (n.index, n.total)),
+        Some((1, 2))
     );
 
     let first_user_id = state.active_entries[0].message.id.clone();
@@ -162,12 +169,19 @@ fn turn_actions_edit_multiline_regenerate_fork_copy_and_export() -> anyhow::Resu
     assert!(matches!(
         edit_cmd,
         CoordinatorCommand::StartChatStream {
-            sync_messages: true,
+            sync_messages: false,
             ..
         }
     ));
     assert_eq!(state.active_entries.len(), 2);
     assert_eq!(state.active_entries[0].message.content, "Line 1\nLine 2");
+    assert_eq!(
+        state.active_entries[0]
+            .sibling_nav
+            .as_ref()
+            .map(|n| (n.index, n.total)),
+        Some((1, 2))
+    );
     assert_eq!(
         state.active_entries[1].message.content,
         "Fresh branch answer"

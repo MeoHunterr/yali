@@ -24,6 +24,7 @@ fn make_conv(
             ..GenerationParams::default()
         },
         messages: Vec::new(),
+        active_leaf_id: None,
         created_at_unix_ms: 1_000,
         updated_at_unix_ms: 1_000,
     })
@@ -46,6 +47,8 @@ fn make_msg(
         reasoning_content: reasoning.map(str::to_owned),
         metrics: None,
         created_at_unix_ms: created_at,
+        parent_id: None,
+        model_label: None,
     })
 }
 
@@ -80,6 +83,7 @@ fn append_message_is_idempotent_after_mid_stream_save_and_updates_fts() -> Resul
         completion_tokens: 34,
         tokens_per_second: 61.2,
         elapsed_ms: 550,
+        ttft_ms: None,
     });
     db.append_message(&final_asst)?;
 

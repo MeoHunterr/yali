@@ -54,6 +54,8 @@ fn multimodal_wire_payload_serializes_openai_image_url_parts_and_sampling() -> T
                 reasoning_content: None,
                 metrics: None,
                 created_at_unix_ms: 100,
+                parent_id: None,
+                model_label: None,
             },
             ChatMessage {
                 id: MessageId::new("m-asst-1")?,
@@ -64,6 +66,8 @@ fn multimodal_wire_payload_serializes_openai_image_url_parts_and_sampling() -> T
                 reasoning_content: None,
                 metrics: None,
                 created_at_unix_ms: 200,
+                parent_id: None,
+                model_label: None,
             },
         ],
         params: GenerationParams {
@@ -180,6 +184,8 @@ async fn passes_mmproj_flag_to_local_llama_server() -> TestResult {
             reasoning_content: None,
             metrics: None,
             created_at_unix_ms: 1,
+            parent_id: None,
+            model_label: None,
         }],
         params: GenerationParams::default(),
         offload_plan: None,
