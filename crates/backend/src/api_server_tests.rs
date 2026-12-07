@@ -344,8 +344,9 @@ async fn chat_completions_starts_and_switches_gguf_models_on_demand() -> TestRes
     Ok(())
 }
 
+#[cfg(unix)]
 #[tokio::test]
-async fn local_api_server_reuses_warm_q8_0_engine_without_restart() -> Result<(), Box<dyn Error>> {
+async fn local_api_server_reuses_warm_q8_0_engine_without_restart() -> TestResult {
     use crate::api_test_ping::send_loopback_test_request;
     use crate::llama_process::{
         LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager, VramSaverConfig,
@@ -366,8 +367,9 @@ async fn local_api_server_reuses_warm_q8_0_engine_without_restart() -> Result<()
     })?);
     let warm_spec = LlamaLaunchSpec::new(&model_path, 4096, None)?
         .with_vram_saver(true, yali_core::KvCacheQuant::Q8_0);
-    let cancel = CancellationToken::new();
-    let _ = llama.ensure_running(warm_spec, &cancel).await?;
+    let _ = llama
+        .ensure_running(warm_spec, &CancellationToken::new())
+        .await?;
     let warm_pid = llama.active_pid().await.ok_or("missing warm pid")?;
 
     let (log_tx, _log_rx) = mpsc::channel(16);
@@ -385,14 +387,10 @@ async fn local_api_server_reuses_warm_q8_0_engine_without_restart() -> Result<()
     .await?;
     srv.set_vram_saver(VramSaverConfig::new(true, yali_core::KvCacheQuant::Q8_0));
 
-    let http = reqwest::Client::new();
-    let ping = send_loopback_test_request(&http, srv.port(), None, "srv-q8-reuse").await;
+    let ping =
+        send_loopback_test_request(&reqwest::Client::new(), srv.port(), None, "srv-q8-reuse").await;
     assert_eq!(ping.status, 200, "unexpected ping error: {:?}", ping.error);
-    assert_eq!(
-        llama.active_pid().await,
-        Some(warm_pid),
-        "LocalApiServer must reuse warm Q8_0 llama-server PID without restarting to F16"
-    );
+    assert_eq!(llama.active_pid().await, Some(warm_pid));
 
     srv.stop().await;
     llama.shutdown().await?;
