@@ -8,7 +8,7 @@ use yali_core::{
     DownloadId, HardwareProfile, HubModelSummary, HubSearchQuery, OffloadPlan, QuantOption,
 };
 use yali_hardware::plan_offload_with_mmproj;
-use yali_hub::{DownloadEvent, DownloadManager, HubClient, HubClientConfig};
+use yali_hub::{DownloadEvent, DownloadManager, HubBrowseOptions, HubClient, HubClientConfig};
 use yali_storage::SqliteRepository;
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
@@ -93,11 +93,22 @@ async fn plan_registered_model_offload(
 
 impl CoordinatorWorker {
     pub(crate) fn dispatch_hub_search(&self, query: HubSearchQuery) {
+        self.dispatch_hub_search_with_options(query, HubBrowseOptions::default());
+    }
+
+    pub(crate) fn dispatch_hub_search_with_options(
+        &self,
+        query: HubSearchQuery,
+        options: HubBrowseOptions,
+    ) {
         let client = self.hub_client.clone();
         let hardware = self.hardware.clone();
         let tx = self.hub_events_tx.clone();
         tokio::spawn(async move {
-            let ev = match client.search_models(&query, hardware.as_ref()).await {
+            let ev = match client
+                .search_models_with_options(&query, hardware.as_ref(), options)
+                .await
+            {
                 Ok(results) => CoordinatorEvent::HubSearchResults { query, results },
                 Err(err) => CoordinatorEvent::Error(format!("Hub search failed: {err}")),
             };

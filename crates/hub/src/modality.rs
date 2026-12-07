@@ -75,7 +75,20 @@ const VISION_ID_HINTS: &[&str] = &[
     "minicpm-v",
     "internvl",
     "moondream",
+    "smolvlm",
+    "paligemma",
+    "idefics",
+    "molmo",
+    "gemma-3-4b",
+    "gemma-3-12b",
+    "gemma-3-27b",
+    "gemma3-4b",
+    "gemma3-12b",
+    "gemma3-27b",
+    "llama-3.2-11b-vision",
+    "llama-3.2-90b-vision",
 ];
+const TEXT_ONLY_GEMMA3_HINTS: &[&str] = &["gemma-3-1b", "gemma-3-270m", "gemma3-1b", "gemma3-270m"];
 const TOOL_TAGS: &[&str] = &[
     "tool-use",
     "tool_use",
@@ -83,21 +96,44 @@ const TOOL_TAGS: &[&str] = &[
     "function_calling",
     "tools",
     "agent",
+    "agentic",
 ];
-const TOOL_ID_HINTS: &[&str] = &["hermes", "functionary", "toolace", "watt-tool", "hammer"];
+const TOOL_ID_HINTS: &[&str] = &[
+    "hermes",
+    "functionary",
+    "toolace",
+    "watt-tool",
+    "hammer",
+    "command-r",
+    "command_r",
+    "xlam",
+    "gorilla",
+    "mistral-nemo",
+    "mistral-small",
+    "devstral",
+    "llama-3.1",
+    "llama-3.3",
+    "qwen2.5",
+    "qwen3",
+    "granite-3",
+];
 const REASONING_TAGS: &[&str] = &["reasoning", "thinking", "chain-of-thought", "cot"];
 const REASONING_ID_HINTS: &[&str] = &[
     "deepseek-r1",
     "-r1-",
     "-r1",
+    "r1-distill",
     "qwq",
     "qwen3",
     "thinking",
     "reason",
     "openthinker",
     "sky-t1",
+    "nemotron",
+    "deephermes",
+    "cogito",
 ];
-const CODING_TAGS: &[&str] = &["code", "coding", "code-generation"];
+const CODING_TAGS: &[&str] = &["code", "coding", "code-generation", "programming"];
 const CODING_ID_HINTS: &[&str] = &[
     "coder",
     "codestral",
@@ -105,6 +141,10 @@ const CODING_ID_HINTS: &[&str] = &[
     "codellama",
     "codegemma",
     "devstral",
+    "yi-coder",
+    "opencoder",
+    "granite-code",
+    "deepcoder",
 ];
 
 pub(crate) fn is_non_chat_model(raw: &RawHfModel, architecture: Option<&str>) -> bool {
@@ -161,25 +201,38 @@ pub(crate) fn infer_capabilities(
             .any(|t| candidates.iter().any(|c| t.eq_ignore_ascii_case(c)))
     };
 
+    let is_text_only_gemma3 = contains_any(&id_lower, TEXT_ONLY_GEMMA3_HINTS);
     let mut caps = Vec::with_capacity(4);
-    if has_mmproj
-        || matches!(
-            pipe,
-            "image-text-to-text" | "visual-question-answering" | "any-to-any"
-        )
-        || has_tag(VISION_TAGS)
-        || contains_any(&id_lower, VISION_ID_HINTS)
-        || contains_any(&arch_lower, &["vl", "llava", "clip", "mllama"])
+    if !is_text_only_gemma3
+        && (has_mmproj
+            || matches!(
+                pipe,
+                "image-text-to-text" | "visual-question-answering" | "any-to-any"
+            )
+            || has_tag(VISION_TAGS)
+            || contains_any(&id_lower, VISION_ID_HINTS)
+            || contains_any(&arch_lower, &["vl", "llava", "clip", "mllama", "pixtral"]))
     {
         caps.push(ModelCapability::Vision);
     }
     if has_tag(TOOL_TAGS)
-        || contains_any(&chat_tmpl, &["tool_calls", "<tools>", "[AVAILABLE_TOOLS]"])
+        || contains_any(
+            &chat_tmpl,
+            &[
+                "tool_calls",
+                "<tools>",
+                "[AVAILABLE_TOOLS]",
+                "<tool_call>",
+                "builtin_tools",
+            ],
+        )
         || contains_any(&id_lower, TOOL_ID_HINTS)
     {
         caps.push(ModelCapability::ToolUse);
     }
-    if has_tag(REASONING_TAGS) || contains_any(&id_lower, REASONING_ID_HINTS) {
+    if !is_text_only_gemma3
+        && (has_tag(REASONING_TAGS) || contains_any(&id_lower, REASONING_ID_HINTS))
+    {
         caps.push(ModelCapability::Reasoning);
     }
     if has_tag(CODING_TAGS) || contains_any(&id_lower, CODING_ID_HINTS) {

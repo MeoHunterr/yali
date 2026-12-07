@@ -317,18 +317,25 @@ fn hub_settings_dispatches_token_and_default_models_dir() -> anyhow::Result<()> 
 #[test]
 fn grouped_browse_recommendations_expand_and_collapse_cleanly() -> anyhow::Result<()> {
     let (mut state, _rx) = booted_hub_state();
-    let models = ["3B", "4B", "7B", "8B", "12B"]
+    let specs = [
+        ("Qwen3-4B-GGUF", "4B", "qwen2"),
+        ("Llama-3.1-8B-GGUF", "8B", "llama"),
+        ("gemma-3-4b-GGUF", "4B", "gemma"),
+        ("Mistral-7B-GGUF", "7B", "mistral"),
+        ("Phi-4-mini-3.8B-GGUF", "3.8B", "phi3"),
+    ];
+    let models = specs
         .into_iter()
         .enumerate()
-        .map(|(i, p)| HubModelSummary {
-            repo_id: format!("bartowski/Model-{i}-{p}-GGUF"),
+        .map(|(i, (name, p, arch))| HubModelSummary {
+            repo_id: format!("bartowski/{name}"),
             author: "bartowski".to_owned(),
-            display_name: format!("Model-{i}-{p}-GGUF"),
+            display_name: name.to_owned(),
             downloads: 50_000 + (i as u64) * 1_000,
             likes: 200,
             updated_at: Some("2026-12-04T00:00:00Z".to_owned()),
             parameter_label: Some(p.to_owned()),
-            architecture: Some("qwen2".to_owned()),
+            architecture: Some(arch.to_owned()),
             capabilities: vec![ModelCapability::Coding],
             is_verified: true,
             brand_kind: ModelBrand::Bartowski,

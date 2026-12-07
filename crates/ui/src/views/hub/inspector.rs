@@ -1,4 +1,6 @@
-use iced::widget::{button, column, container, markdown, progress_bar, row, scrollable, text};
+use iced::widget::{
+    button, column, container, markdown, progress_bar, row, scrollable, text, tooltip,
+};
 use iced::{Center, Element, Fill, Font};
 use yali_core::{DownloadState, HubModelDetails, QuantOption};
 use yali_hub::RecommendedQuant;
@@ -9,8 +11,8 @@ use crate::state::AppState;
 use crate::theme;
 use crate::views::hub::{fit_verdict_style, format_compact_count, format_size_gb};
 use crate::views::widgets::{
-    Tone, card_sized, empty_state, hairline_h, icon_button, icon_label_button, section_label,
-    single_line, split_row, status_pill, tag, wrapped,
+    Tone, card_sized, elide_middle, empty_state, hairline_h, icon_button, icon_label_button,
+    section_label, single_line, split_row, status_pill, tag, with_tooltip, wrapped,
 };
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
@@ -197,15 +199,25 @@ fn recommended_hero_card<'a>(
     .into()
 }
 
+fn elided_quant_label<'a>(label: &'a str, max_chars: usize, size: f32) -> Element<'a, UiMessage> {
+    let shown = elide_middle(label, max_chars);
+    let text_el = single_line(shown)
+        .size(size)
+        .font(Font::MONOSPACE)
+        .color(theme::p().text);
+    if label.chars().count() > max_chars {
+        with_tooltip(text_el, label, tooltip::Position::Top)
+    } else {
+        text_el.into()
+    }
+}
+
 fn recommended_meta_row<'a>(
     rec: &'a RecommendedQuant,
     matched_opt: Option<&'a QuantOption>,
 ) -> Element<'a, UiMessage> {
     let mut meta = row![
-        single_line(&rec.quant_label)
-            .size(14)
-            .font(Font::MONOSPACE)
-            .color(theme::p().text),
+        elided_quant_label(&rec.quant_label, 28, 14.0),
         single_line(format_size_gb(rec.total_bytes))
             .size(12)
             .color(theme::p().text_secondary),
@@ -234,10 +246,7 @@ fn quant_row<'a>(
 ) -> Element<'a, UiMessage> {
     let fit = fit_verdict_style(opt.fit_verdict);
     let mut info = row![
-        single_line(&opt.quant_label)
-            .size(12.5)
-            .font(Font::MONOSPACE)
-            .color(theme::p().text),
+        elided_quant_label(&opt.quant_label, 30, 12.5),
         single_line(format_size_gb(opt.total_bytes))
             .size(11.5)
             .color(theme::p().text_secondary),

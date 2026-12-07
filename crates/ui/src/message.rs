@@ -5,6 +5,7 @@ use yali_core::{
     BackendKind, ConversationId, DownloadId, EngineBackend, ExportFormat, KvCacheQuant, MessageId,
     ModelCapability, StreamEvent, ThemeMode,
 };
+use yali_hub::ModelFamily;
 
 pub use crate::chat_types::PendingConfirm;
 pub use crate::coordinator_messages::{BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent};
@@ -149,6 +150,8 @@ pub enum UiMessage {
     HubSearchSubmit,
     HubFitsDeviceToggled(bool),
     HubCapabilityToggled(ModelCapability),
+    HubFamilyFilterSelected(Option<ModelFamily>),
+    HubRefreshFeed,
     HubSortChanged(HubSortOption),
     HubClearFilters,
     HubToggleRecommendationsExpanded,

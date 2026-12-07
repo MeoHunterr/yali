@@ -1,12 +1,17 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use yali_core::{FitVerdict, HardwareProfile, HubModelSummary, ModelBrand, QuantOption};
 
 use crate::brand::{infer_family_brand, is_official_lab_author};
+use crate::family::{
+    ModelFamily, deterministic_rotation_jitter, effective_rotation_seed, infer_model_family,
+    is_merge_spam, spam_penalty,
+};
 use crate::modality::is_non_chat_id_or_arch;
 
 const GIB_F64: f64 = 1024.0 * 1024.0 * 1024.0;
 pub const MAX_HARDWARE_RECOMMENDATIONS: usize = 6;
+pub const MAX_PER_FAMILY_RECOMMENDATIONS: usize = 2;
 
 pub fn estimate_summary_q4_bytes(summary: &HubModelSummary) -> Option<u64> {
     let billions = parse_parameter_billions(summary)?;
@@ -35,29 +40,61 @@ pub fn recommend_models_for_hardware<'a>(
     candidates: &'a [HubModelSummary],
     hardware: Option<&HardwareProfile>,
 ) -> Vec<&'a HubModelSummary> {
-    let mut scored: Vec<(f64, &'a HubModelSummary)> = candidates
+    recommend_models_for_hardware_with_seed(candidates, hardware, effective_rotation_seed(0))
+}
+
+pub fn recommend_models_for_hardware_with_seed<'a>(
+    candidates: &'a [HubModelSummary],
+    hardware: Option<&HardwareProfile>,
+    rotation_seed: u64,
+) -> Vec<&'a HubModelSummary> {
+    let mut scored: Vec<(bool, f64, &'a HubModelSummary)> = candidates
         .iter()
-        .filter(|s| s.is_verified && !is_non_chat_id_or_arch(&s.repo_id, s.architecture.as_deref()))
+        .filter(|s| {
+            s.is_verified
+                && !is_merge_spam(s)
+                && !is_non_chat_id_or_arch(&s.repo_id, s.architecture.as_deref())
+        })
         .filter_map(|summary| {
-            let score = score_candidate_for_hardware(summary, hardware)?;
-            Some((score, summary))
+            let (fits_vram, score) =
+                score_candidate_for_hardware(summary, hardware, rotation_seed)?;
+            Some((fits_vram, score, summary))
         })
         .collect();
 
-    scored.sort_by(|(sa, a), (sb, b)| {
+    if hardware.is_some_and(|hw| !hw.gpus.is_empty() && hw.primary_free_vram_bytes() > 0)
+        && scored.iter().any(|(fits_vram, _, _)| *fits_vram)
+    {
+        scored.retain(|(fits_vram, _, _)| *fits_vram);
+    }
+
+    scored.sort_by(|(_, sa, a), (_, sb, b)| {
         sb.total_cmp(sa)
             .then_with(|| b.downloads.cmp(&a.downloads))
             .then_with(|| a.repo_id.cmp(&b.repo_id))
     });
 
-    let mut seen_families = HashSet::new();
+    select_diverse_recommendations(&scored)
+}
+
+fn select_diverse_recommendations<'a>(
+    scored: &[(bool, f64, &'a HubModelSummary)],
+) -> Vec<&'a HubModelSummary> {
+    let mut seen_stems = HashSet::new();
+    let mut family_counts: HashMap<ModelFamily, usize> = HashMap::new();
     let mut picked = Vec::with_capacity(MAX_HARDWARE_RECOMMENDATIONS);
-    for (_, summary) in scored {
-        let stem_key = normalized_model_stem(&summary.display_name);
-        if seen_families.insert(stem_key) {
-            picked.push(summary);
+
+    for cap in 1..=MAX_PER_FAMILY_RECOMMENDATIONS {
+        for &(_, _, summary) in scored {
             if picked.len() >= MAX_HARDWARE_RECOMMENDATIONS {
-                break;
+                return picked;
+            }
+            let stem = normalized_model_stem(&summary.display_name);
+            let family = infer_model_family(summary);
+            let used = family_counts.get(&family).copied().unwrap_or(0);
+            if used < cap && seen_stems.insert(stem) {
+                *family_counts.entry(family).or_insert(0) += 1;
+                picked.push(summary);
             }
         }
     }
@@ -70,7 +107,9 @@ pub fn rank_query_results(items: &mut [HubModelSummary], raw_query: &str) {
         return;
     }
     items.sort_by_key(|summary| {
-        if !summary.is_verified {
+        if is_merge_spam(summary) {
+            3_u8
+        } else if !summary.is_verified {
             2_u8
         } else if matches_official_lab_query(summary, &q) {
             0_u8
@@ -108,51 +147,58 @@ fn matches_official_lab_query(summary: &HubModelSummary, query_lower: &str) -> b
 fn score_candidate_for_hardware(
     summary: &HubModelSummary,
     hardware: Option<&HardwareProfile>,
-) -> Option<f64> {
+    rotation_seed: u64,
+) -> Option<(bool, f64)> {
     let params_b = parse_parameter_billions(summary);
-    let approx_bytes = estimate_summary_q4_bytes(summary).unwrap_or(4_500_000_000);
+    let estimated_q4 = estimate_summary_q4_bytes(summary);
 
-    let mut score = if let Some(hw) = hardware {
+    let (fits_vram, mut score) = if let Some(hw) = hardware {
+        let approx_bytes = estimated_q4.unwrap_or(6_500_000_000);
         let verdict = FitVerdict::evaluate(hw, approx_bytes, None);
         if !verdict.fits_on_device() {
             return None;
         }
         let tier_score = score_parameter_sweet_spot(params_b, hw)?;
+        let confirmed_vram = estimated_q4.is_some() && verdict == FitVerdict::FitsInVram;
         let fit_bonus = match verdict {
-            FitVerdict::FitsInVram => 38.0,
-            FitVerdict::PartialGpuOffload => 14.0,
+            FitVerdict::FitsInVram if confirmed_vram => 65.0,
+            FitVerdict::FitsInVram => 20.0,
+            FitVerdict::PartialGpuOffload => -18.0,
             FitVerdict::FitsInSystemRam if hw.gpus.is_empty() => 18.0,
-            FitVerdict::FitsInSystemRam => -24.0,
+            FitVerdict::FitsInSystemRam => -36.0,
             FitVerdict::LikelyTooLarge => return None,
         };
-        tier_score + fit_bonus
+        (confirmed_vram, tier_score + fit_bonus)
     } else {
-        match params_b {
+        let base = match params_b {
             Some(b) if (3.0..=9.5).contains(&b) => 85.0,
             Some(b) if (1.0..3.0).contains(&b) => 65.0,
             Some(b) if b > 20.0 => 20.0,
             _ => 50.0,
-        }
+        };
+        (false, base)
     };
 
-    // Combine log-scaled adoption metrics so popular verified repos win ties without dwarfing VRAM fit.
-    score += ((summary.downloads as f64) + 1.0).log10() * 5.5;
-    score += ((summary.likes as f64) + 1.0).log10() * 4.5;
+    // Combine log-scaled adoption metrics with bounded daily rotation so verified VRAM-fitting repos rotate cleanly.
+    score += ((summary.downloads as f64) + 1.0).log10() * 5.0;
+    score += ((summary.likes as f64) + 1.0).log10() * 4.0;
     score += (summary.capabilities.len() as f64) * 3.0;
     if is_official_lab_author(&summary.author) {
         score += 6.0;
     }
-    Some(score)
+    score += deterministic_rotation_jitter(&summary.repo_id, rotation_seed) * 4.5;
+    score -= spam_penalty(summary);
+    Some((fits_vram, score))
 }
 
 fn score_parameter_sweet_spot(params_b: Option<f64>, hw: &HardwareProfile) -> Option<f64> {
     let vram_gib = (hw
-        .primary_total_vram_bytes()
-        .max(hw.primary_free_vram_bytes()) as f64)
+        .primary_free_vram_bytes()
+        .max(hw.primary_total_vram_bytes()) as f64)
         / GIB_F64;
     let ram_gib = (hw.available_system_ram_bytes as f64) / GIB_F64;
     let Some(b) = params_b else {
-        return Some(42.0);
+        return Some(32.0);
     };
 
     if hw.gpus.is_empty() || vram_gib < 6.0 {
@@ -166,12 +212,12 @@ fn score_parameter_sweet_spot(params_b: Option<f64>, hw: &HardwareProfile) -> Op
     } else if vram_gib < 16.0 {
         if (3.8..=9.5).contains(&b) {
             Some(118.0)
-        } else if (9.5..=14.8).contains(&b) {
-            Some(92.0)
         } else if (1.0..3.8).contains(&b) {
-            Some(82.0)
+            Some(94.0)
+        } else if (9.5..=14.8).contains(&b) {
+            Some(76.0)
         } else if (0.5..1.0).contains(&b) {
-            Some(48.0)
+            Some(62.0)
         } else {
             None
         }
@@ -180,11 +226,11 @@ fn score_parameter_sweet_spot(params_b: Option<f64>, hw: &HardwareProfile) -> Op
     } else if (12.0..20.0).contains(&b) {
         Some(102.0)
     } else if (6.5..12.0).contains(&b) {
-        Some(68.0)
+        Some(74.0)
     } else if b > 36.0 && vram_gib >= 36.0 {
         Some(92.0)
     } else {
-        Some(28.0)
+        Some(34.0)
     }
 }
 

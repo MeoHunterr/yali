@@ -4,7 +4,7 @@ use yali_core::{FitVerdict, HardwareProfile, HubModelSummary, HubSearchQuery, Hu
 
 use crate::modality::is_non_chat_model;
 use crate::parser::{RawHfModel, parse_summary_with_fit_hint};
-use crate::recommend::recommend_models_for_hardware;
+use crate::recommend::recommend_models_for_hardware_with_seed;
 
 pub(crate) fn filter_raw_summaries(
     raw_items: &[RawHfModel],
@@ -45,14 +45,16 @@ pub(crate) fn truncate_preserving_recommendations(
     items: Vec<HubModelSummary>,
     limit: usize,
     hardware: Option<&HardwareProfile>,
+    rotation_seed: u64,
 ) -> Vec<HubModelSummary> {
     if items.len() <= limit {
         return items;
     }
-    let rec_ids: HashSet<String> = recommend_models_for_hardware(&items, hardware)
-        .into_iter()
-        .map(|s| s.repo_id.clone())
-        .collect();
+    let rec_ids: HashSet<String> =
+        recommend_models_for_hardware_with_seed(&items, hardware, rotation_seed)
+            .into_iter()
+            .map(|s| s.repo_id.clone())
+            .collect();
     let mut kept = Vec::with_capacity(limit);
     let mut deferred_recs = Vec::new();
     for item in items {

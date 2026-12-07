@@ -68,6 +68,8 @@ mod p28_ergonomics_tests;
 #[cfg(test)]
 mod p29_branching_tests;
 #[cfg(test)]
+mod p30_discovery_tests;
+#[cfg(test)]
 mod security_ui_tests;
 #[cfg(test)]
 mod server_state_tests;

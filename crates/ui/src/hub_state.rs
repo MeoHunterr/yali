@@ -6,13 +6,13 @@ use yali_core::{
     HubSearchQuery, HubSortOrder, ModelCapability, QuantOption,
 };
 use yali_hub::{
-    RecommendedQuant, estimate_summary_q4_bytes, recommend_models_for_hardware,
-    recommend_quant_for_hardware,
+    ModelFamily, RecommendedQuant, effective_rotation_seed, estimate_summary_q4_bytes,
+    infer_model_family, recommend_models_for_hardware_with_seed, recommend_quant_for_hardware,
 };
 
 use crate::message::LibraryTab;
 
-const HUB_SEARCH_LIMIT: u32 = 36;
+const HUB_SEARCH_LIMIT: u32 = 48;
 pub const COLLAPSED_RECOMMENDATION_COUNT: usize = 3;
 
 #[derive(Debug, Default)]
@@ -32,6 +32,8 @@ pub struct HubState {
     pub sort_order: HubSortOrder,
     pub fits_device_only: bool,
     pub capability_filter: Option<ModelCapability>,
+    pub family_filter: Option<ModelFamily>,
+    pub refresh_seed: u32,
     pub results: Vec<HubModelSummary>,
     pub result_cache: HubResultCache,
     pub recommendations_expanded: bool,
@@ -74,10 +76,12 @@ impl HubState {
             .iter()
             .map(|&idx| self.results[idx].clone())
             .collect();
-        let ranked_ids: Vec<String> = recommend_models_for_hardware(&filtered, hardware)
-            .into_iter()
-            .map(|s| s.repo_id.clone())
-            .collect();
+        let seed = effective_rotation_seed(self.refresh_seed);
+        let ranked_ids: Vec<String> =
+            recommend_models_for_hardware_with_seed(&filtered, hardware, seed)
+                .into_iter()
+                .map(|s| s.repo_id.clone())
+                .collect();
         let total_recommended = ranked_ids.len();
         let limit = if self.recommendations_expanded {
             total_recommended
@@ -185,6 +189,12 @@ impl HubState {
         if self
             .capability_filter
             .is_some_and(|cap| !summary.capabilities.contains(&cap))
+        {
+            return false;
+        }
+        if self
+            .family_filter
+            .is_some_and(|fam| infer_model_family(summary) != fam)
         {
             return false;
         }

@@ -94,6 +94,11 @@ pub enum CoordinatorCommand {
         summary: Box<HubModelSummary>,
         option: Box<QuantOption>,
     },
+    SearchHubWithOptions {
+        query: HubSearchQuery,
+        refresh_seed: u32,
+        bypass_cache: bool,
+    },
     SaveHubSettings {
         hf_token: Option<String>,
         default_models_dir: String,

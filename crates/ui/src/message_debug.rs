@@ -129,6 +129,15 @@ fn fmt_studio_command(cmd: &CoordinatorCommand, f: &mut fmt::Formatter<'_>) -> f
             .debug_struct("StartHubDownload")
             .field("download_id", download_id)
             .finish(),
+        CoordinatorCommand::SearchHubWithOptions {
+            refresh_seed,
+            bypass_cache,
+            ..
+        } => f
+            .debug_struct("SearchHubWithOptions")
+            .field("refresh_seed", refresh_seed)
+            .field("bypass_cache", bypass_cache)
+            .finish(),
         CoordinatorCommand::UpsertPromptPreset(p) => {
             f.debug_tuple("UpsertPromptPreset").field(&p.id).finish()
         }

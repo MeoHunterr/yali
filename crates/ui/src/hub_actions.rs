@@ -80,18 +80,23 @@ impl AppState {
                 self.hub.rebuild_result_cache(self.hardware.as_ref());
                 self.trigger_hub_search();
             }
+            UiMessage::HubFamilyFilterSelected(family) => {
+                self.hub.family_filter = if family.is_some() && self.hub.family_filter == family {
+                    None
+                } else {
+                    family
+                };
+                self.hub.rebuild_result_cache(self.hardware.as_ref());
+            }
+            UiMessage::HubRefreshFeed => {
+                self.hub.refresh_seed = self.hub.refresh_seed.wrapping_add(1);
+                self.trigger_hub_search_with_options(true);
+            }
             UiMessage::HubSortChanged(opt) => {
                 self.hub.sort_order = opt.0;
                 self.trigger_hub_search();
             }
-            UiMessage::HubClearFilters => {
-                self.hub.fits_device_only = false;
-                self.hub.capability_filter = None;
-                self.hub.recommendations_expanded = false;
-                self.hub.sort_order = HubSortOrder::Trending;
-                self.hub.rebuild_result_cache(self.hardware.as_ref());
-                self.trigger_hub_search();
-            }
+            UiMessage::HubClearFilters => self.clear_hub_filters(),
             UiMessage::HubToggleRecommendationsExpanded => {
                 self.hub.recommendations_expanded = !self.hub.recommendations_expanded;
                 self.hub.rebuild_result_cache(self.hardware.as_ref());
@@ -100,6 +105,16 @@ impl AppState {
             UiMessage::HubSelectQuant(label) => self.hub.selected_quant_label = Some(label),
             other => self.handle_download_and_hub_settings(other),
         }
+    }
+
+    fn clear_hub_filters(&mut self) {
+        self.hub.fits_device_only = false;
+        self.hub.capability_filter = None;
+        self.hub.family_filter = None;
+        self.hub.recommendations_expanded = false;
+        self.hub.sort_order = HubSortOrder::Trending;
+        self.hub.rebuild_result_cache(self.hardware.as_ref());
+        self.trigger_hub_search();
     }
 
     fn handle_download_and_hub_settings(&mut self, message: UiMessage) {
@@ -130,10 +145,22 @@ impl AppState {
     }
 
     pub(crate) fn trigger_hub_search(&mut self) {
+        self.trigger_hub_search_with_options(false);
+    }
+
+    fn trigger_hub_search_with_options(&mut self, bypass_cache: bool) {
         self.hub.search_loading = true;
         self.hub.initial_search_requested = true;
         let query = self.hub.current_query();
-        self.dispatch(CoordinatorCommand::Core(AppCommand::SearchHub { query }));
+        if bypass_cache || self.hub.refresh_seed > 0 {
+            self.dispatch(CoordinatorCommand::SearchHubWithOptions {
+                query,
+                refresh_seed: self.hub.refresh_seed,
+                bypass_cache,
+            });
+        } else {
+            self.dispatch(CoordinatorCommand::Core(AppCommand::SearchHub { query }));
+        }
     }
 
     fn select_hub_model(&mut self, repo_id: String) {

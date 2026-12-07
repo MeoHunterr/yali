@@ -4,6 +4,7 @@ use futures::SinkExt;
 use futures::channel::mpsc as futures_mpsc;
 use yali_core::{BackendKind, GenerationParams};
 use yali_hardware::{inspect_mmproj_file, plan_offload_with_mmproj};
+use yali_hub::HubBrowseOptions;
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
 use crate::coordinator_mmproj::mmproj_file_size_if_present;
@@ -44,6 +45,20 @@ impl CoordinatorWorker {
             }
             CoordinatorCommand::ShutdownForExit => self.shutdown_for_exit(output).await,
             CoordinatorCommand::ResyncLibraryModels => self.resync_library_models(output).await,
+            CoordinatorCommand::SearchHubWithOptions {
+                query,
+                refresh_seed,
+                bypass_cache,
+            } => {
+                self.dispatch_hub_search_with_options(
+                    query,
+                    HubBrowseOptions {
+                        refresh_seed,
+                        bypass_cache,
+                    },
+                );
+                Ok(())
+            }
             other => self.execute_aux_command(other, output).await,
         }
     }

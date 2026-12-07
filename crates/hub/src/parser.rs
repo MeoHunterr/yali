@@ -14,7 +14,7 @@ pub(crate) enum RawHfGated {
     Mode(String),
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct RawHfModel {
     pub id: Option<String>,
@@ -39,7 +39,7 @@ pub(crate) struct RawHfModel {
     pub siblings: Vec<RawHfSibling>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct RawHfGgufMeta {
     #[serde(deserialize_with = "de_opt_u64")]
@@ -50,14 +50,14 @@ pub(crate) struct RawHfGgufMeta {
     pub chat_template: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct RawHfParamMeta {
     #[serde(deserialize_with = "de_opt_u64")]
     pub total: Option<u64>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct RawHfConfig {
     pub model_type: Option<String>,

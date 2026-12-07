@@ -8,18 +8,22 @@ use yali_core::{
     validate_relative_filename, validate_repo_id,
 };
 
+use crate::browse::{BrowseCache, HubBrowseOptions};
 use crate::client_filter::{
     encode_uri_component, filter_raw_summaries, sort_summaries, truncate_preserving_recommendations,
 };
 use crate::error::HubError;
+use crate::family::effective_rotation_seed;
 use crate::http::{
     DEFAULT_CONNECT_TIMEOUT, MAX_README_RESPONSE_BYTES, YALI_USER_AGENT, build_http_client,
     decode_json_response, is_https_or_loopback_http, read_bounded_bytes,
 };
 use crate::parser::{RawHfModel, parse_model_details};
+use crate::rank::{deduplicate_by_canonical_stem, interleave_browse_results};
 use crate::recommend::rank_query_results;
 
 pub const DEFAULT_HUB_BASE_URL: &str = "https://huggingface.co";
+pub const MAX_BROWSE_RESULTS: usize = 60;
 pub const STAFF_PICK_QUERIES: &[&str] = &[
     "Qwen2.5-GGUF",
     "Llama-3.3-GGUF",
@@ -64,6 +68,7 @@ pub struct HubClient {
     base_url: String,
     hf_token: Arc<RwLock<Option<String>>>,
     staff_pick_queries: Vec<String>,
+    browse_cache: Arc<RwLock<BrowseCache>>,
 }
 
 impl fmt::Debug for HubClient {
@@ -97,6 +102,7 @@ impl HubClient {
             base_url: trimmed_url,
             hf_token: Arc::new(RwLock::new(clean_token)),
             staff_pick_queries: config.staff_pick_queries,
+            browse_cache: Arc::new(RwLock::new(BrowseCache::default())),
         })
     }
 
@@ -117,6 +123,14 @@ impl HubClient {
         guard.clone()
     }
 
+    pub fn clear_browse_cache(&self) {
+        let mut guard = match self.browse_cache.write() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        guard.clear();
+    }
+
     pub(crate) fn http_client(&self) -> &reqwest::Client {
         &self.http
     }
@@ -126,37 +140,61 @@ impl HubClient {
         query: &HubSearchQuery,
         hardware: Option<&HardwareProfile>,
     ) -> Result<Vec<HubModelSummary>, CoreError> {
+        self.search_models_with_options(query, hardware, HubBrowseOptions::default())
+            .await
+    }
+
+    pub async fn search_models_with_options(
+        &self,
+        query: &HubSearchQuery,
+        hardware: Option<&HardwareProfile>,
+        options: HubBrowseOptions,
+    ) -> Result<Vec<HubModelSummary>, CoreError> {
         query.validate()?;
+        if options.bypass_cache {
+            self.clear_browse_cache();
+        }
         let trimmed = query.query.trim();
         let is_browse = trimmed.is_empty();
         let used_staff_picks = is_browse && !self.staff_pick_queries.is_empty();
+        let rotation_seed = effective_rotation_seed(options.refresh_seed);
         let raw_items = if is_browse {
             if used_staff_picks {
                 self.fetch_staff_picks(query.sort, query.limit).await?
             } else {
-                self.fetch_live_browse_feed(query.sort, query.limit).await?
+                self.fetch_live_browse_feed(query, rotation_seed, options.bypass_cache)
+                    .await?
             }
         } else {
             let fetch_limit = query.limit.clamp(1, 100).max(query.limit.min(60));
-            self.fetch_search_page(Some(trimmed), query.sort, fetch_limit)
+            self.fetch_search_page_with_pipeline(Some(trimmed), None, query.sort, fetch_limit)
                 .await?
         };
 
         let mut filtered = filter_raw_summaries(&raw_items, query, hardware, is_browse);
+        let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
         if !is_browse {
             rank_query_results(&mut filtered, trimmed);
-        } else if used_staff_picks || query.sort != HubSortOrder::Trending {
-            sort_summaries(&mut filtered, query.sort);
-        }
-        let limit = usize::try_from(query.limit).unwrap_or(usize::MAX);
-        if is_browse {
-            Ok(truncate_preserving_recommendations(
-                filtered, limit, hardware,
-            ))
-        } else {
             filtered.truncate(limit);
-            Ok(filtered)
+            return Ok(filtered);
         }
+        if used_staff_picks {
+            sort_summaries(&mut filtered, query.sort);
+            return Ok(truncate_preserving_recommendations(
+                filtered,
+                limit,
+                hardware,
+                rotation_seed,
+            ));
+        }
+        let deduped = deduplicate_by_canonical_stem(filtered);
+        let interleaved = interleave_browse_results(deduped, query.sort, rotation_seed);
+        Ok(truncate_preserving_recommendations(
+            interleaved,
+            limit.min(MAX_BROWSE_RESULTS),
+            hardware,
+            rotation_seed,
+        ))
     }
 
     pub async fn fetch_model_details(
@@ -221,61 +259,18 @@ impl HubClient {
         }
     }
 
-    async fn fetch_live_browse_feed(
-        &self,
-        sort: HubSortOrder,
-        limit: u32,
-    ) -> Result<Vec<RawHfModel>, CoreError> {
-        let primary_limit = limit.clamp(16, 48);
-        let secondary_limit = (limit / 2).clamp(8, 24);
-        let family_limit = 12_u32;
-        let secondary_sort = if sort == HubSortOrder::Trending {
-            HubSortOrder::RecentlyUpdated
-        } else {
-            HubSortOrder::Trending
-        };
-        let (primary_res, secondary_res, downloads_res, qwen_res, gemma_res, llama_res) = tokio::join!(
-            self.fetch_search_page(None, sort, primary_limit),
-            self.fetch_search_page(None, secondary_sort, secondary_limit),
-            async {
-                if sort == HubSortOrder::Trending {
-                    self.fetch_search_page(None, HubSortOrder::MostDownloads, secondary_limit)
-                        .await
-                } else {
-                    Ok(Vec::new())
-                }
-            },
-            self.fetch_search_page(Some("Qwen3"), HubSortOrder::MostDownloads, family_limit),
-            self.fetch_search_page(Some("gemma-3"), HubSortOrder::MostDownloads, family_limit),
-            self.fetch_search_page(Some("Llama-3"), HubSortOrder::MostDownloads, family_limit),
-        );
-        let mut combined = primary_res?;
-        for mut batch in [secondary_res, downloads_res, qwen_res, gemma_res, llama_res]
-            .into_iter()
-            .flatten()
-        {
-            combined.append(&mut batch);
-        }
-        Ok(combined)
+    pub(crate) fn browse_cache(&self) -> &Arc<RwLock<BrowseCache>> {
+        &self.browse_cache
     }
 
-    async fn fetch_staff_picks(
-        &self,
-        sort: HubSortOrder,
-        limit: u32,
-    ) -> Result<Vec<RawHfModel>, CoreError> {
-        let per_query = (limit / 2).clamp(4, 25);
-        let mut combined = Vec::new();
-        for pick in &self.staff_pick_queries {
-            let mut batch = self.fetch_search_page(Some(pick), sort, per_query).await?;
-            combined.append(&mut batch);
-        }
-        Ok(combined)
+    pub(crate) fn staff_pick_queries(&self) -> &[String] {
+        &self.staff_pick_queries
     }
 
-    async fn fetch_search_page(
+    pub(crate) async fn fetch_search_page_with_pipeline(
         &self,
         search: Option<&str>,
+        pipeline_tag: Option<&str>,
         sort: HubSortOrder,
         limit: u32,
     ) -> Result<Vec<RawHfModel>, CoreError> {
@@ -289,6 +284,10 @@ impl HubClient {
             "{}/api/models?filter=gguf&{sort_clause}&limit={limit}&full=true",
             self.base_url
         );
+        if let Some(tag) = pipeline_tag.filter(|s| !s.is_empty()) {
+            url.push_str("&pipeline_tag=");
+            url.push_str(&encode_uri_component(tag));
+        }
         if let Some(q) = search.filter(|s| !s.is_empty()) {
             url.push_str("&search=");
             url.push_str(&encode_uri_component(q));
