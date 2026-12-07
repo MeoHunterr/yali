@@ -7,7 +7,8 @@ use std::time::Duration;
 use yali_core::CancellationToken;
 
 #[cfg(unix)]
-use crate::llama_process::{LlamaLaunchSpec, LlamaServerConfig, LlamaServerManager};
+use crate::llama_process::LlamaLaunchSpec;
+use crate::llama_process::{LlamaServerConfig, LlamaServerManager};
 #[cfg(unix)]
 use crate::process_tests::{create_dummy_gguf, ensure_mock_launcher};
 
