@@ -7,6 +7,7 @@ use yali_hardware::{inspect_mmproj_file, plan_offload_with_mmproj};
 
 use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY, SETTINGS_KEY};
 use crate::coordinator_mmproj::mmproj_file_size_if_present;
+use crate::coordinator_preload::LocalModelLoadRequest;
 use crate::message::{CoordinatorCommand, CoordinatorEvent, UiMessage};
 
 impl CoordinatorWorker {
@@ -78,9 +79,30 @@ impl CoordinatorWorker {
             CoordinatorCommand::SyncVramSaver {
                 flash_attention,
                 kv_cache_quant,
+                ctx_size,
             } => {
-                self.sync_vram_saver(flash_attention, kv_cache_quant);
+                self.sync_engine_spec(ctx_size, flash_attention, kv_cache_quant);
                 Ok(())
+            }
+            CoordinatorCommand::LoadLocalModel {
+                model_id,
+                ctx_size,
+                offload_plan,
+                flash_attention,
+                kv_cache_quant,
+                vision_enabled,
+                load_seq,
+            } => {
+                self.load_local_model(LocalModelLoadRequest {
+                    model_id,
+                    ctx_size,
+                    offload_plan,
+                    flash_attention,
+                    kv_cache_quant,
+                    vision_enabled,
+                    load_seq,
+                })
+                .await
             }
             other => self.execute_studio_command(other, output).await,
         }

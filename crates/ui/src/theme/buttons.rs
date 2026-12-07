@@ -186,3 +186,32 @@ pub fn stop_button(_theme: &Theme, status: button::Status) -> button::Style {
     };
     flat(bg, pal.text)
 }
+
+pub fn amber_primary_button(_theme: &Theme, status: button::Status) -> button::Style {
+    let pal = p();
+    let fg = Color::from_rgb8(0x18, 0x12, 0x05);
+    let hover = Color::from_rgb8(0xFB, 0xBF, 0x24);
+    let pressed = Color::from_rgb8(0xD9, 0x77, 0x06);
+    match status {
+        button::Status::Active => flat(WARNING, fg),
+        button::Status::Hovered => flat(hover, fg),
+        button::Status::Pressed => flat(pressed, fg),
+        button::Status::Disabled => flat(pal.hover, pal.text_muted),
+    }
+}
+
+pub fn floating_scroll_pill(_theme: &Theme, status: button::Status) -> button::Style {
+    let pal = p();
+    let bg = match status {
+        button::Status::Hovered | button::Status::Pressed => pal.hover,
+        _ => pal.surface,
+    };
+    button::Style {
+        shadow: Shadow {
+            color: pal.shadow,
+            offset: Vector::new(0.0, 2.0),
+            blur_radius: 10.0,
+        },
+        ..outlined(bg, pal.text, pal.border_strong, RADIUS_PILL)
+    }
+}

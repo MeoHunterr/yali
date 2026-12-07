@@ -16,9 +16,11 @@ pub enum Icon {
     Plus,
     Paperclip,
     ArrowUp,
+    ArrowDown,
     StopSquare,
     Cpu,
     Sparkles,
+    Zap,
     Eye,
     Wrench,
     Code,
@@ -44,7 +46,7 @@ pub enum Icon {
 }
 
 impl Icon {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 36] = [
         Self::Chat,
         Self::Search,
         Self::Library,
@@ -54,9 +56,11 @@ impl Icon {
         Self::Plus,
         Self::Paperclip,
         Self::ArrowUp,
+        Self::ArrowDown,
         Self::StopSquare,
         Self::Cpu,
         Self::Sparkles,
+        Self::Zap,
         Self::Eye,
         Self::Wrench,
         Self::Code,
@@ -93,7 +97,7 @@ impl Icon {
     }
 }
 
-const GEOMETRY: [&str; 34] = [
+const GEOMETRY: [&str; 36] = [
     r#"<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>"#,
     r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>"#,
     r#"<path d="m16 6 4 14"/><path d="M12 6v14"/><path d="M8 8v12"/><path d="M4 4v16"/>"#,
@@ -103,9 +107,11 @@ const GEOMETRY: [&str; 34] = [
     r#"<path d="M12 5v14M5 12h14"/>"#,
     r#"<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>"#,
     r#"<path d="M12 19V5M5 12l7-7 7 7"/>"#,
+    r#"<path d="M12 5v14M5 12l7 7 7-7"/>"#,
     r#"<rect x="6" y="6" width="12" height="12" rx="2" fill="white"/>"#,
     r#"<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>"#,
     r#"<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15v4M17 17h4M5 3v3M3.5 4.5h3"/>"#,
+    r#"<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>"#,
     r#"<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>"#,
     r#"<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94z"/>"#,
     r#"<path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/>"#,

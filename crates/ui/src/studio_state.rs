@@ -242,6 +242,7 @@ impl AppState {
             self.dispatch(CoordinatorCommand::SyncVramSaver {
                 flash_attention: params.flash_attention,
                 kv_cache_quant: params.kv_cache_quant,
+                ctx_size: params.context_length,
             });
         }
     }

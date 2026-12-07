@@ -25,6 +25,12 @@ impl AppState {
                 mmproj_size_bytes,
                 notice,
             } => self.apply_registered_model(model, offload_plan, mmproj_size_bytes, notice),
+            CoordinatorEvent::ModelLoadFinished {
+                display_name,
+                load_seq,
+                error,
+                ..
+            } => self.handle_model_load_finished(display_name, load_seq, error),
             CoordinatorEvent::SearchCompleted {
                 query,
                 matching_ids,

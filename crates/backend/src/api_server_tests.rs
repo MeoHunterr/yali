@@ -365,7 +365,7 @@ async fn local_api_server_reuses_warm_q8_0_engine_without_restart() -> TestResul
         shutdown_timeout: Duration::from_secs(2),
         extra_args: Vec::new(),
     })?);
-    let warm_spec = LlamaLaunchSpec::new(&model_path, 4096, None)?
+    let warm_spec = LlamaLaunchSpec::new(&model_path, 8192, None)?
         .with_vram_saver(true, yali_core::KvCacheQuant::Q8_0);
     let _ = llama
         .ensure_running(warm_spec, &CancellationToken::new())
@@ -386,6 +386,7 @@ async fn local_api_server_reuses_warm_q8_0_engine_without_restart() -> TestResul
     )
     .await?;
     srv.set_vram_saver(VramSaverConfig::new(true, yali_core::KvCacheQuant::Q8_0));
+    srv.set_default_ctx_size(8192);
 
     let ping =
         send_loopback_test_request(&reqwest::Client::new(), srv.port(), None, "srv-q8-reuse").await;

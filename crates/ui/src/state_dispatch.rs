@@ -1,12 +1,13 @@
 use std::time::Duration;
 
 use iced::Task;
-use iced::widget::text_editor;
+use iced::widget::{operation, scrollable, text_editor};
 use yali_core::{AppCommand, MessageId};
 
 use crate::layout_state::{shortcut_message, unfocus_all};
 use crate::message::{CoordinatorCommand, CoordinatorEvent, UiMessage};
 use crate::state::AppState;
+use crate::views::chat::CHAT_FEED_SCROLL_ID;
 use crate::views::chat::markdown_view::find_code_block_by_index;
 
 const TOAST_AUTO_DISMISS_SECS: u64 = 4;
@@ -67,11 +68,17 @@ impl AppState {
                 self.handle_file_dropped(path);
                 Task::none()
             }
+            UiMessage::ScrollChatToBottom => {
+                self.layout.chat_pinned_to_bottom = true;
+                self.layout.show_scroll_to_bottom = false;
+                operation::snap_to(CHAT_FEED_SCROLL_ID, scrollable::RelativeOffset::END)
+            }
             UiMessage::SubmitPrompt => {
                 if self.has_blocking_overlay() {
                     return Task::none();
                 }
                 self.layout.chat_pinned_to_bottom = true;
+                self.layout.show_scroll_to_bottom = false;
                 self.submit_prompt();
                 self.snap_chat_to_bottom()
             }
@@ -216,6 +223,7 @@ impl AppState {
             UiMessage::Coordinator(ev) => self.handle_coordinator_event(ev),
             other => {
                 if !self.handle_layout_message(other.clone())
+                    && !self.handle_preload_message(other.clone())
                     && !self.handle_model_ui_message(other.clone())
                     && !self.handle_studio_ux_message(other.clone())
                     && !self.handle_turn_action_message(other.clone())

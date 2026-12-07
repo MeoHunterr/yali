@@ -1,7 +1,38 @@
-use yali_core::{KvCacheQuant, SamplingProfile, SystemPromptPreset};
+use yali_core::{KvCacheQuant, MAX_CONTEXT_LENGTH, SamplingProfile, SystemPromptPreset};
 
 use crate::message::{CoordinatorCommand, SamplingChoice, UiMessage};
 use crate::state::{AppState, now_unix_ms};
+
+pub const MIN_CTX_SIZE: u32 = 512;
+pub const CTX_SLIDER_STEP: u32 = 512;
+pub const DEFAULT_CTX_CEILING: u32 = 32_768;
+pub const CTX_PRESETS: [(&str, u32); 5] = [
+    ("2K", 2_048),
+    ("4K", 4_096),
+    ("8K", 8_192),
+    ("16K", 16_384),
+    ("32K", 32_768),
+];
+
+pub fn effective_ctx_ceiling(model_ctx: Option<u32>, current: u32) -> u32 {
+    model_ctx
+        .unwrap_or(0)
+        .max(DEFAULT_CTX_CEILING)
+        .max(current)
+        .min(MAX_CONTEXT_LENGTH)
+}
+
+pub fn clamp_ctx_size(raw: u32, model_max_ctx: Option<u32>) -> u32 {
+    let ceiling = model_max_ctx
+        .map_or(MAX_CONTEXT_LENGTH, |m| m.max(MIN_CTX_SIZE))
+        .min(MAX_CONTEXT_LENGTH);
+    raw.clamp(MIN_CTX_SIZE, ceiling)
+}
+
+pub fn snap_ctx_step(raw: u32, model_max_ctx: Option<u32>) -> u32 {
+    let snapped = raw.saturating_add(CTX_SLIDER_STEP / 2) / CTX_SLIDER_STEP * CTX_SLIDER_STEP;
+    clamp_ctx_size(snapped, model_max_ctx)
+}
 
 impl AppState {
     pub(crate) fn handle_sampling_message(&mut self, msg: UiMessage) -> bool {
@@ -28,9 +59,16 @@ impl AppState {
                 });
             }
             UiMessage::CtxSizeSliderChanged(val) => {
-                self.studio.ctx_size_input = val.to_string();
-                self.update_active_params_live(|p| p.context_length = val);
+                let snapped = snap_ctx_step(val, self.active_model_max_ctx());
+                self.studio.ctx_size_input = snapped.to_string();
+                self.update_active_params_live(|p| p.context_length = snapped);
             }
+            UiMessage::SelectCtxSizePreset(tokens) => {
+                let clamped = clamp_ctx_size(tokens, self.active_model_max_ctx());
+                self.studio.ctx_size_input = clamped.to_string();
+                self.mutate_active_params(|p| p.context_length = clamped);
+            }
+            UiMessage::CommitCtxSizeInput => self.commit_ctx_size_input(),
             UiMessage::CommitGenerationParams => self.commit_active_params(),
             UiMessage::MaxTokensInputChanged(raw) => self.apply_max_tokens_input(raw),
             UiMessage::CtxSizeInputChanged(raw) => self.apply_ctx_size_input(raw),
@@ -98,16 +136,32 @@ impl AppState {
         }
     }
 
+    fn active_model_max_ctx(&self) -> Option<u32> {
+        self.active_model()
+            .and_then(|m| m.gguf.as_ref())
+            .map(|g| g.context_length)
+    }
+
     fn apply_ctx_size_input(&mut self, raw: String) {
         let trimmed = raw.trim();
         if trimmed.chars().all(|c| c.is_ascii_digit()) {
             self.studio.ctx_size_input.clone_from(&raw);
             if let Ok(val) = trimmed.parse::<u32>()
-                && (256..=yali_core::MAX_CONTEXT_LENGTH).contains(&val)
+                && (256..=MAX_CONTEXT_LENGTH).contains(&val)
             {
                 self.mutate_active_params(|p| p.context_length = val);
             }
         }
+    }
+
+    fn commit_ctx_size_input(&mut self) {
+        let parsed = self.studio.ctx_size_input.trim().parse::<u32>().ok();
+        let next = match parsed {
+            Some(val) => clamp_ctx_size(val, self.active_model_max_ctx()),
+            None => self.active_params().context_length,
+        };
+        self.studio.ctx_size_input = next.to_string();
+        self.mutate_active_params(|p| p.context_length = next);
     }
 
     fn apply_seed_input(&mut self, raw: String) {

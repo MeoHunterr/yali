@@ -1,6 +1,7 @@
 use iced::Task;
-use yali_core::BackendKind;
+use yali_core::{BackendKind, ModelDescriptor};
 
+use crate::coordinator_model_meta::is_non_chat_name;
 use crate::message::{CoordinatorCommand, UiMessage};
 use crate::state::AppState;
 
@@ -141,17 +142,47 @@ fn sanitize_snippet_token(raw: &str, fallback: &str) -> String {
     }
 }
 
+pub(crate) fn is_non_chat_model_descriptor(model: &ModelDescriptor) -> bool {
+    let check_name = |raw: &str| {
+        let lower = raw.to_ascii_lowercase();
+        is_non_chat_name(&lower) || lower.contains("asr-") || lower.contains("asr_")
+    };
+    if check_name(&model.id) || check_name(&model.display_name) {
+        return true;
+    }
+    model.gguf.as_ref().is_some_and(|g| {
+        let arch = g.architecture.to_ascii_lowercase();
+        arch.contains("whisper")
+            || arch.contains("qwen3a")
+            || arch.contains("wav2vec")
+            || arch.contains("bert")
+            || arch.contains("roberta")
+            || arch.contains("clip")
+    })
+}
+
 impl AppState {
     pub fn preferred_server_model_id(&self) -> Option<&str> {
+        let is_local = |m: &&ModelDescriptor| m.backend == BackendKind::LlamaServerLocal;
+        if let Some(active) = self.active_model()
+            && active.backend == BackendKind::LlamaServerLocal
+            && !is_non_chat_model_descriptor(active)
+        {
+            return Some(active.id.as_str());
+        }
+        if let Some(chat_model) = self
+            .models
+            .iter()
+            .find(|m| is_local(m) && !is_non_chat_model_descriptor(m))
+        {
+            return Some(chat_model.id.as_str());
+        }
         if let Some(active) = self.active_model()
             && active.backend == BackendKind::LlamaServerLocal
         {
             return Some(active.id.as_str());
         }
-        self.models
-            .iter()
-            .find(|m| m.backend == BackendKind::LlamaServerLocal)
-            .map(|m| m.id.as_str())
+        self.models.iter().find(is_local).map(|m| m.id.as_str())
     }
 
     pub(crate) fn copy_server_endpoint(&mut self) -> Task<UiMessage> {

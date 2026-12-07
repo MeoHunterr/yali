@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -9,7 +10,7 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio::task::JoinHandle;
 use yali_core::{
     ApiRequestLog, ApiServerConfig, ApiServerStatus, BackendKind, BoxFuture, CancellationToken,
-    CoreError, OffloadPlan, StorageRepository,
+    CoreError, GenerationParams, MAX_CONTEXT_LENGTH, OffloadPlan, StorageRepository,
 };
 
 use crate::api_http_guard::write_openai_error;
@@ -95,6 +96,7 @@ pub(crate) struct ServerContext {
     pub upstream: Arc<dyn ApiUpstream>,
     pub offload_plans: Arc<RwLock<HashMap<String, OffloadPlan>>>,
     pub vram_saver: Arc<RwLock<VramSaverConfig>>,
+    pub default_ctx_size: Arc<AtomicU32>,
     pub log_tx: mpsc::Sender<ApiRequestLog>,
     pub cancel: CancellationToken,
 }
@@ -104,6 +106,7 @@ pub struct LocalApiServer {
     config: ApiServerConfig,
     llama_slot: Option<Arc<SwappableLlamaUpstream>>,
     vram_saver: Arc<RwLock<VramSaverConfig>>,
+    default_ctx_size: Arc<AtomicU32>,
     cancel: CancellationToken,
     accept_task: JoinHandle<()>,
 }
@@ -162,6 +165,7 @@ impl LocalApiServer {
 
         let cancel = CancellationToken::new();
         let vram_saver = Arc::new(RwLock::new(VramSaverConfig::default()));
+        let default_ctx_size = Arc::new(AtomicU32::new(GenerationParams::default().context_length));
         let ctx = Arc::new(ServerContext {
             config: config.clone(),
             http,
@@ -169,6 +173,7 @@ impl LocalApiServer {
             upstream,
             offload_plans,
             vram_saver: Arc::clone(&vram_saver),
+            default_ctx_size: Arc::clone(&default_ctx_size),
             log_tx,
             cancel: cancel.clone(),
         });
@@ -178,6 +183,7 @@ impl LocalApiServer {
             config,
             llama_slot: None,
             vram_saver,
+            default_ctx_size,
             cancel,
             accept_task,
         })
@@ -221,6 +227,11 @@ impl LocalApiServer {
             Err(poisoned) => poisoned.into_inner(),
         };
         *guard = VramSaverConfig::new(config.flash_attention, config.kv_cache_quant);
+    }
+
+    pub fn set_default_ctx_size(&self, ctx_size: u32) {
+        let clamped = ctx_size.clamp(1, MAX_CONTEXT_LENGTH);
+        self.default_ctx_size.store(clamped, Ordering::Release);
     }
 
     pub async fn stop(mut self) {

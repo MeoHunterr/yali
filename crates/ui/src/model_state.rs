@@ -20,6 +20,7 @@ impl AppState {
         self.settings.last_used_model_id = Some(model_id.clone());
         self.layout.ejected_model_id = None;
         self.layout.model_switcher_open = false;
+        self.preload.clear();
         self.studio.default_params.thinking_enabled = reasoning_default;
         self.studio.default_params.vision_enabled = vision_default;
         self.dispatch(CoordinatorCommand::SaveActiveModel {
@@ -44,6 +45,7 @@ impl AppState {
                 model_id,
             }));
         }
+        self.dispatch_local_model_load(&model);
     }
 
     pub(crate) fn register_gguf_model(&mut self) {

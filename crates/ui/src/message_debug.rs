@@ -169,10 +169,23 @@ fn fmt_aux_command(cmd: &CoordinatorCommand, f: &mut fmt::Formatter<'_>) -> fmt:
         CoordinatorCommand::SyncVramSaver {
             flash_attention,
             kv_cache_quant,
+            ctx_size,
         } => f
             .debug_struct("SyncVramSaver")
             .field("flash_attention", flash_attention)
             .field("kv_cache_quant", kv_cache_quant)
+            .field("ctx_size", ctx_size)
+            .finish(),
+        CoordinatorCommand::LoadLocalModel {
+            model_id,
+            ctx_size,
+            load_seq,
+            ..
+        } => f
+            .debug_struct("LoadLocalModel")
+            .field("model_id", model_id)
+            .field("ctx_size", ctx_size)
+            .field("load_seq", load_seq)
             .finish(),
         _ => Ok(()),
     }

@@ -7,11 +7,13 @@ pub mod coordinator_clipboard;
 mod coordinator_export;
 mod coordinator_hub;
 mod coordinator_lifecycle;
+mod coordinator_messages;
 mod coordinator_mmproj;
 mod coordinator_model_meta;
 mod coordinator_models;
 mod coordinator_ops;
 mod coordinator_picker;
+mod coordinator_preload;
 pub mod coordinator_resync;
 pub mod coordinator_scan;
 pub mod coordinator_server;
@@ -32,6 +34,7 @@ mod message_debug;
 mod message_types;
 mod model_picker_state;
 mod model_state;
+pub mod preload_state;
 pub mod server_snippets;
 pub mod server_state;
 pub mod state;
@@ -60,6 +63,8 @@ mod mmproj_modality_tests;
 mod p25_ergonomics_tests;
 #[cfg(test)]
 mod p26_features_tests;
+#[cfg(test)]
+mod p28_ergonomics_tests;
 #[cfg(test)]
 mod security_ui_tests;
 #[cfg(test)]

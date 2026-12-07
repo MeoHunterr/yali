@@ -1,4 +1,5 @@
 mod cards;
+mod offload;
 
 use iced::widget::{button, checkbox, column, container, row, text_input};
 use iced::{Center, Element, Fill, Length};
@@ -7,12 +8,12 @@ use crate::icons::Icon;
 use crate::message::{ActiveView, FilePickerTarget, LibraryTab, UiMessage, format_bytes_gib};
 use crate::state::AppState;
 use crate::theme;
-use crate::views::engine_card::{runtime_card, runtime_status};
+use crate::views::engine_card::{library_runtime_section, runtime_status};
 use crate::views::hub::downloads;
 use crate::views::resources::system_resources_card;
 use crate::views::widgets::{
-    Tone, card, count_pill, icon_label_button, page_header, scroll_page, single_line, split_row,
-    wrapped,
+    Tone, card, count_pill, icon_button, icon_label_button, page_header, scroll_page, single_line,
+    split_row, wrapped,
 };
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
@@ -44,8 +45,11 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
             downloads::jobs_list(state, None),
         ),
     };
-    let left = column![runtime_card(state, None), main_card, register_card(state)]
-        .spacing(theme::GRID_GAP);
+    let mut left = column![library_runtime_section(state)].spacing(theme::GRID_GAP);
+    if state.layout.import_gguf_open {
+        left = left.push(register_card(state));
+    }
+    left = left.push(main_card);
     let right =
         column![system_resources_card(state), storage_info_card(state)].spacing(theme::GRID_GAP);
     scroll_page(
@@ -95,6 +99,25 @@ fn path_row<'a>(
     )
 }
 
+fn register_card_actions() -> Element<'static, UiMessage> {
+    row![
+        icon_label_button(
+            Icon::Plus,
+            "Register model",
+            Tone::Primary,
+            Some(UiMessage::RegisterGgufModel),
+        ),
+        icon_button(
+            Icon::XClose,
+            "Hide import form",
+            Some(UiMessage::ToggleImportGguf),
+        ),
+    ]
+    .spacing(theme::SPACE_XS)
+    .align_y(Center)
+    .into()
+}
+
 fn register_card(state: &AppState) -> Element<'_, UiMessage> {
     let options = row![
         container(
@@ -119,13 +142,8 @@ fn register_card(state: &AppState) -> Element<'_, UiMessage> {
     .align_y(Center);
 
     card(
-        "Register Local GGUF",
-        Some(icon_label_button(
-            Icon::Plus,
-            "Register model",
-            Tone::Primary,
-            Some(UiMessage::RegisterGgufModel),
-        )),
+        "Import Local GGUF",
+        Some(register_card_actions()),
         column![
             path_row(
                 "/absolute/path/to/model.gguf",

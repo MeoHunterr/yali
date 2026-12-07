@@ -40,7 +40,11 @@ impl CoordinatorWorker {
                 conversation_id,
                 params,
             } => {
-                self.sync_vram_saver(params.flash_attention, params.kv_cache_quant);
+                self.sync_engine_spec(
+                    params.context_length,
+                    params.flash_attention,
+                    params.kv_cache_quant,
+                );
                 self.mutate_stored_conversation(&conversation_id, |c| c.params = params)
                     .await
             }
@@ -66,7 +70,11 @@ impl CoordinatorWorker {
 
     async fn select_stored_conversation(&mut self, id: &ConversationId) -> Result<(), String> {
         if let Ok(Some(conv)) = self.repo.load_conversation(id).await {
-            self.sync_vram_saver(conv.params.flash_attention, conv.params.kv_cache_quant);
+            self.sync_engine_spec(
+                conv.params.context_length,
+                conv.params.flash_attention,
+                conv.params.kv_cache_quant,
+            );
         }
         Ok(())
     }
@@ -353,7 +361,8 @@ impl CoordinatorWorker {
         request: InferenceRequest,
         sync_messages: bool,
     ) -> Result<(), String> {
-        self.sync_vram_saver(
+        self.sync_engine_spec(
+            request.params.context_length,
             request.params.flash_attention,
             request.params.kv_cache_quant,
         );

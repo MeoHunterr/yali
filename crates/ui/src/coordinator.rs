@@ -250,7 +250,11 @@ impl CoordinatorWorker {
         match cmd {
             CoordinatorCommand::Core(core_cmd) => self.handle_core_command(core_cmd, output).await,
             CoordinatorCommand::SaveConversation(c) => {
-                self.sync_vram_saver(c.params.flash_attention, c.params.kv_cache_quant);
+                self.sync_engine_spec(
+                    c.params.context_length,
+                    c.params.flash_attention,
+                    c.params.kv_cache_quant,
+                );
                 self.repo
                     .save_conversation(&c)
                     .await

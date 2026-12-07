@@ -53,7 +53,8 @@ pub(crate) async fn run_coordinator_task(mut output: futures_mpsc::Sender<UiMess
     let mut worker = match CoordinatorWorker::bootstrap(sink, hub_tx, Some(shutdown_done)).await {
         Ok((mut worker, snapshot)) => {
             if let Some(first_conv) = snapshot.conversations.first() {
-                worker.sync_vram_saver(
+                worker.sync_engine_spec(
+                    first_conv.params.context_length,
                     first_conv.params.flash_attention,
                     first_conv.params.kv_cache_quant,
                 );

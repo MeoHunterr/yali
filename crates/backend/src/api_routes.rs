@@ -346,7 +346,10 @@ async fn ensure_gguf_upstream(
             Ok(g) => *g,
             Err(poisoned) => *poisoned.into_inner(),
         };
-        build_gguf_launch_spec(models, model_key, &guard, vram_saver)?
+        let default_ctx = ctx
+            .default_ctx_size
+            .load(std::sync::atomic::Ordering::Acquire);
+        build_gguf_launch_spec(models, model_key, &guard, vram_saver, default_ctx)?
     };
     ctx.upstream
         .resolve_model_lease(spec, &ctx.cancel)

@@ -3,13 +3,17 @@ mod cards;
 mod composer;
 mod conversations;
 mod header;
+mod header_pills;
 mod inspector;
+mod inspector_runtime;
 mod inspector_vram;
 pub(crate) mod markdown_view;
 pub mod switcher;
+mod switcher_preload;
 
-use iced::widget::{column, container, row, scrollable, text};
-use iced::{Center, Element, Fill};
+use iced::widget::{button, column, container, opaque, row, scrollable, stack, text, tooltip};
+use iced::{Alignment, Center, Element, Fill, Padding};
+use yali_core::Role;
 
 use crate::icons::{Icon, icon};
 use crate::message::{ActiveView, UiMessage};
@@ -17,21 +21,23 @@ use crate::state::AppState;
 use crate::theme;
 use crate::views::chat::cards::render_entry;
 use crate::views::engine_card;
-use crate::views::widgets::{Tone, icon_label_button, wrapped};
+use crate::views::widgets::{Tone, icon_label_button, with_tooltip, wrapped};
 
 pub const CHAT_FEED_SCROLL_ID: &str = "chat-feed";
 pub(crate) const FEED_MAX_WIDTH: f32 = 780.0;
+const FEED_BOTTOM_PADDING: f32 = 48.0;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     let center = container(
-        column![feed(state), composer::view(state)]
+        column![feed_with_scroll_pill(state), composer::view(state)]
             .width(Fill)
             .height(Fill),
     )
     .width(Fill)
     .height(Fill)
+    .clip(true)
     .style(theme::card);
-    let mut workspace = row![].spacing(theme::SPACE_LG).height(Fill);
+    let mut workspace = row![].spacing(theme::SPACE_MD).height(Fill).width(Fill);
     if state.layout.conversations_open {
         workspace = workspace.push(conversations::view(state));
     }
@@ -43,13 +49,48 @@ pub fn view(state: &AppState) -> Element<'_, UiMessage> {
         .spacing(theme::SPACE_MD)
         .padding(theme::pad(
             theme::SPACE_MD,
-            theme::SPACE_LG,
-            theme::SPACE_LG,
-            theme::SPACE_LG,
+            theme::SPACE_MD,
+            theme::SPACE_MD,
+            theme::SPACE_MD,
         ))
         .width(Fill)
         .height(Fill)
         .into()
+}
+
+fn feed_with_scroll_pill(state: &AppState) -> Element<'_, UiMessage> {
+    let base = feed(state);
+    if !state.layout.show_scroll_to_bottom || state.active_entries.is_empty() {
+        return base;
+    }
+    let pill = opaque(with_tooltip(
+        button(
+            row![
+                icon(Icon::ArrowDown, 13.0, theme::p().text),
+                text("Latest")
+                    .size(11.5)
+                    .font(theme::SEMIBOLD)
+                    .color(theme::p().text),
+            ]
+            .spacing(5)
+            .align_y(Center),
+        )
+        .padding([5, 12])
+        .style(theme::floating_scroll_pill)
+        .on_press(UiMessage::ScrollChatToBottom),
+        "Scroll to bottom",
+        tooltip::Position::Top,
+    ));
+    let overlay = container(pill)
+        .width(Fill)
+        .height(Fill)
+        .align_x(Alignment::Center)
+        .align_y(Alignment::End)
+        .padding(Padding {
+            bottom: 10.0,
+            ..Padding::ZERO
+        });
+    stack![base, overlay].width(Fill).height(Fill).into()
 }
 
 fn feed(state: &AppState) -> Element<'_, UiMessage> {
@@ -57,27 +98,44 @@ fn feed(state: &AppState) -> Element<'_, UiMessage> {
         return welcome(state);
     }
     let md_settings = theme::markdown_settings();
-    let cards = state
+    let live_id = state
+        .active_stream
+        .as_ref()
+        .map(|s| &s.assistant_message_id);
+    let last_completed_assistant = state
         .active_entries
         .iter()
-        .map(|entry| render_entry(state, entry, md_settings));
+        .rev()
+        .find(|e| e.message.role == Role::Assistant && live_id != Some(&e.message.id))
+        .map(|e| &e.message.id);
+    let cards = state.active_entries.iter().map(|entry| {
+        let is_last_asst = last_completed_assistant == Some(&entry.message.id);
+        render_entry(state, entry, md_settings, is_last_asst)
+    });
 
     scrollable(
         container(
             column(cards)
-                .spacing(theme::SPACE_LG)
+                .spacing(theme::SPACE_MD)
                 .max_width(FEED_MAX_WIDTH)
                 .width(Fill),
         )
         .center_x(Fill)
-        .padding([theme::SPACE_XL, theme::SPACE_LG]),
+        .padding(theme::pad(
+            theme::SPACE_XL,
+            theme::SPACE_LG,
+            FEED_BOTTOM_PADDING,
+            theme::SPACE_LG,
+        )),
     )
     .id(CHAT_FEED_SCROLL_ID)
     .on_scroll(|viewport| {
         let max_y = (viewport.content_bounds().height - viewport.bounds().height).max(0.0);
         let dist_from_bottom = (max_y - viewport.absolute_offset().y).max(0.0);
+        let rel_y = viewport.relative_offset().y;
         UiMessage::ChatFeedScrolled {
             pinned_to_bottom: max_y <= 1.0 || dist_from_bottom <= 36.0,
+            show_scroll_to_bottom: max_y > 24.0 && rel_y < 0.96,
         }
     })
     .width(Fill)

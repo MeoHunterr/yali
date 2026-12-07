@@ -93,6 +93,27 @@ pub fn icon_button<'a>(
     with_tooltip(btn, tip, tooltip_widget::Position::Bottom)
 }
 
+pub fn action_icon_button<'a>(
+    kind: Icon,
+    tip: &'a str,
+    on_press: Option<UiMessage>,
+) -> Element<'a, UiMessage> {
+    let tint = if on_press.is_some() {
+        theme::p().text_secondary
+    } else {
+        theme::p().text_muted
+    };
+    let btn = button(
+        container(icon(kind, theme::ICON_SM, tint))
+            .center_x(24)
+            .center_y(24),
+    )
+    .padding(0)
+    .style(theme::ghost_button)
+    .on_press_maybe(on_press);
+    with_tooltip(btn, tip, tooltip_widget::Position::Top)
+}
+
 pub fn icon_label_button<'a>(
     kind: Icon,
     label: impl text::IntoFragment<'a>,

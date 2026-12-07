@@ -1,220 +1,19 @@
 use std::path::PathBuf;
 
 use iced::widget::{markdown, text_editor};
-use tokio::sync::mpsc;
 use yali_core::{
-    ApiRequestLog, ApiServerStatus, AppCommand, BackendKind, ChatMessage, Conversation,
-    ConversationId, DownloadId, DownloadJob, EngineBackend, EngineInstallProgress, ExportFormat,
-    HardwareProfile, HubModelDetails, HubModelSummary, HubSearchQuery, ImageAttachment,
-    InferenceRequest, KvCacheQuant, MessageId, ModelCapability, ModelDescriptor, OffloadPlan,
-    PendingAttachment, QuantOption, SamplingProfile, StreamEvent, SystemPromptPreset,
-    TextAttachment, ThemeMode,
+    BackendKind, ConversationId, DownloadId, EngineBackend, ExportFormat, KvCacheQuant, MessageId,
+    ModelCapability, StreamEvent, ThemeMode,
 };
 
 pub use crate::chat_types::PendingConfirm;
+pub use crate::coordinator_messages::{BootstrapSnapshot, CoordinatorCommand, CoordinatorEvent};
 pub use crate::message_types::{
     ActiveView, FilePickerTarget, HubSortOption, LibraryTab, ModelChoice, PromptPresetChoice,
     RemoteBackendOption, SamplingChoice, StudioSettings, Toast, ToastKind, default_models_dir,
     format_bytes_gib,
 };
 pub use crate::server_snippets::ServerSnippetTab;
-
-#[derive(Clone)]
-pub struct BootstrapSnapshot {
-    pub conversations: Vec<Conversation>,
-    pub models: Vec<ModelDescriptor>,
-    pub offload_plans: Vec<(String, OffloadPlan)>,
-    pub mmproj_sizes: Vec<(String, u64)>,
-    pub hardware: Option<HardwareProfile>,
-    pub settings: StudioSettings,
-    pub downloads: Vec<DownloadJob>,
-    pub hf_token: Option<String>,
-    pub llama_binary_available: bool,
-    pub prompt_presets: Vec<SystemPromptPreset>,
-    pub sampling_profiles: Vec<SamplingProfile>,
-    pub storage_warning: Option<String>,
-}
-
-#[derive(Clone)]
-pub enum CoordinatorCommand {
-    Core(AppCommand),
-    SaveConversation(Conversation),
-    SyncConversation(Conversation),
-    PersistMessage(ChatMessage),
-    SearchConversations {
-        query: String,
-    },
-    RegisterGguf {
-        path: String,
-        mmproj_path: Option<String>,
-        display_name: Option<String>,
-        supports_reasoning: bool,
-        context_length: u32,
-    },
-    SaveRemoteEndpoint {
-        backend: BackendKind,
-        base_url: String,
-        api_key: Option<String>,
-        explicit_model_id: Option<String>,
-        supports_vision: bool,
-    },
-    DeleteModel {
-        model_id: String,
-    },
-    SaveOffloadPlan {
-        model_id: String,
-        plan: OffloadPlan,
-    },
-    SaveLlamaBinaryPath {
-        binary_path: String,
-    },
-    SaveActiveModel {
-        model_id: Option<String>,
-    },
-    SaveLifecycleSettings {
-        auto_load_last_model: bool,
-        eject_model_on_exit: bool,
-    },
-    UpdateModelCapabilities {
-        model_id: String,
-        supports_reasoning: bool,
-        supports_vision: bool,
-        mmproj_path: Option<String>,
-    },
-    ShutdownForExit,
-    StartChatStream {
-        conversation: Box<Conversation>,
-        request: Box<InferenceRequest>,
-        sync_messages: bool,
-    },
-    StartChatStreamWithDocs {
-        conversation: Box<Conversation>,
-        request: Box<InferenceRequest>,
-        user_message_id: MessageId,
-        raw_prompt: String,
-        documents: Vec<TextAttachment>,
-        sync_messages: bool,
-    },
-    StartHubDownload {
-        download_id: DownloadId,
-        summary: Box<HubModelSummary>,
-        option: Box<QuantOption>,
-    },
-    SaveHubSettings {
-        hf_token: Option<String>,
-        default_models_dir: String,
-    },
-    UpsertPromptPreset(SystemPromptPreset),
-    DeletePromptPreset(String),
-    UpsertSamplingProfile(SamplingProfile),
-    DeleteSamplingProfile(String),
-    LoadAttachment {
-        path: String,
-    },
-    ExportConversation {
-        conversation: Box<Conversation>,
-        format: ExportFormat,
-    },
-    OpenFilePicker {
-        target: FilePickerTarget,
-        initial_dir: Option<String>,
-    },
-    ResyncLibraryModels,
-    ScanModelsFolder {
-        root_dir: String,
-        context_length: u32,
-    },
-    HandleDroppedGguf {
-        path: String,
-        active_model_id: Option<String>,
-        context_length: u32,
-    },
-    PasteClipboardImage,
-    GenerateServerApiKey,
-    SendServerTestRequest {
-        model_id: String,
-    },
-    SyncVramSaver {
-        flash_attention: bool,
-        kv_cache_quant: KvCacheQuant,
-    },
-}
-
-#[derive(Clone)]
-pub enum CoordinatorEvent {
-    Ready(mpsc::UnboundedSender<CoordinatorCommand>),
-    Bootstrapped(Box<BootstrapSnapshot>),
-    HardwareUpdated(HardwareProfile),
-    ModelsUpdated {
-        models: Vec<ModelDescriptor>,
-        offload_plans: Vec<(String, OffloadPlan)>,
-        mmproj_sizes: Vec<(String, u64)>,
-        notice: Option<String>,
-    },
-    ModelRegistered {
-        model: ModelDescriptor,
-        offload_plan: Option<OffloadPlan>,
-        mmproj_size_bytes: u64,
-        notice: String,
-    },
-    SearchCompleted {
-        query: String,
-        matching_ids: Vec<ConversationId>,
-    },
-    SettingsSaved {
-        settings: StudioSettings,
-        llama_binary_available: bool,
-        notice: String,
-    },
-    EngineInstallUpdated(EngineInstallProgress),
-    ApiServerStatusChanged {
-        status: ApiServerStatus,
-        notice: Option<String>,
-    },
-    ApiRequestLogged(ApiRequestLog),
-    ServerApiKeyGenerated(String),
-    ServerTestCompleted {
-        status: u16,
-        latency_ms: u64,
-        preview: Option<String>,
-        error: Option<String>,
-    },
-    HubSearchResults {
-        query: HubSearchQuery,
-        results: Vec<HubModelSummary>,
-    },
-    HubModelDetailsLoaded(Box<HubModelDetails>),
-    DownloadUpdated(Box<DownloadJob>),
-    HubSettingsSaved {
-        hf_token_configured: bool,
-        default_models_dir: String,
-        notice: String,
-    },
-    PresetsUpdated {
-        prompt_presets: Vec<SystemPromptPreset>,
-        sampling_profiles: Vec<SamplingProfile>,
-        notice: String,
-    },
-    AttachmentLoaded(PendingAttachment),
-    MessageRetrievalApplied {
-        conversation_id: ConversationId,
-        message_id: MessageId,
-        content: String,
-        badges: Vec<String>,
-    },
-    ClipboardImageLoaded(ImageAttachment),
-    ConversationExported {
-        path: String,
-        format: ExportFormat,
-    },
-    PathPicked {
-        target: FilePickerTarget,
-        path: String,
-    },
-    ThemeModeLoaded(ThemeMode),
-    ExitReady,
-    Error(String),
-}
 
 #[derive(Clone)]
 pub enum UiMessage {
@@ -233,6 +32,8 @@ pub enum UiMessage {
         code_index: usize,
     },
     CopyMessage(MessageId),
+    HoverMessage(MessageId),
+    UnhoverMessage(MessageId),
     BeginEditMessage(MessageId),
     EditDraftAction(text_editor::Action),
     CancelEditMessage,
@@ -251,9 +52,21 @@ pub enum UiMessage {
     ToggleInspector,
     ToggleModelSwitcher,
     CloseModelSwitcher,
+    ToggleRuntimePanel,
+    ToggleImportGguf,
     ChatFeedScrolled {
         pinned_to_bottom: bool,
+        show_scroll_to_bottom: bool,
     },
+    ScrollChatToBottom,
+    SelectPreloadModel(String),
+    QuickLoadModel(String),
+    PreloadCtxSelected(u32),
+    PreloadGpuLayersChanged(u32),
+    PreloadFlashAttentionToggled(bool),
+    PreloadKvCacheSelected(KvCacheQuant),
+    ConfirmPreloadModel,
+    LoadingPulseTick,
     EjectModel,
     ReloadLastModel,
     EscapePressed,
@@ -289,6 +102,8 @@ pub enum UiMessage {
     MinPChanged(f32),
     RepeatPenaltyChanged(f32),
     CtxSizeSliderChanged(u32),
+    SelectCtxSizePreset(u32),
+    CommitCtxSizeInput,
     CommitGenerationParams,
     MaxTokensInputChanged(String),
     CtxSizeInputChanged(String),

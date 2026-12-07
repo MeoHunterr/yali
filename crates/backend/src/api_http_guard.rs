@@ -246,6 +246,7 @@ pub(crate) fn build_gguf_launch_spec(
     model_key: &str,
     offloads: &HashMap<String, OffloadPlan>,
     vram_saver: VramSaverConfig,
+    default_ctx: u32,
 ) -> Result<LlamaLaunchSpec, (u16, String)> {
     let descriptor = models
         .into_iter()
@@ -260,11 +261,11 @@ pub(crate) fn build_gguf_launch_spec(
             )
         })?;
     let offload = offloads.get(&descriptor.id).copied();
-    let default_ctx = yali_core::GenerationParams::default().context_length;
+    let base_ctx = default_ctx.clamp(1, yali_core::MAX_CONTEXT_LENGTH);
     let ctx_size = descriptor
         .gguf
         .as_ref()
-        .map_or(default_ctx, |g| default_ctx.min(g.context_length.max(1)));
+        .map_or(base_ctx, |g| base_ctx.min(g.context_length.max(1)));
     LlamaLaunchSpec::new(&descriptor.location, ctx_size, offload)
         .and_then(|s| {
             s.with_mmproj_if_enabled(

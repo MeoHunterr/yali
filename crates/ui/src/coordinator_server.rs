@@ -12,7 +12,7 @@ use yali_backend::{
 };
 use yali_core::{
     ApiRequestLog, ApiServerConfig, ApiServerStatus, CoreError, EngineBackend, EngineInstallPhase,
-    EngineInstallProgress, KvCacheQuant, OffloadPlan,
+    EngineInstallProgress, GenerationParams, KvCacheQuant, MAX_CONTEXT_LENGTH, OffloadPlan,
 };
 use yali_hub::{EngineInstaller, EngineInstallerConfig};
 use yali_storage::SqliteRepository;
@@ -24,6 +24,7 @@ pub(crate) struct ServerRuntime {
     pub engine_installer: EngineInstaller,
     pub shared_offloads: Arc<RwLock<HashMap<String, OffloadPlan>>>,
     pub vram_saver: VramSaverConfig,
+    pub default_ctx_size: u32,
     pub api_server: Option<LocalApiServer>,
     pub running_api_key: Option<String>,
     pub api_log_tx: mpsc::Sender<ApiRequestLog>,
@@ -56,6 +57,7 @@ pub(crate) fn init_server_runtime(
         engine_installer,
         shared_offloads: Arc::new(RwLock::new(offload_plans.clone())),
         vram_saver: VramSaverConfig::default(),
+        default_ctx_size: GenerationParams::default().context_length,
         api_server: None,
         running_api_key: None,
         api_log_tx,
@@ -105,11 +107,19 @@ impl CoordinatorWorker {
         guard.clone_from(&self.offload_plans);
     }
 
-    pub(crate) fn sync_vram_saver(&mut self, flash_attention: bool, kv_cache_quant: KvCacheQuant) {
+    pub(crate) fn sync_engine_spec(
+        &mut self,
+        ctx_size: u32,
+        flash_attention: bool,
+        kv_cache_quant: KvCacheQuant,
+    ) {
         let cfg = VramSaverConfig::new(flash_attention, kv_cache_quant);
+        let clamped_ctx = ctx_size.clamp(1, MAX_CONTEXT_LENGTH);
         self.server_rt.vram_saver = cfg;
+        self.server_rt.default_ctx_size = clamped_ctx;
         if let Some(srv) = &self.server_rt.api_server {
             srv.set_vram_saver(cfg);
+            srv.set_default_ctx_size(clamped_ctx);
         }
     }
 
@@ -173,6 +183,7 @@ impl CoordinatorWorker {
         .await
         .map_err(|e| e.to_string())?;
         srv.set_vram_saver(self.server_rt.vram_saver);
+        srv.set_default_ctx_size(self.server_rt.default_ctx_size);
         let status = srv.status();
         let endpoint = srv.endpoint_url();
         self.server_rt.api_server = Some(srv);

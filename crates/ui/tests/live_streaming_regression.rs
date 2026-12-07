@@ -180,6 +180,7 @@ async fn token_deltas_update_visible_ui_state_incrementally_before_completed() -
 
     let _ = state.update(UiMessage::ChatFeedScrolled {
         pinned_to_bottom: false,
+        show_scroll_to_bottom: true,
     });
     assert!(!state.layout.chat_pinned_to_bottom);
 

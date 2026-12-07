@@ -1,5 +1,5 @@
-use iced::widget::{column, container, markdown, row, space, text};
-use iced::{Center, Element, Fill, Font};
+use iced::widget::{Space, column, container, markdown, mouse_area, row, space, text};
+use iced::{Center, Element, Fill, Font, Length};
 use yali_core::Role;
 
 use crate::icons::{Icon, icon};
@@ -10,50 +10,76 @@ use crate::views::chat::card_parts::{
     render_inline_user_editor, render_reasoning_block, render_streaming_code_tail,
 };
 use crate::views::chat::markdown_view::StudioMarkdownViewer;
-use crate::views::widgets::{icon_button, icon_tag, wrapped};
+use crate::views::widgets::{action_icon_button, icon_tag, wrapped};
+
+const ACTION_ROW_HEIGHT: f32 = 24.0;
 
 pub(crate) fn render_entry<'a>(
     state: &'a AppState,
     entry: &'a MessageEntry,
     md_settings: markdown::Settings,
+    is_last_completed_assistant: bool,
 ) -> Element<'a, UiMessage> {
+    let is_hovered = state.layout.hovered_message_id.as_ref() == Some(&entry.message.id);
     match entry.message.role {
-        Role::User => render_user_message(state, entry),
+        Role::User => render_user_message(state, entry, is_hovered),
         Role::System => text!("System · {}", entry.message.content)
             .wrapping(text::Wrapping::WordOrGlyph)
             .size(12)
             .color(theme::p().text_muted)
             .into(),
-        Role::Assistant => render_assistant_message(state, entry, md_settings),
+        Role::Assistant => {
+            let show_actions = is_hovered || is_last_completed_assistant;
+            render_assistant_message(state, entry, md_settings, show_actions)
+        }
     }
 }
 
-fn with_visible_actions<'a>(
+fn with_hover_actions<'a>(
+    message_id: yali_core::MessageId,
     content: Element<'a, UiMessage>,
-    actions: Element<'a, UiMessage>,
+    actions: Option<Element<'a, UiMessage>>,
     align_end: bool,
 ) -> Element<'a, UiMessage> {
-    let bar = if align_end {
-        container(actions).width(Fill).align_right(Fill)
-    } else {
-        container(actions).width(Fill).align_left(Fill)
+    let slot: Element<'a, UiMessage> = match actions {
+        Some(bar) if align_end => container(bar)
+            .width(Fill)
+            .height(Length::Fixed(ACTION_ROW_HEIGHT))
+            .align_right(Fill)
+            .align_y(Center)
+            .into(),
+        Some(bar) => container(bar)
+            .width(Fill)
+            .height(Length::Fixed(ACTION_ROW_HEIGHT))
+            .align_left(Fill)
+            .align_y(Center)
+            .into(),
+        None => Space::new()
+            .width(Fill)
+            .height(Length::Fixed(ACTION_ROW_HEIGHT))
+            .into(),
     };
-    column![content, bar]
-        .spacing(theme::SPACE_XS)
-        .width(Fill)
+    let card = column![content, slot].spacing(theme::SPACE_XS).width(Fill);
+    mouse_area(card)
+        .on_enter(UiMessage::HoverMessage(message_id.clone()))
+        .on_exit(UiMessage::UnhoverMessage(message_id))
         .into()
 }
 
 fn copy_action<'a>(state: &AppState, entry: &'a MessageEntry) -> Element<'a, UiMessage> {
     let copied = state.studio.last_copied_message_id.as_ref() == Some(&entry.message.id);
-    icon_button(
+    action_icon_button(
         if copied { Icon::Check } else { Icon::Copy },
         if copied { "Copied" } else { "Copy" },
         Some(UiMessage::CopyMessage(entry.message.id.clone())),
     )
 }
 
-fn render_user_message<'a>(state: &'a AppState, entry: &'a MessageEntry) -> Element<'a, UiMessage> {
+fn render_user_message<'a>(
+    state: &'a AppState,
+    entry: &'a MessageEntry,
+    show_actions: bool,
+) -> Element<'a, UiMessage> {
     let is_editing = state.studio.editing_message_id.as_ref() == Some(&entry.message.id);
     if is_editing {
         return render_inline_user_editor(state);
@@ -88,28 +114,34 @@ fn render_user_message<'a>(state: &'a AppState, entry: &'a MessageEntry) -> Elem
             .style(theme::user_bubble),
     ];
 
+    let actions = show_actions.then(|| user_actions(state, entry));
+    with_hover_actions(entry.message.id.clone(), bubble.into(), actions, true)
+}
+
+fn user_actions<'a>(state: &AppState, entry: &'a MessageEntry) -> Element<'a, UiMessage> {
     let busy = state.is_streaming();
-    let actions = row![
+    row![
         copy_action(state, entry),
-        icon_button(
+        action_icon_button(
             Icon::Pencil,
             "Edit & regenerate",
             (!busy).then(|| UiMessage::BeginEditMessage(entry.message.id.clone())),
         ),
-        icon_button(
+        action_icon_button(
             Icon::Fork,
             "Fork from here",
             (!busy).then(|| UiMessage::ForkConversationHere(entry.message.id.clone())),
         ),
     ]
-    .spacing(2);
-    with_visible_actions(bubble.into(), actions.into(), true)
+    .spacing(2)
+    .into()
 }
 
 fn render_assistant_message<'a>(
     state: &'a AppState,
     entry: &'a MessageEntry,
     md_settings: markdown::Settings,
+    show_actions: bool,
 ) -> Element<'a, UiMessage> {
     let live_stream = state
         .active_stream
@@ -117,7 +149,19 @@ fn render_assistant_message<'a>(
         .filter(|s| s.assistant_message_id == entry.message.id);
     let is_live = live_stream.is_some();
     let header = assistant_header(entry, live_stream);
+    let items = build_assistant_body(state, entry, live_stream, header, md_settings);
+    let actions = (!is_live && show_actions).then(|| assistant_actions(state, entry));
+    with_hover_actions(entry.message.id.clone(), items, actions, false)
+}
 
+fn build_assistant_body<'a>(
+    state: &'a AppState,
+    entry: &'a MessageEntry,
+    live_stream: Option<&'a ActiveStream>,
+    header: Element<'a, UiMessage>,
+    md_settings: markdown::Settings,
+) -> Element<'a, UiMessage> {
+    let is_live = live_stream.is_some();
     let live_reasoning = live_stream
         .map(|s| s.live_reasoning.as_str())
         .filter(|r| !r.is_empty())
@@ -156,15 +200,10 @@ fn render_assistant_message<'a>(
     } else if !live_text.is_empty() && pending_tail.is_none() {
         items = items.push(wrapped(live_text).size(14.5).color(theme::p().text));
     }
-
     if let Some(tail) = pending_tail {
         items = items.push(render_streaming_code_tail(tail));
     }
-
-    if is_live {
-        return items.into();
-    }
-    with_visible_actions(items.into(), assistant_actions(state, entry), false)
+    items.into()
 }
 
 fn assistant_header<'a>(
@@ -203,17 +242,17 @@ fn assistant_actions<'a>(state: &AppState, entry: &'a MessageEntry) -> Element<'
     let busy = state.is_streaming();
     row![
         copy_action(state, entry),
-        icon_button(
+        action_icon_button(
             Icon::Refresh,
             "Regenerate",
             (!busy).then(|| UiMessage::RegenerateResponse(entry.message.id.clone())),
         ),
-        icon_button(
+        action_icon_button(
             Icon::Play,
             "Continue",
             (!busy).then(|| UiMessage::ContinueResponse(entry.message.id.clone())),
         ),
-        icon_button(
+        action_icon_button(
             Icon::Fork,
             "Fork from here",
             (!busy).then(|| UiMessage::ForkConversationHere(entry.message.id.clone())),

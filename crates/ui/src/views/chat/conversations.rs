@@ -8,7 +8,7 @@ use crate::state::AppState;
 use crate::theme;
 use crate::views::widgets::{Tone, card_sized, count_pill, single_line, text_button, wrapped};
 
-pub const CONVERSATIONS_WIDTH: f32 = 220.0;
+pub const CONVERSATIONS_WIDTH: f32 = 210.0;
 
 pub fn view(state: &AppState) -> Element<'_, UiMessage> {
     let search = text_input("Search chats", &state.search_query)

@@ -19,6 +19,7 @@ use crate::message::{
     ActiveView, CoordinatorCommand, ModelChoice, RemoteBackendOption, StudioSettings, Toast,
     ToastKind, UiMessage,
 };
+use crate::preload_state::PreloadState;
 use crate::server_state::ServerUiState;
 use crate::studio_state::StudioUxState;
 use crate::theme;
@@ -58,6 +59,7 @@ pub struct AppState {
     pub server: ServerUiState,
     pub studio: StudioUxState,
     pub layout: LayoutState,
+    pub preload: PreloadState,
     pub theme_mode: ThemeMode,
     pub(crate) coordinator_tx: Option<mpsc::UnboundedSender<CoordinatorCommand>>,
     next_id_seq: u64,
@@ -106,6 +108,7 @@ impl Default for AppState {
             server: ServerUiState::default(),
             studio: StudioUxState::default(),
             layout: LayoutState::default(),
+            preload: PreloadState::default(),
             theme_mode: ThemeMode::default(),
             settings,
             composer_content: text_editor::Content::new(),
@@ -181,11 +184,18 @@ impl AppState {
             }
             _ => None,
         });
+        let pulse_sub = if self.layout.loading_model.is_some() {
+            iced::time::every(std::time::Duration::from_millis(450))
+                .map(|_| UiMessage::LoadingPulseTick)
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             coordinator::subscription(),
             keyboard_sub,
             close_sub,
             drop_sub,
+            pulse_sub,
         ])
     }
 

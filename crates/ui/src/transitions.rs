@@ -30,6 +30,8 @@ impl AppState {
         self.active_conversation_id = Some(id);
         self.active_entries.clear();
         self.layout.chat_pinned_to_bottom = true;
+        self.layout.show_scroll_to_bottom = false;
+        self.layout.hovered_message_id = None;
         self.studio.clear_edit_draft();
         self.studio.sync_inputs_from_params(&params);
         self.switch_view(ActiveView::Chat);
@@ -40,6 +42,8 @@ impl AppState {
     pub(crate) fn select_conversation(&mut self, id: ConversationId) {
         self.active_conversation_id = Some(id.clone());
         self.layout.chat_pinned_to_bottom = true;
+        self.layout.show_scroll_to_bottom = false;
+        self.layout.hovered_message_id = None;
         self.switch_view(ActiveView::Chat);
         self.studio.clear_edit_draft();
         if let Some(conv) = self.conversations.iter().find(|c| c.id == id) {

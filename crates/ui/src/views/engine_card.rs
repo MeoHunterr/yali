@@ -1,4 +1,4 @@
-use iced::widget::{column, container, pick_list, progress_bar, row};
+use iced::widget::{button, column, container, pick_list, progress_bar, row};
 use iced::{Center, Color, Element, Fill};
 use yali_core::{EngineInstallPhase, EngineInstallProgress};
 
@@ -8,7 +8,7 @@ use crate::server_state::EngineBackendOption;
 use crate::state::AppState;
 use crate::theme;
 use crate::views::widgets::{
-    Tone, card, icon_label_button, single_line, split_row, status_pill, wrapped,
+    Tone, card, icon_label_button, single_line, split_row, status_pill, text_button, wrapped,
 };
 
 pub fn runtime_status(state: &AppState) -> (&'static str, Color) {
@@ -36,9 +36,53 @@ fn backend_picker(state: &AppState) -> Element<'_, UiMessage> {
     .into()
 }
 
+pub fn library_runtime_section(state: &AppState) -> Element<'_, UiMessage> {
+    let ready = state.server.engine_configured && !state.server.is_installing_engine();
+    if ready && !state.layout.runtime_panel_expanded {
+        let left = row![
+            status_pill("Engine ready", theme::SUCCESS),
+            single_line(format!("llama-server · {}", state.server.engine_backend))
+                .size(12)
+                .color(theme::p().text_secondary),
+        ]
+        .spacing(theme::SPACE_SM)
+        .align_y(Center);
+        let toggle = button(
+            single_line("Update / Change backend ▾")
+                .size(11.5)
+                .font(theme::SEMIBOLD)
+                .color(theme::p().text_secondary),
+        )
+        .padding([5, 10])
+        .style(theme::ghost_button)
+        .on_press(UiMessage::ToggleRuntimePanel);
+        return container(split_row(left, toggle))
+            .width(Fill)
+            .padding([8, 14])
+            .style(theme::card)
+            .into();
+    }
+    let collapse = ready.then(|| {
+        text_button(
+            "Collapse ▴",
+            Tone::Ghost,
+            Some(UiMessage::ToggleRuntimePanel),
+        )
+    });
+    runtime_card_with_header_action(state, None, collapse)
+}
+
 pub fn runtime_card<'a>(
     state: &'a AppState,
     extra: Option<Element<'a, UiMessage>>,
+) -> Element<'a, UiMessage> {
+    runtime_card_with_header_action(state, extra, None)
+}
+
+fn runtime_card_with_header_action<'a>(
+    state: &'a AppState,
+    extra: Option<Element<'a, UiMessage>>,
+    header_action: Option<Element<'a, UiMessage>>,
 ) -> Element<'a, UiMessage> {
     let installing = state.server.is_installing_engine();
     let (label, tint) = runtime_status(state);
@@ -67,11 +111,14 @@ pub fn runtime_card<'a>(
     if let Some(more) = extra {
         body = body.push(more);
     }
-    card(
-        "Local Inference Runtime",
-        Some(status_pill(label, tint)),
-        body,
-    )
+    let trailing: Element<'a, UiMessage> = match header_action {
+        Some(btn) => row![status_pill(label, tint), btn]
+            .spacing(theme::SPACE_SM)
+            .align_y(Center)
+            .into(),
+        None => status_pill(label, tint),
+    };
+    card("Local Inference Runtime", Some(trailing), body)
 }
 
 pub fn contextual_install_card(state: &AppState) -> Option<Element<'_, UiMessage>> {
