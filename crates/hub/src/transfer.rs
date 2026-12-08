@@ -35,6 +35,21 @@ enum RangeFetchOutcome {
     Interrupted(ControlSignal),
 }
 
+struct StreamRequestCtx<'a> {
+    url: &'a str,
+    part_path: &'a std::path::Path,
+    expected_size: u64,
+    prior_bytes: u64,
+}
+
+struct StreamPumpCtx<'a> {
+    job: &'a mut DownloadJob,
+    file: &'a QuantFile,
+    out_file: &'a mut File,
+    written: &'a mut u64,
+    prior_bytes: u64,
+}
+
 impl DownloadManager {
     pub(crate) async fn run_job(
         &self,
@@ -105,16 +120,14 @@ impl DownloadManager {
         let url = self
             .client
             .resolve_download_url(&job.repo_id, &file.filename)?;
+        let req_ctx = StreamRequestCtx {
+            url: &url,
+            part_path: &part_path,
+            expected_size: file.size_bytes,
+            prior_bytes,
+        };
         let (resp, status, offset) = match self
-            .request_file_stream(
-                &url,
-                &part_path,
-                file.size_bytes,
-                initial_offset,
-                prior_bytes,
-                tracker,
-                signal_rx,
-            )
+            .request_file_stream(&req_ctx, initial_offset, tracker, signal_rx)
             .await?
         {
             RangeFetchOutcome::AlreadyComplete => return Ok(FileTransferStatus::Completed),
@@ -131,17 +144,15 @@ impl DownloadManager {
         if status == StatusCode::OK || response_etag.is_some() {
             write_part_etag(&part_path, response_etag.as_deref()).await;
         }
+        let mut pump_ctx = StreamPumpCtx {
+            job,
+            file,
+            out_file: &mut out_file,
+            written: &mut written,
+            prior_bytes,
+        };
         let res = self
-            .pump_response_stream(
-                job,
-                file,
-                resp,
-                &mut out_file,
-                &mut written,
-                prior_bytes,
-                tracker,
-                signal_rx,
-            )
+            .pump_response_stream(&mut pump_ctx, resp, tracker, signal_rx)
             .await;
         drop(out_file);
         if matches!(&res, Err(CoreError::Download(msg)) if msg.contains("size mismatch")) {
@@ -150,23 +161,21 @@ impl DownloadManager {
         res
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn request_file_stream(
         &self,
-        url: &str,
-        part_path: &std::path::Path,
-        expected_size: u64,
+        ctx: &StreamRequestCtx<'_>,
         mut offset: u64,
-        prior_bytes: u64,
         tracker: &mut ProgressTracker,
         signal_rx: &mut watch::Receiver<Option<ControlSignal>>,
     ) -> Result<RangeFetchOutcome, CoreError> {
         let mut retried_from_zero = false;
         loop {
-            let mut req = self.client.apply_auth(self.client.http_client().get(url));
+            let mut req = self
+                .client
+                .apply_auth(self.client.http_client().get(ctx.url));
             if offset > 0 {
                 req = req.header(RANGE, format!("bytes={offset}-"));
-                if let Some(etag) = read_part_etag(part_path).await {
+                if let Some(etag) = read_part_etag(ctx.part_path).await {
                     req = req.header(IF_RANGE, etag);
                 }
             }
@@ -178,30 +187,29 @@ impl DownloadManager {
             if status == StatusCode::RANGE_NOT_SATISFIABLE
                 && offset > 0
                 && self
-                    .is_416_already_complete(part_path, expected_size, offset, resp.headers())
+                    .is_416_already_complete(
+                        ctx.part_path,
+                        ctx.expected_size,
+                        offset,
+                        resp.headers(),
+                    )
                     .await
             {
                 return Ok(RangeFetchOutcome::AlreadyComplete);
             }
-            let range_mismatch = (status == StatusCode::RANGE_NOT_SATISFIABLE
+            let mismatch = (status == StatusCode::RANGE_NOT_SATISFIABLE
                 || (status == StatusCode::PARTIAL_CONTENT
                     && !content_range_matches_offset(resp.headers(), offset)))
                 && offset > 0;
-            if range_mismatch && !retried_from_zero {
-                remove_part_and_etag(part_path).await;
-                tracker.reset_baseline(prior_bytes);
+            if mismatch && !retried_from_zero {
+                remove_part_and_etag(ctx.part_path).await;
+                tracker.reset_baseline(ctx.prior_bytes);
                 offset = 0;
                 retried_from_zero = true;
                 continue;
             }
             if !matches!(status, StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
-                let raw = read_truncated_error_bytes(resp, MAX_ERROR_RESPONSE_BYTES).await;
-                return Err(HubError::HttpStatus {
-                    status: status.as_u16(),
-                    endpoint: url.to_owned(),
-                    message: truncate_snippet(&raw, ERROR_SNIPPET_CHARS),
-                }
-                .into());
+                return Err(http_status_err(ctx.url, status, resp).await);
             }
             return Ok(RangeFetchOutcome::Response {
                 resp,
@@ -227,15 +235,10 @@ impl DownloadManager {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn pump_response_stream(
         &self,
-        job: &mut DownloadJob,
-        file: &QuantFile,
+        ctx: &mut StreamPumpCtx<'_>,
         resp: reqwest::Response,
-        out_file: &mut File,
-        written: &mut u64,
-        prior_bytes: u64,
         tracker: &mut ProgressTracker,
         signal_rx: &mut watch::Receiver<Option<ControlSignal>>,
     ) -> Result<FileTransferStatus, CoreError> {
@@ -244,38 +247,38 @@ impl DownloadManager {
             tokio::select! {
                 biased;
                 sig = wait_signal(signal_rx) => {
-                    let _ = out_file.flush().await;
-                    job.downloaded_bytes = prior_bytes.saturating_add(*written).min(job.total_bytes);
+                    let _ = ctx.out_file.flush().await;
+                    ctx.job.downloaded_bytes = ctx.prior_bytes.saturating_add(*ctx.written).min(ctx.job.total_bytes);
                     return Ok(FileTransferStatus::Interrupted(sig));
                 }
                 chunk = stream.next() => match chunk {
                     None => {
-                        out_file.flush().await.map_err(HubError::Io)?;
+                        ctx.out_file.flush().await.map_err(HubError::Io)?;
                         return Ok(FileTransferStatus::Completed);
                     }
                     Some(Err(err)) => {
-                        let _ = out_file.flush().await;
+                        let _ = ctx.out_file.flush().await;
                         return Err(HubError::Http(err).into());
                     }
                     Some(Ok(bytes)) => {
-                        let next_written = written.saturating_add(u64::try_from(bytes.len()).unwrap_or(0));
-                        if next_written > file.size_bytes {
-                            let _ = out_file.flush().await;
+                        let next_written = ctx.written.saturating_add(u64::try_from(bytes.len()).unwrap_or(0));
+                        if next_written > ctx.file.size_bytes {
+                            let _ = ctx.out_file.flush().await;
                             return Err(HubError::SizeMismatch {
-                                filename: file.filename.clone(),
-                                expected: file.size_bytes,
+                                filename: ctx.file.filename.clone(),
+                                expected: ctx.file.size_bytes,
                                 actual: next_written,
                             }.into());
                         }
-                        out_file.write_all(&bytes).await.map_err(HubError::Io)?;
-                        *written = next_written;
-                        let current = prior_bytes.saturating_add(*written).min(job.total_bytes);
-                        job.downloaded_bytes = current;
-                        if let Some((speed_bps, eta_secs)) = tracker.maybe_sample(current, job.total_bytes) {
-                            job.speed_bps = speed_bps;
-                            job.eta_secs = eta_secs;
-                            job.updated_at_unix_ms = now_unix_ms().max(job.created_at_unix_ms);
-                            let _ = self.save_and_emit(job).await;
+                        ctx.out_file.write_all(&bytes).await.map_err(HubError::Io)?;
+                        *ctx.written = next_written;
+                        let current = ctx.prior_bytes.saturating_add(*ctx.written).min(ctx.job.total_bytes);
+                        ctx.job.downloaded_bytes = current;
+                        if let Some((speed_bps, eta_secs)) = tracker.maybe_sample(current, ctx.job.total_bytes) {
+                            ctx.job.speed_bps = speed_bps;
+                            ctx.job.eta_secs = eta_secs;
+                            ctx.job.updated_at_unix_ms = now_unix_ms().max(ctx.job.created_at_unix_ms);
+                            let _ = self.save_and_emit(ctx.job).await;
                         }
                     }
                 }
@@ -356,4 +359,14 @@ impl DownloadManager {
         job.updated_at_unix_ms = now_unix_ms().max(job.created_at_unix_ms);
         let _ = self.save_and_emit(job).await;
     }
+}
+
+async fn http_status_err(url: &str, status: StatusCode, resp: reqwest::Response) -> CoreError {
+    let raw = read_truncated_error_bytes(resp, MAX_ERROR_RESPONSE_BYTES).await;
+    HubError::HttpStatus {
+        status: status.as_u16(),
+        endpoint: url.to_owned(),
+        message: truncate_snippet(&raw, ERROR_SNIPPET_CHARS),
+    }
+    .into()
 }

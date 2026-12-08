@@ -291,6 +291,10 @@ fn rename_verified_parts(job: &DownloadJob) -> Result<(), CoreError> {
                     part_path.display()
                 )));
             }
+            #[cfg(windows)]
+            if std::fs::symlink_metadata(&final_path).is_ok() {
+                let _ = std::fs::remove_file(&final_path);
+            }
             std::fs::rename(&part_path, &final_path).map_err(HubError::Io)?;
             let _ = std::fs::remove_file(resolve_etag_path(&part_path));
         }

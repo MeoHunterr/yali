@@ -96,9 +96,20 @@ impl CoordinatorWorker {
                 kv_cache_quant,
                 ctx_size,
             } => {
-                self.sync_engine_spec(ctx_size, flash_attention, kv_cache_quant);
+                let vision = self.server_rt.default_vision_enabled;
+                self.sync_engine_spec(ctx_size, flash_attention, kv_cache_quant, vision);
                 Ok(())
             }
+            other => self.execute_model_load_or_settings(other, output).await,
+        }
+    }
+
+    async fn execute_model_load_or_settings(
+        &mut self,
+        cmd: CoordinatorCommand,
+        output: &mut futures_mpsc::Sender<UiMessage>,
+    ) -> Result<(), String> {
+        match cmd {
             CoordinatorCommand::LoadLocalModel {
                 model_id,
                 ctx_size,

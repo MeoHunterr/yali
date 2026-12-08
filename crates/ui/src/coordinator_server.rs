@@ -25,6 +25,7 @@ pub(crate) struct ServerRuntime {
     pub shared_offloads: Arc<RwLock<HashMap<String, OffloadPlan>>>,
     pub vram_saver: VramSaverConfig,
     pub default_ctx_size: u32,
+    pub default_vision_enabled: bool,
     pub api_server: Option<LocalApiServer>,
     pub running_api_key: Option<String>,
     pub api_log_tx: mpsc::Sender<ApiRequestLog>,
@@ -58,6 +59,7 @@ pub(crate) fn init_server_runtime(
         shared_offloads: Arc::new(RwLock::new(offload_plans.clone())),
         vram_saver: VramSaverConfig::default(),
         default_ctx_size: GenerationParams::default().context_length,
+        default_vision_enabled: GenerationParams::default().vision_enabled,
         api_server: None,
         running_api_key: None,
         api_log_tx,
@@ -112,14 +114,17 @@ impl CoordinatorWorker {
         ctx_size: u32,
         flash_attention: bool,
         kv_cache_quant: KvCacheQuant,
+        vision_enabled: bool,
     ) {
         let cfg = VramSaverConfig::new(flash_attention, kv_cache_quant);
         let clamped_ctx = ctx_size.clamp(1, MAX_CONTEXT_LENGTH);
         self.server_rt.vram_saver = cfg;
         self.server_rt.default_ctx_size = clamped_ctx;
+        self.server_rt.default_vision_enabled = vision_enabled;
         if let Some(srv) = &self.server_rt.api_server {
             srv.set_vram_saver(cfg);
             srv.set_default_ctx_size(clamped_ctx);
+            srv.set_default_vision_enabled(vision_enabled);
         }
     }
 
@@ -184,6 +189,7 @@ impl CoordinatorWorker {
         .map_err(|e| e.to_string())?;
         srv.set_vram_saver(self.server_rt.vram_saver);
         srv.set_default_ctx_size(self.server_rt.default_ctx_size);
+        srv.set_default_vision_enabled(self.server_rt.default_vision_enabled);
         let status = srv.status();
         let endpoint = srv.endpoint_url();
         self.server_rt.api_server = Some(srv);

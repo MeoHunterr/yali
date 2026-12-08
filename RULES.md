@@ -31,15 +31,15 @@ Read before any edit. Mirror verbatim to `.agent/rules/anti-regression.md`. Budg
 - **Env Scrub & Logs:** NEVER inherit parent secrets, log stderr in `/tmp`, or trust `LD_LIBRARY_PATH` -> ALWAYS scrub `HF_TOKEN`/`OPENAI_API_KEY`/`ANTHROPIC_API_KEY`/`AWS_SECRET_ACCESS_KEY`/`GITHUB_TOKEN`/`SSH_AUTH_SOCK` (`LLAMA_API_KEY` on `--version`), `0600`+`create_new`+`O_NOFOLLOW` logs (`End(-8192)`), user-owned non-g/w-writable libs.
 - **Scoped Creds & Debug:** NEVER leak keys across origins/non-loopback `http://`, derive `Debug` on secrets, or trust Hub `raw.author` -> ALWAYS exact origin+TLS scope, redacted `Debug`, `repo_id`-derived `author`/`is_verified`.
 - **Input & Attachment Bounds:** NEVER allow control chars in `.desktop`/links or unbounded reads/PDF inflates -> ALWAYS reject `is_control`+escape, cap `MAX_CONTEXT_LENGTH` (`262_144`), `MAX_ATTACHMENTS_PER_TURN` (`8`), `O_NOFOLLOW`+`.take(limit+1)`+magic/PDF caps.
-- **[SEC-DECOMPRESS-BUDGET]:** NEVER omit rejected/overflowed bytes or skipped streams from PDF budgets, or substring-match `/Fl` without delimiters -> ALWAYS debit every attempted byte/stream (`remaining+1`) and require PDF delimiters after `/Fl`/`/FlateDecode`.
-- **[SNIPPET-CONTRACT-SHELL]:** NEVER emit unserved routes (`ANTHROPIC_BASE_URL`) or unquoted `$`/`` ` `` in shell snippets -> ALWAYS advertise live OpenAI endpoints only, strip `$`/`` ` ``, and POSIX single-quote shell values.
-- **[CLI-STDERR-HEADLESS]:** NEVER init `iced`/Wayland before parsing `--help`/`--version` or log `tracing` to `stdout` -> ALWAYS handle `-h`/`-V`/bad flags (`exit 0`/`2`) pre-GUI and write logs to `stderr`.
+- **[SEC-DECOMPRESS-BUDGET]:** NEVER omit rejected/skipped PDF bytes, use naive `rfind("<<")`, or match `/Fl` without delimiters -> ALWAYS debit `remaining+1`, balance `<<`/`>>` dicts, and require PDF delimiters.
+- **[SNIPPET-CONTRACT-SHELL]:** NEVER emit unserved routes (`ANTHROPIC_BASE_URL`), unquoted `$`/`` ` ``, or snippet-mangled API keys -> ALWAYS reject metachar keys in UI, strip `$`/`` ` ``, and single-quote shell values.
+- **[CLI-STDERR-HEADLESS]:** NEVER init `iced`/Wayland pre-CLI, ignore trailing args on `-h`/`-V`, or log to `stdout` -> ALWAYS handle `-h`/`-V`/bad/extra flags (`exit 0`/`2`) pre-GUI and log to `stderr`.
 
 ## [PROC-LIFECYCLE] Subprocesses, VRAM, & Leases
 - **Zero Orphan VRAM:** NEVER rely only on `Drop`/GUI close, un-enabled `notified()`, or `PDEATHSIG` on `spawn_blocking` -> ALWAYS pin+`.enable()` `notified()` pre-`ShutdownForExit`, reap unpromoted in `Drop`, `PR_SET_PDEATHSIG(SIGTERM)`+`getppid()` on Tokio worker (`eject_model_on_exit`).
 - **Warm Lease & [PID-REUSE-GUARD]:** NEVER spawn duplicate engines or signal PIDs on UID alone -> ALWAYS `0600` `warm-engine.json` `(pid,port,spec,llama_api_key,expected_exe_name)`, verify `/proc/<pid>/cmdline` basename (`comm` fallback), clean stale leases/stderr, stop prior.
 - **Leases & Eject:** NEVER kill live streams mid-flight, kill on `500 ms` blip, rebuild manager on remote edits, or outrace `shutdown()` -> ALWAYS `RwLock` leases+boot gate, `shutdown_pending`/`shutdown_epoch`/`BootTokenGuard`, shared `LlamaServerManager`.
-- **Unified `ctx_size` & [ENGINE-SPEC-PARITY]:** NEVER mismatch `ctx_size` or `LlamaLaunchSpec` knobs (`flash_attention`/`kv_cache_quant`) across surfaces or leak wakers -> ALWAYS sync identical specs across Startup Warm-Load, Chat UI, and `LocalApiServer`, and reuse `None` wakers.
+- **Unified `ctx_size` & [ENGINE-SPEC-PARITY]:** NEVER mismatch `ctx_size`/`flash_attention`/`kv_cache_quant`/`cpu_threads`/`vision_enabled` across surfaces or leak wakers -> ALWAYS sync identical `LlamaLaunchSpec` knobs across Startup, Preload, Chat UI, and `LocalApiServer`.
 
 ## [ASYNC-IO] Executor & Probe Hygiene
 - **Non-Blocking I/O:** NEVER run sync `std::fs`, large base64, or unbounded `nvidia-smi` inside `async fn` -> ALWAYS `tokio::fs`/`spawn_blocking` and `3 s` timeout + bounded stdout + kill on `nvidia-smi`.

@@ -222,6 +222,7 @@ impl CoordinatorWorker {
                     c.params.context_length,
                     c.params.flash_attention,
                     c.params.kv_cache_quant,
+                    c.params.vision_enabled,
                 );
                 self.repo
                     .save_conversation(&c)
@@ -289,12 +290,14 @@ impl CoordinatorWorker {
                 sync_messages,
             } => {
                 self.start_stream_with_docs(
-                    *conversation,
-                    *request,
-                    user_message_id,
-                    raw_prompt,
-                    documents,
-                    sync_messages,
+                    crate::coordinator_ops::DocStreamLaunch {
+                        conversation: *conversation,
+                        request: *request,
+                        user_message_id,
+                        raw_prompt,
+                        documents,
+                        sync_messages,
+                    },
                     output,
                 )
                 .await

@@ -265,7 +265,7 @@ fn read_bounded_regular_file_sync(
     Ok(bytes)
 }
 
-fn parse_image_dimensions(mime: &str, bytes: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn parse_image_dimensions(mime: &str, bytes: &[u8]) -> Option<(u32, u32)> {
     match mime {
         "image/png" if bytes.len() >= 24 => {
             let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
@@ -273,7 +273,17 @@ fn parse_image_dimensions(mime: &str, bytes: &[u8]) -> Option<(u32, u32)> {
             Some((w, h))
         }
         "image/jpeg" => parse_jpeg_dimensions(bytes),
-        "image/webp" if bytes.len() >= 30 && &bytes[12..16] == b"VP8X" => {
+        "image/webp" => parse_webp_dimensions(bytes),
+        _ => None,
+    }
+}
+
+fn parse_webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 16 {
+        return None;
+    }
+    match &bytes[12..16] {
+        b"VP8X" if bytes.len() >= 30 => {
             let w = 1
                 + (u32::from(bytes[24])
                     | (u32::from(bytes[25]) << 8)
@@ -284,19 +294,47 @@ fn parse_image_dimensions(mime: &str, bytes: &[u8]) -> Option<(u32, u32)> {
                     | (u32::from(bytes[29]) << 16));
             Some((w, h))
         }
+        b"VP8 " if bytes.len() >= 30 && bytes[23..26] == [0x9D, 0x01, 0x2A] => {
+            let w = u32::from(u16::from_le_bytes([bytes[26], bytes[27]]) & 0x3FFF);
+            let h = u32::from(u16::from_le_bytes([bytes[28], bytes[29]]) & 0x3FFF);
+            Some((w, h))
+        }
+        b"VP8L" if bytes.len() >= 25 && bytes[20] == 0x2F => {
+            let bits = u32::from_le_bytes([bytes[21], bytes[22], bytes[23], bytes[24]]);
+            let w = (bits & 0x3FFF) + 1;
+            let h = ((bits >> 14) & 0x3FFF) + 1;
+            Some((w, h))
+        }
         _ => None,
     }
 }
 
 fn parse_jpeg_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let mut i = 2_usize;
-    while i + 9 < bytes.len() {
+    while i + 1 < bytes.len() {
         if bytes[i] != 0xFF {
             i += 1;
             continue;
         }
+        while i + 1 < bytes.len() && bytes[i + 1] == 0xFF {
+            i += 1;
+        }
+        if i + 1 >= bytes.len() {
+            break;
+        }
         let marker = bytes[i + 1];
-        if matches!(marker, 0xC0..=0xC3) {
+        if matches!(marker, 0x00 | 0x01 | 0xD0..=0xD9) {
+            i += 2;
+            continue;
+        }
+        if i + 4 > bytes.len() {
+            break;
+        }
+        if matches!(
+            marker,
+            0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF
+        ) && i + 9 <= bytes.len()
+        {
             let h = u32::from(u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]));
             let w = u32::from(u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]));
             return Some((w, h));

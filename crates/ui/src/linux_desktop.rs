@@ -191,7 +191,7 @@ fn render_desktop_entry(exec_path: &str, icon_value: &str) -> io::Result<String>
          Name=Yali\n\
          GenericName=Local AI Studio\n\
          Comment=Pure Rust, native, GPU-rendered Local AI Studio\n\
-         Exec={exec_value}\n\
+         Exec={exec_value} %f\n\
          Icon={icon_value}\n\
          Terminal=false\n\
          Categories=Development;Utility;\n\

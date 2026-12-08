@@ -124,29 +124,9 @@ pub(crate) fn engine_logs_card(state: &AppState) -> Element<'_, UiMessage> {
     .spacing(theme::SPACE_SM);
 
     if expanded {
-        let content = state
-            .settings_ui
-            .stderr_tail
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or("No llama-server stderr logs captured yet. Load a local model first.");
-        let preview = container(
-            scrollable(
-                container(
-                    wrapped(content)
-                        .size(11.5)
-                        .font(Font::MONOSPACE)
-                        .color(theme::p().text_secondary),
-                )
-                .width(Fill)
-                .padding([8, 10]),
-            )
-            .style(theme::studio_scrollable),
-        )
-        .width(Fill)
-        .max_height(220.0)
-        .style(theme::recessed_box);
-        body = body.push(preview);
+        body = body.push(engine_logs_preview(
+            state.settings_ui.stderr_tail.as_deref(),
+        ));
     }
 
     card(
@@ -154,4 +134,27 @@ pub(crate) fn engine_logs_card(state: &AppState) -> Element<'_, UiMessage> {
         Some(controls.into()),
         body,
     )
+}
+
+fn engine_logs_preview(tail: Option<&str>) -> Element<'_, UiMessage> {
+    let content = tail
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("No llama-server stderr logs captured yet. Load a local model first.");
+    container(
+        scrollable(
+            container(
+                wrapped(content)
+                    .size(11.5)
+                    .font(Font::MONOSPACE)
+                    .color(theme::p().text_secondary),
+            )
+            .width(Fill)
+            .padding([8, 10]),
+        )
+        .style(theme::studio_scrollable),
+    )
+    .width(Fill)
+    .max_height(220.0)
+    .style(theme::recessed_box)
+    .into()
 }

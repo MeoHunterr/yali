@@ -8,6 +8,32 @@ use crate::message::{CoordinatorCommand, UiMessage};
 use crate::state::{ActiveStream, AppState, now_unix_ms};
 use crate::title_summary::{is_default_chat_title, summarize_title};
 
+pub(crate) enum BranchParent {
+    ActiveLeaf,
+    Explicit(Option<MessageId>),
+}
+
+pub(crate) struct BranchUserTurn {
+    pub conv_id: ConversationId,
+    pub parent: BranchParent,
+    pub title_seed: Option<String>,
+    pub content: String,
+    pub images: Vec<ImageAttachment>,
+    pub user_id: MessageId,
+    pub asst_id: MessageId,
+    pub now: i64,
+}
+
+pub(crate) struct TurnStreamRequest {
+    pub conv_id: ConversationId,
+    pub asst_id: MessageId,
+    pub model: ModelDescriptor,
+    pub conv_for_storage: Conversation,
+    pub messages: Vec<ChatMessage>,
+    pub params: yali_core::GenerationParams,
+    pub sync_messages: bool,
+}
+
 impl AppState {
     pub(crate) fn handle_turn_action_message(&mut self, msg: UiMessage) -> bool {
         match msg {
@@ -78,27 +104,30 @@ impl AppState {
             return;
         };
         let Some((conv_for_storage, history, params)) = self.append_branch_user_turn(
-            &target_conv_id,
-            parent_for_user,
             &model,
-            edited_text,
-            existing_images,
-            new_user_id,
-            new_asst_id.clone(),
-            now_unix_ms(),
+            BranchUserTurn {
+                conv_id: target_conv_id.clone(),
+                parent: BranchParent::Explicit(parent_for_user),
+                title_seed: None,
+                content: edited_text,
+                images: existing_images,
+                user_id: new_user_id,
+                asst_id: new_asst_id.clone(),
+                now: now_unix_ms(),
+            },
         ) else {
             return;
         };
         self.studio.clear_edit_draft();
-        self.launch_turn_stream(
-            target_conv_id,
-            new_asst_id,
+        self.launch_turn_stream(TurnStreamRequest {
+            conv_id: target_conv_id,
+            asst_id: new_asst_id,
             model,
             conv_for_storage,
-            history,
+            messages: history,
             params,
-            false,
-        );
+            sync_messages: false,
+        });
     }
 
     fn validate_edit_turn(
@@ -183,66 +212,56 @@ impl AppState {
         Some(new_id)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn append_branch_user_turn(
         &mut self,
-        conv_id: &ConversationId,
-        parent_id: Option<MessageId>,
         model: &ModelDescriptor,
-        content: String,
-        images: Vec<ImageAttachment>,
-        user_id: MessageId,
-        asst_id: MessageId,
-        now: i64,
+        turn: BranchUserTurn,
     ) -> Option<(Conversation, Vec<ChatMessage>, yali_core::GenerationParams)> {
-        let idx = self.conversations.iter().position(|c| &c.id == conv_id)?;
+        let idx = self
+            .conversations
+            .iter()
+            .position(|c| c.id == turn.conv_id)?;
         let mut conv = self.conversations.remove(idx);
         conv.normalize_linear_parents();
         if conv.messages.is_empty() && is_default_chat_title(&conv.title) {
-            conv.title = summarize_title(&content);
+            let seed = turn.title_seed.as_deref().unwrap_or(&turn.content);
+            conv.title = summarize_title(seed);
         }
         conv.model_id = Some(model.id.clone());
-        conv.updated_at_unix_ms = now.max(conv.created_at_unix_ms);
-        if let Some(ref pid) = parent_id {
-            self.studio
-                .branch_memory
-                .insert(pid.clone(), user_id.clone());
-        }
+        conv.updated_at_unix_ms = turn.now.max(conv.created_at_unix_ms);
+        let parent_for_user = match turn.parent {
+            BranchParent::ActiveLeaf => conv.active_leaf().cloned(),
+            BranchParent::Explicit(explicit) => {
+                if let Some(ref pid) = explicit {
+                    self.studio
+                        .branch_memory
+                        .insert(pid.clone(), turn.user_id.clone());
+                }
+                explicit
+            }
+        };
         conv.messages.push(ChatMessage {
-            id: user_id.clone(),
-            conversation_id: conv_id.clone(),
-            parent_id,
+            id: turn.user_id.clone(),
+            conversation_id: turn.conv_id.clone(),
+            parent_id: parent_for_user,
             role: Role::User,
-            content,
-            images,
+            content: turn.content,
+            images: turn.images,
             reasoning_content: None,
             model_label: None,
             metrics: None,
             created_at_unix_ms: conv.updated_at_unix_ms,
         });
-        conv.active_leaf_id = Some(user_id.clone());
+        conv.active_leaf_id = Some(turn.user_id.clone());
         let conv_for_storage = conv.clone();
         let history: Vec<ChatMessage> = conv
-            .path_to_message(&user_id)
+            .path_to_message(&turn.user_id)
             .unwrap_or_default()
             .into_iter()
             .cloned()
             .collect();
         let params = conv.params.clone();
-
-        conv.messages.push(ChatMessage {
-            id: asst_id.clone(),
-            conversation_id: conv_id.clone(),
-            parent_id: Some(user_id),
-            role: Role::Assistant,
-            content: String::new(),
-            images: Vec::new(),
-            reasoning_content: None,
-            model_label: Some(format_model_attribution(model)),
-            metrics: None,
-            created_at_unix_ms: conv.updated_at_unix_ms.saturating_add(1),
-        });
-        conv.active_leaf_id = Some(asst_id);
+        push_empty_assistant_placeholder(&mut conv, model, turn.user_id, turn.asst_id);
         self.conversations.insert(0, conv);
         self.rebuild_active_entries();
         Some((conv_for_storage, history, params))
@@ -283,15 +302,15 @@ impl AppState {
         conv.active_leaf_id = Some(new_asst_id.clone());
         self.conversations.insert(0, conv);
         self.rebuild_active_entries();
-        self.launch_turn_stream(
+        self.launch_turn_stream(TurnStreamRequest {
             conv_id,
-            new_asst_id,
+            asst_id: new_asst_id,
             model,
             conv_for_storage,
-            history,
+            messages: history,
             params,
-            false,
-        );
+            sync_messages: false,
+        });
     }
 
     fn prepare_regenerate_target(
@@ -325,33 +344,44 @@ impl AppState {
         Some((conv_id, model, parent_id, history))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn launch_turn_stream(
-        &mut self,
-        conv_id: ConversationId,
-        asst_id: MessageId,
-        model: ModelDescriptor,
-        conv_for_storage: Conversation,
-        messages: Vec<ChatMessage>,
-        params: yali_core::GenerationParams,
-        sync_messages: bool,
-    ) {
+    pub(crate) fn launch_turn_stream(&mut self, req: TurnStreamRequest) {
         let request_id = RequestId::new(self.allocate_request_seq());
-        let offload_plan = self.offload_plans.get(&model.id).copied();
+        let offload_plan = self.offload_plans.get(&req.model.id).copied();
         self.clear_toast();
         self.layout.chat_pinned_to_bottom = true;
         self.layout.show_scroll_to_bottom = false;
-        self.active_stream = Some(ActiveStream::new(request_id, conv_id, asst_id));
+        self.active_stream = Some(ActiveStream::new(request_id, req.conv_id, req.asst_id));
         self.dispatch(CoordinatorCommand::StartChatStream {
-            conversation: Box::new(conv_for_storage),
+            conversation: Box::new(req.conv_for_storage),
             request: Box::new(InferenceRequest {
                 request_id,
-                model,
-                messages,
-                params,
+                model: req.model,
+                messages: req.messages,
+                params: req.params,
                 offload_plan,
             }),
-            sync_messages,
+            sync_messages: req.sync_messages,
         });
     }
+}
+
+fn push_empty_assistant_placeholder(
+    conv: &mut Conversation,
+    model: &ModelDescriptor,
+    parent_user_id: MessageId,
+    asst_id: MessageId,
+) {
+    conv.messages.push(ChatMessage {
+        id: asst_id.clone(),
+        conversation_id: conv.id.clone(),
+        parent_id: Some(parent_user_id),
+        role: Role::Assistant,
+        content: String::new(),
+        images: Vec::new(),
+        reasoning_content: None,
+        model_label: Some(format_model_attribution(model)),
+        metrics: None,
+        created_at_unix_ms: conv.updated_at_unix_ms.saturating_add(1),
+    });
+    conv.active_leaf_id = Some(asst_id);
 }

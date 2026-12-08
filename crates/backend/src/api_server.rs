@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -97,6 +97,7 @@ pub(crate) struct ServerContext {
     pub offload_plans: Arc<RwLock<HashMap<String, OffloadPlan>>>,
     pub vram_saver: Arc<RwLock<VramSaverConfig>>,
     pub default_ctx_size: Arc<AtomicU32>,
+    pub default_vision_enabled: Arc<AtomicBool>,
     pub log_tx: mpsc::Sender<ApiRequestLog>,
     pub cancel: CancellationToken,
 }
@@ -107,6 +108,7 @@ pub struct LocalApiServer {
     llama_slot: Option<Arc<SwappableLlamaUpstream>>,
     vram_saver: Arc<RwLock<VramSaverConfig>>,
     default_ctx_size: Arc<AtomicU32>,
+    default_vision_enabled: Arc<AtomicBool>,
     cancel: CancellationToken,
     accept_task: JoinHandle<()>,
 }
@@ -166,6 +168,8 @@ impl LocalApiServer {
         let cancel = CancellationToken::new();
         let vram_saver = Arc::new(RwLock::new(VramSaverConfig::default()));
         let default_ctx_size = Arc::new(AtomicU32::new(GenerationParams::default().context_length));
+        let default_vision_enabled =
+            Arc::new(AtomicBool::new(GenerationParams::default().vision_enabled));
         let ctx = Arc::new(ServerContext {
             config: config.clone(),
             http,
@@ -174,6 +178,7 @@ impl LocalApiServer {
             offload_plans,
             vram_saver: Arc::clone(&vram_saver),
             default_ctx_size: Arc::clone(&default_ctx_size),
+            default_vision_enabled: Arc::clone(&default_vision_enabled),
             log_tx,
             cancel: cancel.clone(),
         });
@@ -184,6 +189,7 @@ impl LocalApiServer {
             llama_slot: None,
             vram_saver,
             default_ctx_size,
+            default_vision_enabled,
             cancel,
             accept_task,
         })
@@ -232,6 +238,11 @@ impl LocalApiServer {
     pub fn set_default_ctx_size(&self, ctx_size: u32) {
         let clamped = ctx_size.clamp(1, MAX_CONTEXT_LENGTH);
         self.default_ctx_size.store(clamped, Ordering::Release);
+    }
+
+    pub fn set_default_vision_enabled(&self, enabled: bool) {
+        self.default_vision_enabled
+            .store(enabled, Ordering::Release);
     }
 
     pub async fn stop(mut self) {

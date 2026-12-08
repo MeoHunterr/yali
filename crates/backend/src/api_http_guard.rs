@@ -247,6 +247,7 @@ pub(crate) fn build_gguf_launch_spec(
     offloads: &HashMap<String, OffloadPlan>,
     vram_saver: VramSaverConfig,
     default_ctx: u32,
+    vision_enabled: bool,
 ) -> Result<LlamaLaunchSpec, (u16, String)> {
     let descriptor = models
         .into_iter()
@@ -270,7 +271,7 @@ pub(crate) fn build_gguf_launch_spec(
         .and_then(|s| {
             s.with_mmproj_if_enabled(
                 descriptor.mmproj_path.as_deref(),
-                descriptor.is_vision_capable(),
+                vision_enabled && descriptor.is_vision_capable(),
             )
         })
         .map(|s| s.with_vram_saver(vram_saver.flash_attention, vram_saver.kv_cache_quant))

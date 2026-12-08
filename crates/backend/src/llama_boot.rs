@@ -14,9 +14,12 @@ use crate::llama_spec::{LlamaLaunchSpec, LlamaServerConfig, UpstreamLease};
 impl LlamaServerManager {
     pub async fn acquire_lease(
         &self,
-        spec: LlamaLaunchSpec,
+        mut spec: LlamaLaunchSpec,
         cancel: &CancellationToken,
     ) -> Result<UpstreamLease, CoreError> {
+        if spec.cpu_threads.is_none() {
+            spec.cpu_threads = self.cpu_threads();
+        }
         let entry_epoch = self.shutdown_epoch.load(Ordering::SeqCst);
         if self.is_shutdown_requested(entry_epoch) {
             return Err(CoreError::Cancelled);

@@ -113,21 +113,28 @@ where
     };
     let arg = first.as_ref();
     match arg {
-        "-h" | "--help" => CliAction::PrintStdout(cli_help_text()),
-        "-V" | "--version" => CliAction::PrintStdout(format!("yali {}", env!("CARGO_PKG_VERSION"))),
+        "-h" | "--help" => match iter.next() {
+            None => CliAction::PrintStdout(cli_help_text()),
+            Some(extra) => unexpected_cli_arg(extra.as_ref()),
+        },
+        "-V" | "--version" => match iter.next() {
+            None => CliAction::PrintStdout(format!("yali {}", env!("CARGO_PKG_VERSION"))),
+            Some(extra) => unexpected_cli_arg(extra.as_ref()),
+        },
         other if is_gguf_cli_path(other) => match iter.next() {
             None => CliAction::RunGui {
                 open_gguf: Some(other.to_owned()),
             },
-            Some(extra) => CliAction::ErrorExit(format!(
-                "error: unrecognized argument '{}'\n\nUsage: yali [OPTIONS] [MODEL.gguf]\nTry 'yali --help' for more information.",
-                extra.as_ref()
-            )),
+            Some(extra) => unexpected_cli_arg(extra.as_ref()),
         },
-        other => CliAction::ErrorExit(format!(
-            "error: unrecognized argument '{other}'\n\nUsage: yali [OPTIONS] [MODEL.gguf]\nTry 'yali --help' for more information."
-        )),
+        other => unexpected_cli_arg(other),
     }
+}
+
+fn unexpected_cli_arg(arg: &str) -> CliAction {
+    CliAction::ErrorExit(format!(
+        "error: unrecognized argument '{arg}'\n\nUsage: yali [OPTIONS] [MODEL.gguf]\nTry 'yali --help' for more information."
+    ))
 }
 
 fn is_gguf_cli_path(arg: &str) -> bool {

@@ -234,3 +234,20 @@ fn bm25_heading_match_outranks_body_only_match() -> Result<(), Box<dyn Error>> {
     );
     Ok(())
 }
+
+#[test]
+fn flate_pdf_with_nested_decode_parms_dictionary_extracts_cleanly() -> Result<(), Box<dyn Error>> {
+    let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(b"BT /F1 12 Tf (Nested dictionary OK) Tj ET")?;
+    let compressed = enc.finish()?;
+    let mut pdf = Vec::new();
+    pdf.extend_from_slice(b"%PDF-1.7\n1 0 obj\n<< /Filter /FlateDecode /DecodeParms << /Columns 1 /Predictor 12 >> /Length ");
+    pdf.extend_from_slice(compressed.len().to_string().as_bytes());
+    pdf.extend_from_slice(b" >>\nstream\n");
+    pdf.extend_from_slice(&compressed);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+
+    let text = extract_pdf_text(&pdf)?;
+    assert!(text.contains("Nested dictionary OK"), "got: {text:?}");
+    Ok(())
+}

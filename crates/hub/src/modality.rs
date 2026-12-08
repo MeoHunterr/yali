@@ -184,38 +184,49 @@ pub(crate) fn infer_capabilities(
 
     let id_lower = raw.repo_id().to_ascii_lowercase();
     let arch_lower = architecture.unwrap_or_default().to_ascii_lowercase();
+    let is_text_only_gemma3 = contains_any(&id_lower, TEXT_ONLY_GEMMA3_HINTS);
+    let mut caps = Vec::with_capacity(4);
+    if !is_text_only_gemma3 && has_vision_capability(raw, &id_lower, &arch_lower) {
+        caps.push(ModelCapability::Vision);
+    }
+    if has_tool_capability(raw, &id_lower) {
+        caps.push(ModelCapability::ToolUse);
+    }
+    if !is_text_only_gemma3
+        && (has_any_tag(&raw.tags, REASONING_TAGS) || contains_any(&id_lower, REASONING_ID_HINTS))
+    {
+        caps.push(ModelCapability::Reasoning);
+    }
+    if has_any_tag(&raw.tags, CODING_TAGS) || contains_any(&id_lower, CODING_ID_HINTS) {
+        caps.push(ModelCapability::Coding);
+    }
+    caps
+}
+
+fn has_vision_capability(raw: &RawHfModel, id_lower: &str, arch_lower: &str) -> bool {
     let pipe = raw.pipeline_tag.as_deref().unwrap_or_default();
     let has_mmproj = raw
         .siblings
         .iter()
         .any(|s| is_gguf(&s.rfilename) && is_mmproj_filename(&s.rfilename));
+    has_mmproj
+        || matches!(
+            pipe,
+            "image-text-to-text" | "visual-question-answering" | "any-to-any"
+        )
+        || has_any_tag(&raw.tags, VISION_TAGS)
+        || contains_any(id_lower, VISION_ID_HINTS)
+        || contains_any(arch_lower, &["vl", "llava", "clip", "mllama", "pixtral"])
+}
+
+fn has_tool_capability(raw: &RawHfModel, id_lower: &str) -> bool {
     let chat_tmpl = raw
         .gguf
         .as_ref()
         .and_then(|g| g.chat_template.as_ref())
         .map(serde_json::Value::to_string)
         .unwrap_or_default();
-    let has_tag = |candidates: &[&str]| {
-        raw.tags
-            .iter()
-            .any(|t| candidates.iter().any(|c| t.eq_ignore_ascii_case(c)))
-    };
-
-    let is_text_only_gemma3 = contains_any(&id_lower, TEXT_ONLY_GEMMA3_HINTS);
-    let mut caps = Vec::with_capacity(4);
-    if !is_text_only_gemma3
-        && (has_mmproj
-            || matches!(
-                pipe,
-                "image-text-to-text" | "visual-question-answering" | "any-to-any"
-            )
-            || has_tag(VISION_TAGS)
-            || contains_any(&id_lower, VISION_ID_HINTS)
-            || contains_any(&arch_lower, &["vl", "llava", "clip", "mllama", "pixtral"]))
-    {
-        caps.push(ModelCapability::Vision);
-    }
-    if has_tag(TOOL_TAGS)
+    has_any_tag(&raw.tags, TOOL_TAGS)
         || contains_any(
             &chat_tmpl,
             &[
@@ -226,19 +237,12 @@ pub(crate) fn infer_capabilities(
                 "builtin_tools",
             ],
         )
-        || contains_any(&id_lower, TOOL_ID_HINTS)
-    {
-        caps.push(ModelCapability::ToolUse);
-    }
-    if !is_text_only_gemma3
-        && (has_tag(REASONING_TAGS) || contains_any(&id_lower, REASONING_ID_HINTS))
-    {
-        caps.push(ModelCapability::Reasoning);
-    }
-    if has_tag(CODING_TAGS) || contains_any(&id_lower, CODING_ID_HINTS) {
-        caps.push(ModelCapability::Coding);
-    }
-    caps
+        || contains_any(id_lower, TOOL_ID_HINTS)
+}
+
+fn has_any_tag(tags: &[String], candidates: &[&str]) -> bool {
+    tags.iter()
+        .any(|t| candidates.iter().any(|c| t.eq_ignore_ascii_case(c)))
 }
 
 fn contains_any(haystack: &str, needles: &[&str]) -> bool {

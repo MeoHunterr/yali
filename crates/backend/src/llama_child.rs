@@ -13,7 +13,7 @@ use yali_core::{BackendKind, CoreError};
 use crate::llama_auth::{
     generate_internal_api_key, generate_stderr_nonce, open_stderr_log_file, read_stderr_tail,
 };
-use crate::llama_cmd::build_llama_command;
+use crate::llama_cmd::{LlamaCommandArgs, build_llama_command};
 use crate::llama_lease::{
     remove_stale_stderr, remove_stale_stderr_sync, remove_warm_lease, remove_warm_lease_sync,
 };
@@ -221,16 +221,16 @@ pub(crate) async fn spawn_llama_child(
         stderr_path,
         stderr_stdio,
     } = prep;
-    let mut cmd = build_llama_command(
+    let mut cmd = build_llama_command(LlamaCommandArgs {
         config,
-        &spec,
+        spec: &spec,
         port,
-        &resolved_bin,
-        lib_env.as_ref(),
-        &api_key,
+        resolved_bin: &resolved_bin,
+        lib_env: lib_env.as_ref(),
+        api_key: &api_key,
         stderr_stdio,
-        eject_on_exit.load(Ordering::Acquire),
-    );
+        bind_parent_death: eject_on_exit.load(Ordering::Acquire),
+    });
     let child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {

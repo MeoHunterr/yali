@@ -1,14 +1,12 @@
 use iced::widget::text_editor;
 use yali_core::{
-    AppCommand, ChatMessage, Conversation, ConversationId, GenerationParams, ImageAttachment,
-    InferenceRequest, MessageId, ModelDescriptor, PendingAttachment, RequestId, Role,
-    TextAttachment, attachments_exceed_inline_budget, format_prompt_with_documents,
+    AppCommand, Conversation, ConversationId, ImageAttachment, InferenceRequest, MessageId,
+    ModelDescriptor, PendingAttachment, RequestId, TextAttachment,
+    attachments_exceed_inline_budget, format_prompt_with_documents,
 };
 
-use crate::layout_state::format_model_attribution;
 use crate::message::{ActiveView, CoordinatorCommand};
 use crate::state::{ActiveStream, AppState, MessageEntry, now_unix_ms};
-use crate::title_summary::{is_default_chat_title, summarize_title};
 
 impl AppState {
     pub(crate) fn create_new_chat(&mut self) {
@@ -130,15 +128,18 @@ impl AppState {
         ) else {
             return;
         };
-        let Some((conv_for_storage, params, messages)) = self.append_turn_messages(
-            &conv_id,
+        let Some((conv_for_storage, messages, params)) = self.append_branch_user_turn(
             &sub.model,
-            &sub.initial_content,
-            &sub.title_seed,
-            sub.images,
-            user_id.clone(),
-            asst_id.clone(),
-            now_unix_ms(),
+            crate::turn_actions::BranchUserTurn {
+                conv_id: conv_id.clone(),
+                parent: crate::turn_actions::BranchParent::ActiveLeaf,
+                title_seed: Some(sub.title_seed),
+                content: sub.initial_content,
+                images: sub.images,
+                user_id: user_id.clone(),
+                asst_id: asst_id.clone(),
+                now: now_unix_ms(),
+            },
         ) else {
             return;
         };
@@ -146,62 +147,52 @@ impl AppState {
         self.composer_has_text = false;
         self.composer_draft_tokens = 0;
         self.studio.pending_attachments.clear();
+        let stream_req = crate::turn_actions::TurnStreamRequest {
+            conv_id,
+            asst_id,
+            model: sub.model,
+            conv_for_storage,
+            messages,
+            params,
+            sync_messages: false,
+        };
         if sub.deferred_docs.is_empty() {
-            self.launch_turn_stream(
-                conv_id,
-                asst_id,
-                sub.model,
-                conv_for_storage,
-                messages,
-                params,
-                false,
-            );
+            self.launch_turn_stream(stream_req);
         } else {
             self.launch_turn_stream_with_docs(
-                conv_id,
+                stream_req,
                 user_id,
-                asst_id,
-                sub.model,
-                conv_for_storage,
-                messages,
-                params,
                 sub.raw_prompt,
                 sub.deferred_docs,
             );
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn launch_turn_stream_with_docs(
         &mut self,
-        conv_id: ConversationId,
+        req: crate::turn_actions::TurnStreamRequest,
         user_id: MessageId,
-        asst_id: MessageId,
-        model: ModelDescriptor,
-        conv_for_storage: Conversation,
-        messages: Vec<ChatMessage>,
-        params: GenerationParams,
         raw_prompt: String,
         documents: Vec<TextAttachment>,
     ) {
         let request_id = RequestId::new(self.allocate_request_seq());
-        let offload_plan = self.offload_plans.get(&model.id).copied();
+        let offload_plan = self.offload_plans.get(&req.model.id).copied();
         self.clear_toast();
         self.layout.chat_pinned_to_bottom = true;
-        self.active_stream = Some(ActiveStream::new(request_id, conv_id, asst_id));
+        self.active_stream = Some(ActiveStream::new(request_id, req.conv_id, req.asst_id));
         self.dispatch(CoordinatorCommand::StartChatStreamWithDocs {
-            conversation: Box::new(conv_for_storage),
+            conversation: Box::new(req.conv_for_storage),
             request: Box::new(InferenceRequest {
                 request_id,
-                model,
-                messages,
-                params,
+                model: req.model,
+                messages: req.messages,
+                params: req.params,
                 offload_plan,
             }),
             user_message_id: user_id,
             raw_prompt,
             documents,
-            sync_messages: false,
+            sync_messages: req.sync_messages,
         });
     }
 
@@ -270,65 +261,6 @@ impl AppState {
             return false;
         }
         true
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn append_turn_messages(
-        &mut self,
-        conv_id: &ConversationId,
-        model: &ModelDescriptor,
-        prompt: &str,
-        title_seed: &str,
-        images: Vec<ImageAttachment>,
-        user_id: MessageId,
-        asst_id: MessageId,
-        now: i64,
-    ) -> Option<(Conversation, GenerationParams, Vec<ChatMessage>)> {
-        let idx = self.conversations.iter().position(|c| &c.id == conv_id)?;
-        let mut conv = self.conversations.remove(idx);
-        conv.normalize_linear_parents();
-        if conv.messages.is_empty() && is_default_chat_title(&conv.title) {
-            conv.title = summarize_title(title_seed);
-        }
-        conv.model_id = Some(model.id.clone());
-        conv.updated_at_unix_ms = now.max(conv.created_at_unix_ms);
-        conv.messages.push(ChatMessage {
-            id: user_id.clone(),
-            conversation_id: conv_id.clone(),
-            parent_id: conv.active_leaf().cloned(),
-            role: Role::User,
-            content: prompt.to_owned(),
-            images,
-            reasoning_content: None,
-            model_label: None,
-            metrics: None,
-            created_at_unix_ms: conv.updated_at_unix_ms,
-        });
-        conv.active_leaf_id = Some(user_id.clone());
-        let conv_for_storage = conv.clone();
-        let history = conv
-            .path_to_message(&user_id)
-            .unwrap_or_default()
-            .into_iter()
-            .cloned()
-            .collect();
-        let params = conv.params.clone();
-        conv.messages.push(ChatMessage {
-            id: asst_id.clone(),
-            conversation_id: conv_id.clone(),
-            parent_id: Some(user_id),
-            role: Role::Assistant,
-            content: String::new(),
-            images: Vec::new(),
-            reasoning_content: None,
-            model_label: Some(format_model_attribution(model)),
-            metrics: None,
-            created_at_unix_ms: conv.updated_at_unix_ms.saturating_add(1),
-        });
-        conv.active_leaf_id = Some(asst_id);
-        self.conversations.insert(0, conv);
-        self.rebuild_active_entries();
-        Some((conv_for_storage, params, history))
     }
 
     pub(crate) fn cancel_active_stream(&mut self) {

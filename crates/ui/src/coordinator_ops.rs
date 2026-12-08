@@ -12,6 +12,15 @@ use crate::coordinator::{CoordinatorWorker, OFFLOAD_KEY};
 use crate::message::{CoordinatorEvent, UiMessage};
 use crate::state::now_unix_ms;
 
+pub(crate) struct DocStreamLaunch {
+    pub conversation: Conversation,
+    pub request: InferenceRequest,
+    pub user_message_id: MessageId,
+    pub raw_prompt: String,
+    pub documents: Vec<TextAttachment>,
+    pub sync_messages: bool,
+}
+
 impl CoordinatorWorker {
     pub(crate) async fn handle_core_command(
         &mut self,
@@ -43,6 +52,7 @@ impl CoordinatorWorker {
                     params.context_length,
                     params.flash_attention,
                     params.kv_cache_quant,
+                    params.vision_enabled,
                 );
                 self.mutate_stored_conversation(&conversation_id, |c| c.params = params)
                     .await
@@ -73,6 +83,7 @@ impl CoordinatorWorker {
                 conv.params.context_length,
                 conv.params.flash_attention,
                 conv.params.kv_cache_quant,
+                conv.params.vision_enabled,
             );
         }
         Ok(())
@@ -243,17 +254,19 @@ impl CoordinatorWorker {
             .map_err(|e| e.to_string())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn start_stream_with_docs(
         &mut self,
-        mut conversation: Conversation,
-        mut request: InferenceRequest,
-        user_message_id: MessageId,
-        raw_prompt: String,
-        documents: Vec<TextAttachment>,
-        sync_messages: bool,
+        launch: DocStreamLaunch,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) -> Result<(), String> {
+        let DocStreamLaunch {
+            mut conversation,
+            mut request,
+            user_message_id,
+            raw_prompt,
+            documents,
+            sync_messages,
+        } = launch;
         let effective_ctx = request
             .model
             .gguf
@@ -311,6 +324,7 @@ impl CoordinatorWorker {
             request.params.context_length,
             request.params.flash_attention,
             request.params.kv_cache_quant,
+            request.params.vision_enabled,
         );
         let cancel = CancellationToken::new();
         self.active_cancels

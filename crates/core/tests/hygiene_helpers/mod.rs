@@ -147,22 +147,81 @@ fn extract_fn_name(trimmed: &str) -> Option<String> {
     if trimmed.starts_with("type ") || trimmed.starts_with("//") {
         return None;
     }
-    let pos = if trimmed.starts_with("fn ") {
-        0
-    } else {
-        let p = trimmed.find(" fn ")?;
-        let prefix = &trimmed[..p];
-        if prefix.contains('(') || prefix.contains('=') || prefix.contains(':') {
-            return None;
-        }
-        p + 1
-    };
-    let name: String = trimmed[pos + 3..]
+    let rest = strip_fn_modifiers(trimmed);
+    let after_fn = rest.strip_prefix("fn ")?;
+    let name: String = after_fn
         .trim_start()
         .chars()
         .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
         .collect();
     (!name.is_empty()).then_some(name)
+}
+
+fn strip_fn_modifiers(mut s: &str) -> &str {
+    loop {
+        let trimmed = s.trim_start();
+        if let Some(after_pub) = trimmed.strip_prefix("pub") {
+            if let Some(rest) = after_pub.strip_prefix(' ') {
+                s = rest;
+                continue;
+            }
+            if let Some(in_paren) = after_pub.strip_prefix('(')
+                && let Some((_, rest)) = in_paren.split_once(')')
+            {
+                s = rest;
+                continue;
+            }
+        }
+        if let Some(rest) = trimmed
+            .strip_prefix("const ")
+            .or_else(|| trimmed.strip_prefix("async "))
+            .or_else(|| trimmed.strip_prefix("unsafe "))
+        {
+            s = rest;
+            continue;
+        }
+        return trimmed;
+    }
+}
+
+pub(crate) fn scan_complexity_allows(source: &str) -> Vec<(usize, String)> {
+    let mut violations = Vec::new();
+    let mut in_block = false;
+    let mut depth = 0_i32;
+    let mut skip_depth = None::<i32>;
+    let mut pending_test = false;
+
+    for (idx, raw) in source.lines().enumerate() {
+        let code = sanitize_rust_line(raw, &mut in_block);
+        let t = code.trim();
+        if skip_depth.is_none() {
+            if t.starts_with("#[cfg(test)]") {
+                pending_test = true;
+            } else if pending_test && !t.starts_with("#[") && !t.is_empty() {
+                if code.contains('{') {
+                    skip_depth = Some(depth);
+                }
+                pending_test = false;
+            }
+            if raw.contains("clippy::too_many_arguments") || raw.contains("clippy::too_many_lines")
+            {
+                violations.push((idx + 1, raw.trim().to_owned()));
+            }
+        }
+        for ch in code.chars() {
+            match ch {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if skip_depth.is_some_and(|target| depth <= target) {
+                        skip_depth = None;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    violations
 }
 
 fn sanitize_rust_line(line: &str, in_block: &mut bool) -> String {

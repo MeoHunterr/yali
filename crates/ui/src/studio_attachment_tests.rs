@@ -122,3 +122,41 @@ fn code_snippet_and_vision_image_attachments_flow() -> anyhow::Result<()> {
     assert!(!cleared.supports_vision);
     Ok(())
 }
+
+#[test]
+fn image_dimension_parser_handles_webp_vp8_vp8l_and_jpeg_markers() {
+    use crate::coordinator_studio::parse_image_dimensions;
+
+    let mut vp8 = vec![0_u8; 30];
+    vp8[0..4].copy_from_slice(b"RIFF");
+    vp8[8..12].copy_from_slice(b"WEBP");
+    vp8[12..16].copy_from_slice(b"VP8 ");
+    vp8[23..26].copy_from_slice(&[0x9D, 0x01, 0x2A]);
+    vp8[26..28].copy_from_slice(&1920_u16.to_le_bytes());
+    vp8[28..30].copy_from_slice(&1080_u16.to_le_bytes());
+    assert_eq!(
+        parse_image_dimensions("image/webp", &vp8),
+        Some((1920, 1080))
+    );
+
+    let mut vp8l = vec![0_u8; 25];
+    vp8l[0..4].copy_from_slice(b"RIFF");
+    vp8l[8..12].copy_from_slice(b"WEBP");
+    vp8l[12..16].copy_from_slice(b"VP8L");
+    vp8l[20] = 0x2F;
+    let packed: u32 = (640 - 1) | ((480 - 1) << 14);
+    vp8l[21..25].copy_from_slice(&packed.to_le_bytes());
+    assert_eq!(
+        parse_image_dimensions("image/webp", &vp8l),
+        Some((640, 480))
+    );
+
+    let jpeg = [
+        0xFF, 0xD8, 0xFF, 0x01, 0xFF, 0xD0, 0xFF, 0xC2, 0x00, 0x0B, 0x08, 0x03, 0x00, 0x04, 0x00,
+        0x01,
+    ];
+    assert_eq!(
+        parse_image_dimensions("image/jpeg", &jpeg),
+        Some((1024, 768))
+    );
+}

@@ -140,6 +140,7 @@ impl MemoryGuardrailMode {
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StudioSettings {
     pub llama_binary_path: String,
     pub ollama_url: String,

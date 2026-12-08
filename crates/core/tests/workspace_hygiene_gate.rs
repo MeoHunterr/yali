@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use hygiene_helpers::{
     MAX_PROD_FN_LINES, collect_cfg_test_module_files, collect_files, extract_workspace_version,
-    rel_path, scan_overlong_prod_fns,
+    rel_path, scan_complexity_allows, scan_overlong_prod_fns,
 };
 
 const MAX_FILE_LINES: usize = 400;
@@ -82,6 +82,38 @@ fn gate_max_60_lines_per_production_fn() -> GateResult {
         bad.join("\n")
     );
     Ok(())
+}
+
+#[test]
+fn gate_no_clippy_complexity_allows_in_prod() -> GateResult {
+    let root = workspace_root()?;
+    let test_mods = collect_cfg_test_module_files(&root);
+    let mut files = Vec::new();
+    collect_files(&root.join("crates"), &["rs"], &mut files);
+    let mut bad = Vec::new();
+    for path in files {
+        let rel = rel_path(&root, &path);
+        if !rel.contains("/src/") || test_mods_check(&path, &test_mods) {
+            continue;
+        }
+        for (line, text) in scan_complexity_allows(&fs::read_to_string(&path)?) {
+            bad.push(format!("{rel}:{line}: forbidden `{text}`"));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "Forbidden Clippy complexity allows in prod:\n{}",
+        bad.join("\n")
+    );
+    Ok(())
+}
+
+fn test_mods_check(path: &Path, test_mods: &std::collections::HashSet<PathBuf>) -> bool {
+    test_mods.contains(path)
+        || path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.contains("_test"))
 }
 
 #[test]

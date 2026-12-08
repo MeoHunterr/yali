@@ -71,6 +71,9 @@ async fn send_upstream_chat(
             let st = write_openai_error(socket, 503, "Service Unavailable", "server_error", "server shutting down", target.enable_cors).await?;
             return Ok(Err(st));
         }
+        () = wait_client_disconnect(socket) => {
+            return Ok(Err(499));
+        }
         res = builder.send() => res,
     };
     match send_res {
@@ -86,6 +89,21 @@ async fn send_upstream_chat(
             )
             .await?;
             Ok(Err(st))
+        }
+    }
+}
+
+async fn wait_client_disconnect(socket: &TcpStream) {
+    let mut buf = [0_u8; 16];
+    loop {
+        if socket.readable().await.is_err() {
+            return;
+        }
+        match socket.try_read(&mut buf) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+            Err(_) => return,
         }
     }
 }

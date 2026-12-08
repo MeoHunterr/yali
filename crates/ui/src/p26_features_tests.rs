@@ -247,6 +247,14 @@ fn server_developer_kit_generates_keys_renders_snippets_and_triggers_test_ping()
         crate::parse_cli_args(["yali", "--unknown-flag"]),
         crate::CliAction::ErrorExit(ref s) if s.contains("--help")
     ));
+    assert!(matches!(
+        crate::parse_cli_args(["yali", "--version", "--unknown-flag"]),
+        crate::CliAction::ErrorExit(ref s) if s.contains("--unknown-flag")
+    ));
+    assert!(matches!(
+        crate::parse_cli_args(["yali", "--help", "extra"]),
+        crate::CliAction::ErrorExit(ref s) if s.contains("extra")
+    ));
     assert_eq!(
         crate::parse_cli_args(["yali"]),
         crate::CliAction::RunGui { open_gguf: None }

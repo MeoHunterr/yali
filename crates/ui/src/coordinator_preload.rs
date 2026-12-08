@@ -21,7 +21,12 @@ impl CoordinatorWorker {
         &mut self,
         req: LocalModelLoadRequest,
     ) -> Result<(), String> {
-        self.sync_engine_spec(req.ctx_size, req.flash_attention, req.kv_cache_quant);
+        self.sync_engine_spec(
+            req.ctx_size,
+            req.flash_attention,
+            req.kv_cache_quant,
+            req.vision_enabled,
+        );
         if let Some(plan) = req.offload_plan {
             self.offload_plans.insert(req.model_id.clone(), plan);
             self.sync_shared_offloads();

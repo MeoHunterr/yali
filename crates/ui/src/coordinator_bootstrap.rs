@@ -316,6 +316,7 @@ pub(crate) fn build_provider(
     Ok(provider)
 }
 
+#[cfg(test)]
 pub(crate) fn resolve_startup_ctx_size(
     model: &ModelDescriptor,
     conversations: &[Conversation],
@@ -353,17 +354,18 @@ fn maybe_warm_startup_model(
     let Some(unified) = &worker.unified_provider else {
         return;
     };
-    let ctx_len = resolve_startup_ctx_size(model, conversations);
-    let defaults = GenerationParams::default();
-    let params = conversations
-        .first()
-        .filter(|c| c.model_id.as_deref() == Some(model.id.as_str()))
-        .map_or(&defaults, |c| &c.params);
-    let vision_enabled = params.vision_enabled && model.is_vision_capable();
+    let (base_ctx, flash_attention, kv_cache_quant, vision_pref) =
+        worker.resolve_startup_engine_params(conversations, Some(&model.id));
+    let clamped_ctx = base_ctx.clamp(1, MAX_CONTEXT_LENGTH);
+    let ctx_len = model
+        .gguf
+        .as_ref()
+        .map_or(clamped_ctx, |g| clamped_ctx.min(g.context_length.max(1)));
+    let vision_enabled = vision_pref && model.is_vision_capable();
     let plan = worker.offload_plans.get(&model.id).copied();
     let Ok(spec) = LlamaLaunchSpec::new(&model.location, ctx_len, plan)
         .and_then(|s| s.with_mmproj_if_enabled(model.mmproj_path.as_deref(), vision_enabled))
-        .map(|s| s.with_vram_saver(params.flash_attention, params.kv_cache_quant))
+        .map(|s| s.with_vram_saver(flash_attention, kv_cache_quant))
     else {
         return;
     };

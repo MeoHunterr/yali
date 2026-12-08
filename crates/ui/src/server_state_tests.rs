@@ -211,3 +211,19 @@ fn contextual_engine_prompt_and_native_picker_targets_behave_consistently() -> a
     ));
     Ok(())
 }
+
+#[test]
+fn model_server_rejects_shell_metachar_api_keys() {
+    let (mut state, mut rx) = unconfigured_boot_state();
+    let _ = state.update(UiMessage::SwitchView(ActiveView::Server));
+    let _ = state.update(UiMessage::ServerPortInputChanged("11439".to_owned()));
+    for bad in ["sk-$bad", "sk-`cmd`", "sk-\"quote", "sk-'quote", "sk-a b"] {
+        let _ = state.update(UiMessage::ServerApiKeyInputChanged(bad.to_owned()));
+        let _ = state.update(UiMessage::ToggleApiServer);
+        assert!(
+            state.toast_for_active_view().is_some(),
+            "expected error for {bad}"
+        );
+        assert!(rx.try_recv().is_err(), "server must not start for {bad}");
+    }
+}

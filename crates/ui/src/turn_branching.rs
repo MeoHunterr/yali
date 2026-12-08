@@ -72,26 +72,29 @@ impl AppState {
             return;
         };
         let Some((conv_for_storage, history, params)) = self.append_branch_user_turn(
-            &conv_id,
-            Some(asst_msg_id),
             &model,
-            CONTINUE_PROMPT.to_owned(),
-            Vec::new(),
-            user_id,
-            new_asst_id.clone(),
-            now_unix_ms(),
+            crate::turn_actions::BranchUserTurn {
+                conv_id: conv_id.clone(),
+                parent: crate::turn_actions::BranchParent::Explicit(Some(asst_msg_id)),
+                title_seed: None,
+                content: CONTINUE_PROMPT.to_owned(),
+                images: Vec::new(),
+                user_id,
+                asst_id: new_asst_id.clone(),
+                now: now_unix_ms(),
+            },
         ) else {
             return;
         };
-        self.launch_turn_stream(
+        self.launch_turn_stream(crate::turn_actions::TurnStreamRequest {
             conv_id,
-            new_asst_id,
+            asst_id: new_asst_id,
             model,
             conv_for_storage,
-            history,
+            messages: history,
             params,
-            false,
-        );
+            sync_messages: false,
+        });
     }
 
     fn inspect_continue_target(

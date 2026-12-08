@@ -349,7 +349,17 @@ async fn ensure_gguf_upstream(
         let default_ctx = ctx
             .default_ctx_size
             .load(std::sync::atomic::Ordering::Acquire);
-        build_gguf_launch_spec(models, model_key, &guard, vram_saver, default_ctx)?
+        let vision_enabled = ctx
+            .default_vision_enabled
+            .load(std::sync::atomic::Ordering::Acquire);
+        build_gguf_launch_spec(
+            models,
+            model_key,
+            &guard,
+            vram_saver,
+            default_ctx,
+            vision_enabled,
+        )?
     };
     ctx.upstream
         .resolve_model_lease(spec, &ctx.cancel)

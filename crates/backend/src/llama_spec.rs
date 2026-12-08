@@ -134,6 +134,8 @@ pub struct LlamaLaunchSpec {
     pub flash_attention: bool,
     #[serde(default)]
     pub kv_cache_quant: KvCacheQuant,
+    #[serde(default)]
+    pub cpu_threads: Option<u32>,
 }
 
 impl LlamaLaunchSpec {
@@ -172,7 +174,16 @@ impl LlamaLaunchSpec {
             n_gpu_layers,
             flash_attention: default_flash_attention(),
             kv_cache_quant: KvCacheQuant::F16,
+            cpu_threads: None,
         })
+    }
+
+    pub const fn with_cpu_threads(mut self, threads: Option<u32>) -> Self {
+        self.cpu_threads = match threads {
+            Some(0) | None => None,
+            Some(n) => Some(n),
+        };
+        self
     }
 
     pub const fn with_vram_saver(

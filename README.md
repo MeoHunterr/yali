@@ -6,7 +6,7 @@
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
 **Pure Rust, native, GPU-rendered Local AI Studio.**  
-`~31–47 MiB` private heap (`0 MB` idle model VRAM) · `< 90 ms` cold DB/core init · **`12.2 MiB` Linux AppImage** (`~27 MiB` stripped ELF) · **Zero Electron · Zero Tauri · Zero WebView** · Rendered directly on Vulkan / DX12 / Metal via `iced 0.14` + `wgpu`.
+`~31–48 MiB` private heap (`0 MB` idle model VRAM) · `< 90 ms` cold DB/core init · **`12.5 MiB` Linux AppImage** (`~28.6 MiB` stripped ELF) · **Zero Electron · Zero Tauri · Zero WebView** · Rendered directly on Vulkan / DX12 / Metal via `iced 0.14` + `wgpu`.
 
 *Your RAM and VRAM belong to model weights and KV caches—not a bundled Chromium browser burning 600 MB of memory to draw chat bubbles.*
 
@@ -16,7 +16,7 @@
 
 | Studio | UI Runtime | Idle Memory | Cold Start | Package Size | License |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`yali`** | **Pure Rust (`iced` + `wgpu`)** | **`~31–47 MiB` heap** (`~200–240 MiB` incl. GPU driver) | **`< 90 ms` core** (`0` idle `llama-server`) | **`12.2 MiB` AppImage** (`~27 MiB` binary) | **`GPL-3.0-only`** |
+| **`yali`** | **Pure Rust (`iced` + `wgpu`)** | **`~31–48 MiB` heap** (`~200–255 MiB` incl. GPU driver) | **`< 90 ms` core** (`0` idle `llama-server`) | **`12.5 MiB` AppImage** (`~28.6 MiB` binary) | **`GPL-3.0-only`** |
 | **LM Studio** | Electron (Chromium + Node.js) | ~450–800 MB | ~2–4 s | ~400–600 MB | Proprietary |
 | **Jan** | Electron / WebView | ~350–700 MB | ~2–4 s | ~250–450 MB | AGPL-3.0 |
 | **AnythingLLM** | Electron + Node backend | ~500–900 MB | ~3–5 s | ~450–700 MB | MIT |
@@ -37,15 +37,15 @@
 
 ## Installation
 
-Download prebuilt packages and `SHA256SUMS` from [GitHub Releases (`v0.3.3`)](https://github.com/MeoHunterr/yali/releases/tag/v0.3.3):
+Download prebuilt packages and `SHA256SUMS` from [GitHub Releases (`v0.3.4`)](https://github.com/MeoHunterr/yali/releases/tag/v0.3.4):
 
 | Platform | Install / Run |
 | :--- | :--- |
 | **Universal Linux (`AppImage`)** | `chmod +x Yali-x86_64.AppImage && ./Yali-x86_64.AppImage` |
-| **Debian / Ubuntu (`.deb`)** | `sudo apt install ./yali_0.3.3_amd64.deb` |
-| **Fedora / RHEL / openSUSE (`.rpm`)** | `sudo dnf install ./yali-0.3.3-1.x86_64.rpm` |
-| **Windows Installer (Recommended)** | Run `Yali-Setup-0.3.3-x86_64.exe` (per-user, no Admin, shortcuts & Uninstall) |
-| **Windows Portable (Zero-Install)** | Run `yali-portable-0.3.3-x86_64.exe` directly (or extract `yali-windows-x86_64.zip`) |
+| **Debian / Ubuntu (`.deb`)** | `sudo apt install ./yali_0.3.4_amd64.deb` |
+| **Fedora / RHEL / openSUSE (`.rpm`)** | `sudo dnf install ./yali-0.3.4-1.x86_64.rpm` |
+| **Windows Installer (Recommended)** | Run `Yali-Setup-0.3.4-x86_64.exe` (per-user, no Admin, shortcuts & Uninstall) |
+| **Windows Portable (Zero-Install)** | Run `yali-portable-0.3.4-x86_64.exe` directly (or extract `yali-windows-x86_64.zip`) |
 
 ### Build from Source
 

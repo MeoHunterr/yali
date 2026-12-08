@@ -120,11 +120,15 @@ impl Database {
              ORDER BY updated_at DESC, created_at DESC, id ASC",
         )?;
         let rows = stmt.query_map([], map_conversation_row)?;
-        let mut conversations = Vec::new();
-        for row in rows {
-            let mut conv = row?;
-            conv.messages = self.load_messages_for_conversation(&conv.id)?;
-            conversations.push(conv);
+        let mut conversations: Vec<Conversation> = rows.collect::<Result<Vec<_>, _>>()?;
+        if conversations.is_empty() {
+            return Ok(conversations);
+        }
+        let mut by_conv = self.load_all_messages_grouped()?;
+        for conv in &mut conversations {
+            if let Some(msgs) = by_conv.remove(conv.id.as_str()) {
+                conv.messages = msgs;
+            }
         }
         Ok(conversations)
     }
@@ -198,6 +202,29 @@ impl Database {
         )?;
         let rows = stmt.query_map(params![conversation_id.as_str()], map_message_row)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    fn load_all_messages_grouped(
+        &self,
+    ) -> Result<std::collections::HashMap<String, Vec<ChatMessage>>, StorageError> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, conversation_id, parent_id, role, content, attachments_json,
+                    reasoning_content, model_label, tokens_per_sec, prompt_tokens,
+                    completion_tokens, elapsed_ms, ttft_ms, created_at
+             FROM messages
+             ORDER BY created_at ASC, rowid ASC",
+        )?;
+        let rows = stmt.query_map([], map_message_row)?;
+        let mut grouped: std::collections::HashMap<String, Vec<ChatMessage>> =
+            std::collections::HashMap::new();
+        for row in rows {
+            let msg = row?;
+            grouped
+                .entry(msg.conversation_id.as_str().to_owned())
+                .or_default()
+                .push(msg);
+        }
+        Ok(grouped)
     }
 }
 

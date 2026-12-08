@@ -230,5 +230,8 @@ fn strict_guardrail_preload_skip_and_confirm_toggle_work_end_to_end() -> anyhow:
     );
     assert!(state.settings.confirm_before_delete);
     assert!(state.settings.always_show_preload_panel);
+
+    let minimal: StudioSettings = serde_json::from_str("{}")?;
+    assert_eq!(minimal, StudioSettings::default());
     Ok(())
 }

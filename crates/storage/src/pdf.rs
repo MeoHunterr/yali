@@ -151,11 +151,38 @@ fn trim_trailing_eol(bytes: &[u8], start: usize, mut end: usize) -> usize {
 fn preceding_dictionary(bytes: &[u8], stream_kw_pos: usize) -> &[u8] {
     let window_start = stream_kw_pos.saturating_sub(2048);
     let slice = &bytes[window_start..stream_kw_pos];
+    if let Some(outer_start) = find_outer_dict_start(slice) {
+        return &slice[outer_start..];
+    }
     if let Some(dict_rel) = rfind_subslice(slice, b"<<") {
         &slice[dict_rel..]
     } else {
         slice
     }
+}
+
+fn find_outer_dict_start(slice: &[u8]) -> Option<usize> {
+    let mut i = slice.len();
+    let mut depth = 0_usize;
+    let mut saw_close = false;
+    while i >= 2 {
+        if slice[i - 2] == b'>' && slice[i - 1] == b'>' {
+            depth = depth.saturating_add(1);
+            saw_close = true;
+            i -= 2;
+        } else if slice[i - 2] == b'<' && slice[i - 1] == b'<' {
+            i -= 2;
+            if saw_close {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+        } else {
+            i -= 1;
+        }
+    }
+    None
 }
 
 fn is_non_text_stream_dict(dict: &[u8]) -> bool {

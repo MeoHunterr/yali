@@ -109,6 +109,7 @@ impl CoordinatorWorker {
             default_ctx,
             self.settings.default_flash_attention,
             self.settings.default_kv_cache_quant,
+            self.server_rt.default_vision_enabled,
         );
         Ok(())
     }
@@ -215,23 +216,41 @@ impl CoordinatorWorker {
         }
     }
 
-    pub(crate) fn sync_startup_engine_spec(&mut self, conversations: &[yali_core::Conversation]) {
-        if let Some(first_conv) = conversations.first() {
-            self.sync_engine_spec(
-                first_conv.params.context_length,
-                first_conv.params.flash_attention,
-                first_conv.params.kv_cache_quant,
-            );
-        } else {
-            let ctx = self
-                .settings
-                .resolve_context_length_for(None, self.hardware.as_ref());
-            self.sync_engine_spec(
-                ctx,
-                self.settings.default_flash_attention,
-                self.settings.default_kv_cache_quant,
+    pub(crate) fn resolve_startup_engine_params(
+        &self,
+        conversations: &[yali_core::Conversation],
+        target_model_id: Option<&str>,
+    ) -> (u32, bool, yali_core::KvCacheQuant, bool) {
+        let matching_conv = conversations
+            .first()
+            .filter(|c| target_model_id.is_none_or(|mid| c.model_id.as_deref() == Some(mid)));
+        if let Some(conv) = matching_conv {
+            return (
+                conv.params.context_length,
+                conv.params.flash_attention,
+                conv.params.kv_cache_quant,
+                conv.params.vision_enabled,
             );
         }
+        let ctx = self
+            .settings
+            .resolve_context_length_for(None, self.hardware.as_ref());
+        (
+            ctx,
+            self.settings.default_flash_attention,
+            self.settings.default_kv_cache_quant,
+            yali_core::GenerationParams::default().vision_enabled,
+        )
+    }
+
+    pub(crate) fn sync_startup_engine_spec(&mut self, conversations: &[yali_core::Conversation]) {
+        let target_model = self
+            .settings
+            .auto_load_last_model
+            .then_some(self.settings.active_model_id.as_deref())
+            .flatten();
+        let (ctx, fa, kv, vision) = self.resolve_startup_engine_params(conversations, target_model);
+        self.sync_engine_spec(ctx, fa, kv, vision);
     }
 
     pub(crate) async fn maybe_autostart_api_server(
@@ -293,10 +312,14 @@ fn open_validated_local_directory_sync(path: &Path) -> Result<(), String> {
         c.arg(&canonical);
         c
     };
-    cmd.stdin(Stdio::null())
+    let mut child = cmd
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("Failed to open directory {}: {e}", canonical.display()))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
     Ok(())
 }

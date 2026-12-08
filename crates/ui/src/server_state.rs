@@ -263,6 +263,12 @@ impl AppState {
             let trimmed = self.server.api_key_input.trim();
             (!trimmed.is_empty()).then(|| trimmed.to_owned())
         };
+        if let Some(ref key) = api_key
+            && let Err(msg) = validate_studio_server_api_key(key)
+        {
+            self.show_error(msg);
+            return;
+        }
         let config = ApiServerConfig {
             port,
             enable_cors: self.server.enable_cors,
@@ -367,4 +373,15 @@ impl AppState {
             self.show_error(format!("Test request failed: {msg}"));
         }
     }
+}
+
+pub(crate) fn validate_studio_server_api_key(raw: &str) -> Result<(), &'static str> {
+    if raw.chars().any(|ch| {
+        ch.is_control() || ch.is_whitespace() || matches!(ch, '"' | '\'' | '\\' | '$' | '`')
+    }) {
+        return Err(
+            "API key must not contain whitespace, control chars, quotes, backslashes, '$', or backticks.",
+        );
+    }
+    Ok(())
 }

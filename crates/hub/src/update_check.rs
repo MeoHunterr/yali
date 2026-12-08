@@ -57,7 +57,11 @@ pub async fn check_latest_app_release_at(
         .trim_start_matches(['v', 'V'])
         .to_owned();
     let update_available = is_newer_semver(&current_clean, &latest_clean);
-    let release_url = if raw.html_url.starts_with("https://github.com/") {
+    let release_url = if raw
+        .html_url
+        .starts_with("https://github.com/MeoHunterr/yali/")
+        && !raw.html_url.chars().any(char::is_control)
+    {
         raw.html_url
     } else {
         "https://github.com/MeoHunterr/yali/releases".to_owned()

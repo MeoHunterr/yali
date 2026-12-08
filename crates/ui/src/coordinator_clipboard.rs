@@ -38,13 +38,23 @@ pub fn detect_clipboard_image_spec(
     Ok(None)
 }
 
-pub(crate) async fn read_clipboard_image() -> Result<Option<ImageAttachment>, String> {
+pub(crate) async fn read_clipboard_image(
+    max_image_dimension: Option<u32>,
+) -> Result<Option<ImageAttachment>, String> {
     let Some(bytes) = fetch_platform_clipboard_image_bytes().await? else {
         return Ok(None);
     };
-    let Some((_, filename)) = detect_clipboard_image_spec(&bytes)? else {
+    let Some((mime, filename)) = detect_clipboard_image_spec(&bytes)? else {
         return Ok(None);
     };
+    if let Some(max_px) = max_image_dimension
+        && let Some((w, h)) = crate::coordinator_studio::parse_image_dimensions(mime, &bytes)
+        && (w > max_px || h > max_px)
+    {
+        return Err(format!(
+            "Clipboard image ({w}x{h}) exceeds max image dimension limit ({max_px} px — adjust in Settings -> Model Defaults)."
+        ));
+    }
     let name = filename.to_owned();
     let img = tokio::task::spawn_blocking(move || ImageAttachment::from_bytes(name, &bytes))
         .await
@@ -136,15 +146,17 @@ async fn run_bounded_clipboard_cmd(
             .read_to_end(&mut buf)
             .await
             .map_err(|e| format!("Failed reading clipboard output: {e}"))?;
+        if buf.len() > MAX_CLIPBOARD_IMAGE_BYTES {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            return Err("Clipboard image exceeds 20 MiB Vision attachment limit.".to_owned());
+        }
         let status = child
             .wait()
             .await
             .map_err(|e| format!("Failed waiting for clipboard helper: {e}"))?;
         if !status.success() || buf.is_empty() {
             return Ok(None);
-        }
-        if buf.len() > MAX_CLIPBOARD_IMAGE_BYTES {
-            return Err("Clipboard image exceeds 20 MiB Vision attachment limit.".to_owned());
         }
         Ok(Some(buf))
     };
@@ -159,7 +171,8 @@ impl CoordinatorWorker {
         &self,
         output: &mut futures_mpsc::Sender<UiMessage>,
     ) -> Result<(), String> {
-        if let Some(image) = read_clipboard_image().await? {
+        let max_dim = self.settings.max_image_dimension.max_px();
+        if let Some(image) = read_clipboard_image(max_dim).await? {
             let _ = output
                 .send(UiMessage::Coordinator(
                     CoordinatorEvent::ClipboardImageLoaded(image),
