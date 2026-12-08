@@ -247,7 +247,28 @@ fn server_developer_kit_generates_keys_renders_snippets_and_triggers_test_ping()
         crate::parse_cli_args(["yali", "--unknown-flag"]),
         crate::CliAction::ErrorExit(ref s) if s.contains("--help")
     ));
-    assert_eq!(crate::parse_cli_args(["yali"]), crate::CliAction::RunGui);
+    assert_eq!(
+        crate::parse_cli_args(["yali"]),
+        crate::CliAction::RunGui { open_gguf: None }
+    );
+    assert_eq!(
+        crate::parse_cli_args(["yali", r"C:\Models\Qwen3-8B.GGUF"]),
+        crate::CliAction::RunGui {
+            open_gguf: Some(r"C:\Models\Qwen3-8B.GGUF".to_owned())
+        }
+    );
+    assert!(matches!(
+        crate::parse_cli_args(["yali", "not-a-model.txt"]),
+        crate::CliAction::ErrorExit(_)
+    ));
+    assert!(matches!(
+        crate::parse_cli_args(["yali", "--sneaky.gguf"]),
+        crate::CliAction::ErrorExit(_)
+    ));
+    assert!(matches!(
+        crate::parse_cli_args(["yali", "a.gguf", "b.gguf"]),
+        crate::CliAction::ErrorExit(_)
+    ));
 
     let _ = state.update(UiMessage::Coordinator(
         CoordinatorEvent::ApiServerStatusChanged {
@@ -326,4 +347,35 @@ async fn attachment_loader_extracts_pdf_and_rejects_bad_magic_and_symlinks() -> 
 
     let _ = std::fs::remove_dir_all(&dir);
     Ok(())
+}
+
+#[test]
+fn cli_open_gguf_prefills_and_dispatches_register_after_bootstrap() {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut state = AppState::with_command_channel(tx);
+    state.set_pending_open_gguf(r"C:\Models\Qwen3-8B.gguf".to_owned());
+    assert_eq!(state.active_view, crate::message::ActiveView::Library);
+    assert_eq!(state.gguf_path_input, r"C:\Models\Qwen3-8B.gguf");
+    let _ = state.update(UiMessage::Coordinator(CoordinatorEvent::Bootstrapped(
+        Box::new(BootstrapSnapshot {
+            conversations: Vec::new(),
+            models: Vec::new(),
+            offload_plans: Vec::new(),
+            mmproj_sizes: Vec::new(),
+            hardware: None,
+            settings: StudioSettings::default(),
+            downloads: Vec::new(),
+            hf_token: None,
+            llama_binary_available: false,
+            prompt_presets: Vec::new(),
+            sampling_profiles: Vec::new(),
+            storage_warning: None,
+        }),
+    )));
+    let dispatched = rx.try_recv().ok();
+    assert!(matches!(
+        dispatched,
+        Some(CoordinatorCommand::RegisterGguf { ref path, .. })
+            if path == r"C:\Models\Qwen3-8B.gguf"
+    ));
 }

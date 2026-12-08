@@ -173,6 +173,37 @@ impl AppState {
             }
             self.rebuild_active_entries();
         }
+        self.handle_pending_open_gguf();
+    }
+
+    fn handle_pending_open_gguf(&mut self) {
+        let Some(path) = self.pending_open_gguf.take() else {
+            return;
+        };
+        self.active_view = crate::message::ActiveView::Library;
+        if let Some(existing) = self.models.iter().find(|m| {
+            if cfg!(windows) {
+                m.location.eq_ignore_ascii_case(&path)
+            } else {
+                m.location == path
+            }
+        }) {
+            let name = existing.display_name.clone();
+            self.gguf_path_input.clear();
+            self.show_notice(format!("Opened '{name}' in Library"));
+            return;
+        }
+        self.gguf_path_input.clone_from(&path);
+        let context_length = self
+            .settings
+            .resolve_context_length_for(None, self.hardware.as_ref());
+        self.dispatch(CoordinatorCommand::RegisterGguf {
+            path,
+            mmproj_path: None,
+            display_name: None,
+            supports_reasoning: false,
+            context_length,
+        });
     }
 
     fn apply_bootstrap_settings(&mut self, mut settings: crate::message::StudioSettings) {

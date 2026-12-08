@@ -133,6 +133,10 @@ mod tests {
         assert!(BRAND_MARK_SVG.contains("#FBBF24"));
 
         let ico = encode_ico(&[16, 32, 48, 256]);
+        assert_eq!(
+            include_bytes!("../../../packaging/windows/yali.ico").as_slice(),
+            ico.as_slice()
+        );
         assert_eq!(&ico[0..6], &[0, 0, 1, 0, 4, 0]);
         assert_eq!(ico[6], 16);
         assert_eq!(ico[22], 32);

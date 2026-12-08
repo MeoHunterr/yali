@@ -19,26 +19,50 @@ fn attach_parent_console_for_cli() {
     }
 }
 
-fn main() -> ExitCode {
-    #[cfg(windows)]
-    if std::env::args().len() > 1 {
-        attach_parent_console_for_cli();
+#[cfg(windows)]
+fn set_windows_app_user_model_id() {
+    #[allow(unsafe_code)]
+    #[link(name = "shell32")]
+    unsafe extern "system" {
+        fn SetCurrentProcessExplicitAppUserModelID(app_id: *const u16) -> i32;
     }
+    let wide: Vec<u16> = yali::app_icon::APP_ID
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `wide` is a NUL-terminated UTF-16 buffer alive for the synchronous FFI call.
+    #[allow(unsafe_code)]
+    unsafe {
+        let _ = SetCurrentProcessExplicitAppUserModelID(wide.as_ptr());
+    }
+}
+
+fn main() -> ExitCode {
     match yali::parse_cli_args(std::env::args()) {
         yali::CliAction::PrintStdout(text) => {
+            #[cfg(windows)]
+            attach_parent_console_for_cli();
             let _ = writeln!(std::io::stdout(), "{text}");
             ExitCode::SUCCESS
         }
         yali::CliAction::ErrorExit(err) => {
+            #[cfg(windows)]
+            attach_parent_console_for_cli();
             let _ = writeln!(std::io::stderr(), "{err}");
             ExitCode::from(2)
         }
-        yali::CliAction::RunGui => match yali::run() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(err) => {
-                let _ = writeln!(std::io::stderr(), "yali: {err:#}");
-                ExitCode::FAILURE
+        yali::CliAction::RunGui { open_gguf } => {
+            #[cfg(windows)]
+            set_windows_app_user_model_id();
+            match yali::run(open_gguf) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    #[cfg(windows)]
+                    attach_parent_console_for_cli();
+                    let _ = writeln!(std::io::stderr(), "yali: {err:#}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
     }
 }

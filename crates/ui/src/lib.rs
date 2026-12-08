@@ -96,7 +96,7 @@ use crate::state::AppState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CliAction {
-    RunGui,
+    RunGui { open_gguf: Option<String> },
     PrintStdout(String),
     ErrorExit(String),
 }
@@ -109,23 +109,43 @@ where
     let mut iter = args.into_iter();
     let _bin = iter.next();
     let Some(first) = iter.next() else {
-        return CliAction::RunGui;
+        return CliAction::RunGui { open_gguf: None };
     };
     let arg = first.as_ref();
     match arg {
         "-h" | "--help" => CliAction::PrintStdout(cli_help_text()),
         "-V" | "--version" => CliAction::PrintStdout(format!("yali {}", env!("CARGO_PKG_VERSION"))),
+        other if is_gguf_cli_path(other) => match iter.next() {
+            None => CliAction::RunGui {
+                open_gguf: Some(other.to_owned()),
+            },
+            Some(extra) => CliAction::ErrorExit(format!(
+                "error: unrecognized argument '{}'\n\nUsage: yali [OPTIONS] [MODEL.gguf]\nTry 'yali --help' for more information.",
+                extra.as_ref()
+            )),
+        },
         other => CliAction::ErrorExit(format!(
-            "error: unrecognized argument '{other}'\n\nUsage: yali [OPTIONS]\nTry 'yali --help' for more information."
+            "error: unrecognized argument '{other}'\n\nUsage: yali [OPTIONS] [MODEL.gguf]\nTry 'yali --help' for more information."
         )),
     }
+}
+
+fn is_gguf_cli_path(arg: &str) -> bool {
+    let trimmed = arg.trim();
+    !trimmed.is_empty()
+        && !trimmed.starts_with('-')
+        && std::path::Path::new(trimmed)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("gguf"))
 }
 
 fn cli_help_text() -> String {
     format!(
         "yali {} — Pure Rust native GPU-rendered Local AI Studio\n\n\
          Usage:\n\
-           yali [OPTIONS]\n\n\
+           yali [OPTIONS] [MODEL.gguf]\n\n\
+         Arguments:\n\
+           [MODEL.gguf]     Optional local .gguf model to open in Library\n\n\
          Options:\n\
            -h, --help       Print help and exit\n\
            -V, --version    Print version and exit",
@@ -133,7 +153,7 @@ fn cli_help_text() -> String {
     )
 }
 
-pub fn run() -> anyhow::Result<()> {
+pub fn run(open_gguf: Option<String>) -> anyhow::Result<()> {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("yali=info,yali_backend=info,warn"));
     let _ = tracing_subscriber::fmt()
@@ -142,7 +162,14 @@ pub fn run() -> anyhow::Result<()> {
         .with_target(false)
         .try_init();
 
-    iced::application(AppState::boot, AppState::update, views::view)
+    let boot = move || {
+        let (mut state, task) = AppState::boot();
+        if let Some(path) = open_gguf.clone() {
+            state.set_pending_open_gguf(path);
+        }
+        (state, task)
+    };
+    iced::application(boot, AppState::update, views::view)
         .title(AppState::title)
         .theme(AppState::theme)
         .subscription(AppState::subscription)

@@ -49,6 +49,7 @@ pub struct AppState {
     pub gguf_path_input: String,
     pub gguf_name_input: String,
     pub gguf_supports_reasoning: bool,
+    pub pending_open_gguf: Option<String>,
     pub llama_binary_input: String,
     pub remote_backend_input: RemoteBackendOption,
     pub remote_url_input: String,
@@ -125,6 +126,7 @@ impl Default for AppState {
             gguf_path_input: String::new(),
             gguf_name_input: String::new(),
             gguf_supports_reasoning: false,
+            pending_open_gguf: None,
             coordinator_tx: None,
             next_id_seq: 1,
             toast_seq: 0,
@@ -137,6 +139,12 @@ impl AppState {
         let state = Self::default();
         theme::set_mode(state.theme_mode);
         (state, Task::none())
+    }
+
+    pub fn set_pending_open_gguf(&mut self, path: String) {
+        self.active_view = ActiveView::Library;
+        self.gguf_path_input.clone_from(&path);
+        self.pending_open_gguf = Some(path);
     }
 
     #[cfg(test)]

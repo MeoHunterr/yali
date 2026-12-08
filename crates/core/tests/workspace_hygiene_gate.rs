@@ -228,5 +228,17 @@ fn gate_windows_portable_static_crt_and_gui_subsystem() -> GateResult {
         ui_main.contains("windows_subsystem = \"windows\""),
         "crates/ui/src/main.rs must configure windows_subsystem = \"windows\""
     );
+    let nsi = fs::read_to_string(root.join("packaging/windows/installer.nsi"))?;
+    assert!(
+        nsi.contains("RequestExecutionLevel user")
+            && nsi.contains("MUI_ICON")
+            && nsi.contains("Section \"Uninstall\""),
+        "packaging/windows/installer.nsi must define a per-user MUI2 installer & uninstaller"
+    );
+    let ico = fs::read(root.join("packaging/windows/yali.ico"))?;
+    assert!(
+        ico.len() > 64 && &ico[0..4] == b"\x00\x00\x01\x00",
+        "packaging/windows/yali.ico must be a valid Windows ICO asset"
+    );
     Ok(())
 }

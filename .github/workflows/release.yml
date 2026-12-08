@@ -144,8 +144,20 @@ jobs:
           cache-on-failure: true
           shared-key: yali-dist
 
-      - name: Build dist binary
+      - name: Build dist binary (single compile)
         run: cargo build --profile dist -p yali --locked
+
+      - name: Resolve package version
+        id: meta
+        shell: pwsh
+        run: |
+          $meta = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json
+          $ver = ($meta.packages | Where-Object { $_.name -eq 'yali' } | Select-Object -First 1).version
+          if (-not $ver) {
+            throw "Failed to resolve yali version from cargo metadata"
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Resolved yali version: $ver"
 
       - name: Verify static CRT & Windows GUI subsystem
         shell: pwsh
@@ -189,22 +201,109 @@ jobs:
           }
           Write-Host "Verified portable static-CRT Windows GUI binary: $ver"
 
-      - name: Package Windows archive & SHA-256
+      - name: Package portable .exe, NSIS Setup .exe, .zip & SHA-256
         shell: pwsh
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          $zip = "dist\yali-windows-x86_64.zip"
-          Compress-Archive -Path target\dist\yali.exe, LICENSE, README.md -DestinationPath $zip -Force
-          $hash = (Get-FileHash -Algorithm SHA256 $zip).Hash.ToLowerInvariant()
-          "$hash  yali-windows-x86_64.zip" | Out-File -FilePath "$zip.sha256" -Encoding ascii -NoNewline
-          "`n" | Out-File -FilePath "$zip.sha256" -Encoding ascii -Append -NoNewline
-          Get-Item $zip, "$zip.sha256" | Format-Table Name, Length
 
-      - name: Upload Windows release artifact
+          $portableName = "yali-portable-$env:VERSION-x86_64.exe"
+          $portablePath = "dist\$portableName"
+          Copy-Item -Path target\dist\yali.exe -Destination $portablePath -Force
+
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
+          if (-not $makensis) {
+            $fallback = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+            if (Test-Path $fallback) {
+              $makensis = $fallback
+            } else {
+              throw "makensis.exe not found on PATH or at $fallback"
+            }
+          }
+
+          $numericVer = ($env:VERSION -split '-')[0]
+          $parts = $numericVer.Split('.')
+          while ($parts.Length -lt 4) { $parts += '0' }
+          $viVersion = ($parts[0..3] -join '.')
+
+          $setupName = "Yali-Setup-$env:VERSION-x86_64.exe"
+          $setupPath = "dist\$setupName"
+          & $makensis /V2 /NOCD `
+            "/DVERSION=$env:VERSION" `
+            "/DVI_VERSION=$viVersion" `
+            "/DBIN_PATH=target\dist\yali.exe" `
+            "/DICON_PATH=packaging\windows\yali.ico" `
+            "/DLICENSE_PATH=LICENSE" `
+            "/DREADME_PATH=README.md" `
+            "/DOUT_FILE=$setupPath" `
+            packaging\windows\installer.nsi
+          if ($LASTEXITCODE -ne 0) {
+            throw "makensis failed with exit code $LASTEXITCODE"
+          }
+
+          $zipName = "yali-windows-x86_64.zip"
+          $zipPath = "dist\$zipName"
+          Compress-Archive -Path target\dist\yali.exe, LICENSE, README.md -DestinationPath $zipPath -Force
+
+          $minBytes = 5 * 1024 * 1024
+          foreach ($exePath in @($portablePath, $setupPath)) {
+            if (-not (Test-Path $exePath)) {
+              throw "Missing expected Windows deliverable: $exePath"
+            }
+            $len = (Get-Item $exePath).Length
+            if ($len -le $minBytes) {
+              throw "Deliverable $exePath is unexpectedly small ($len bytes, expected > $minBytes)"
+            }
+          }
+
+          $smokeDir = Join-Path $env:TEMP "yali-nsis-smoke-$PID"
+          if (Test-Path $smokeDir) { Remove-Item -Recurse -Force $smokeDir }
+          $instProc = Start-Process -FilePath (Resolve-Path $setupPath) -ArgumentList "/S", "/D=$smokeDir" -Wait -PassThru
+          if ($instProc.ExitCode -ne 0) {
+            throw "Silent NSIS install smoke test failed with exit code $($instProc.ExitCode)"
+          }
+          foreach ($f in @("yali.exe", "LICENSE", "README.md", "yali.ico", "Uninstall.exe")) {
+            if (-not (Test-Path (Join-Path $smokeDir $f))) {
+              throw "NSIS install missing expected file: $f"
+            }
+          }
+          $uninstKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Yali"
+          $reg = Get-ItemProperty -Path $uninstKey -ErrorAction Stop
+          if ($reg.DisplayVersion -ne $env:VERSION -or [int]$reg.EstimatedSize -le 0) {
+            throw "Unexpected Uninstall registry metadata: DisplayVersion=$($reg.DisplayVersion) EstimatedSize=$($reg.EstimatedSize)"
+          }
+          $uninstProc = Start-Process -FilePath (Join-Path $smokeDir "Uninstall.exe") -ArgumentList "/S", "_?=$smokeDir" -Wait -PassThru
+          if ($uninstProc.ExitCode -ne 0) {
+            throw "Silent NSIS uninstall smoke test failed with exit code $($uninstProc.ExitCode)"
+          }
+          if (Test-Path (Join-Path $smokeDir "yali.exe")) {
+            throw "NSIS uninstall failed to remove yali.exe"
+          }
+          if (Test-Path $uninstKey) {
+            throw "NSIS uninstall failed to remove Uninstall registry key"
+          }
+          if (Test-Path $smokeDir) { Remove-Item -Recurse -Force $smokeDir }
+          Write-Host "Verified NSIS silent install & uninstall smoke test"
+
+          foreach ($name in @($portableName, $setupName, $zipName)) {
+            $path = "dist\$name"
+            $hash = (Get-FileHash -Algorithm SHA256 $path).Hash.ToLowerInvariant()
+            "$hash  $name" | Out-File -FilePath "$path.sha256" -Encoding ascii -NoNewline
+            "`n" | Out-File -FilePath "$path.sha256" -Encoding ascii -Append -NoNewline
+          }
+          Get-Item $portablePath, $setupPath, $zipPath, "$portablePath.sha256", "$setupPath.sha256", "$zipPath.sha256" |
+            Format-Table Name, Length, @{Name='MiB';Expression={[math]::Round($_.Length / 1MB, 2)}}
+
+      - name: Upload Windows release artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-windows-x86_64
           path: |
+            dist/yali-portable-*-x86_64.exe
+            dist/yali-portable-*-x86_64.exe.sha256
+            dist/Yali-Setup-*-x86_64.exe
+            dist/Yali-Setup-*-x86_64.exe.sha256
             dist/yali-windows-x86_64.zip
             dist/yali-windows-x86_64.zip.sha256
           if-no-files-found: error
@@ -232,6 +331,8 @@ jobs:
             yali_*_amd64.deb \
             yali-*-1.x86_64.rpm \
             yali-linux-x86_64.tar.gz \
+            yali-portable-*-x86_64.exe \
+            Yali-Setup-*-x86_64.exe \
             yali-windows-x86_64.zip \
             > SHA256SUMS
           cat SHA256SUMS
@@ -249,6 +350,10 @@ jobs:
             release-assets/yali-*-1.x86_64.rpm.sha256
             release-assets/yali-linux-x86_64.tar.gz
             release-assets/yali-linux-x86_64.tar.gz.sha256
+            release-assets/yali-portable-*-x86_64.exe
+            release-assets/yali-portable-*-x86_64.exe.sha256
+            release-assets/Yali-Setup-*-x86_64.exe
+            release-assets/Yali-Setup-*-x86_64.exe.sha256
             release-assets/yali-windows-x86_64.zip
             release-assets/yali-windows-x86_64.zip.sha256
             release-assets/SHA256SUMS

@@ -44,7 +44,8 @@ Download prebuilt packages and `SHA256SUMS` from [GitHub Releases (`v0.3.3`)](ht
 | **Universal Linux (`AppImage`)** | `chmod +x Yali-x86_64.AppImage && ./Yali-x86_64.AppImage` |
 | **Debian / Ubuntu (`.deb`)** | `sudo apt install ./yali_0.3.3_amd64.deb` |
 | **Fedora / RHEL / openSUSE (`.rpm`)** | `sudo dnf install ./yali-0.3.3-1.x86_64.rpm` |
-| **Windows (`x86_64`)** | Extract `yali-windows-x86_64.zip` and run `yali.exe` |
+| **Windows Installer (Recommended)** | Run `Yali-Setup-0.3.3-x86_64.exe` (per-user, no Admin, shortcuts & Uninstall) |
+| **Windows Portable (Zero-Install)** | Run `yali-portable-0.3.3-x86_64.exe` directly (or extract `yali-windows-x86_64.zip`) |
 
 ### Build from Source
 
