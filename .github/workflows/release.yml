@@ -147,6 +147,42 @@ jobs:
       - name: Build dist binary
         run: cargo build --profile dist -p yali --locked
 
+      - name: Verify static CRT & Windows GUI subsystem
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Filter dumpbin.exe -Recurse |
+            Where-Object { $_.FullName -match 'Hostx64\\x64\\dumpbin\.exe$' } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dumpbin) {
+            throw "dumpbin.exe not found under Visual Studio installation"
+          }
+          $deps = & $dumpbin /dependents target\dist\yali.exe
+          if ($LASTEXITCODE -ne 0) {
+            throw "dumpbin /dependents failed with exit code $LASTEXITCODE"
+          }
+          $deps | Write-Host
+          $forbidden = $deps | Select-String -Pattern '(?i)(vcruntime140(_\d+)?|msvcp140(_\d+)?|ucrtbase|api-ms-win-crt-[^\s]+)\.dll'
+          if ($forbidden) {
+            $bad = ($forbidden | ForEach-Object { $_.Line.Trim() }) -join ", "
+            throw "Portable Windows binary must not import dynamic MSVC/UCRT DLLs: $bad"
+          }
+          $headers = & $dumpbin /headers target\dist\yali.exe
+          if ($LASTEXITCODE -ne 0) {
+            throw "dumpbin /headers failed with exit code $LASTEXITCODE"
+          }
+          if (-not ($headers | Select-String -Pattern 'subsystem\s+\(Windows GUI\)')) {
+            throw "Expected Windows GUI subsystem in target\dist\yali.exe"
+          }
+          $verLines = & .\target\dist\yali.exe --version
+          $verExit = $LASTEXITCODE
+          $ver = ($verLines | Out-String).Trim()
+          if ($verExit -ne 0 -or -not ($ver -match '^yali\s+\d+\.\d+\.\d+')) {
+            throw "Expected 'yali <version>' from --version, got '$ver' (exit $verExit)"
+          }
+          Write-Host "Verified portable static-CRT Windows GUI binary: $ver"
+
       - name: Package Windows archive & SHA-256
         shell: pwsh
         run: |

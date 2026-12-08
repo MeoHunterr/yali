@@ -213,3 +213,20 @@ fn gate_workspace_version_matches_linux_metainfo_release() -> GateResult {
     );
     Ok(())
 }
+
+#[test]
+fn gate_windows_portable_static_crt_and_gui_subsystem() -> GateResult {
+    let root = workspace_root()?;
+    let cargo_cfg = fs::read_to_string(root.join(".cargo/config.toml"))?;
+    assert!(
+        cargo_cfg.contains("[target.x86_64-pc-windows-msvc]")
+            && cargo_cfg.contains("target-feature=+crt-static"),
+        ".cargo/config.toml must configure +crt-static for x86_64-pc-windows-msvc"
+    );
+    let ui_main = fs::read_to_string(root.join("crates/ui/src/main.rs"))?;
+    assert!(
+        ui_main.contains("windows_subsystem = \"windows\""),
+        "crates/ui/src/main.rs must configure windows_subsystem = \"windows\""
+    );
+    Ok(())
+}

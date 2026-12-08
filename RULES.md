@@ -23,6 +23,7 @@ Read before any edit. Mirror verbatim to `.agent/rules/anti-regression.md`. Budg
 - **LFS Digest Prefix:** NEVER drop `"sha256:"`-prefixed 71-char HF LFS OIDs -> ALWAYS strip optional `"sha256:"` before 64-hex validation for deterministic GGUF SHA-256 checks.
 - **Pinned Tools & Perms:** NEVER fetch floating tags (`continuous`) unverified or omit `permissions:` -> ALWAYS pin tags, `--proto '=https' --tlsv1.2` to `mktemp`, `sha256sum -c` pre-`chmod`/run, `permissions: contents: read`.
 - **[CI-PINNED-SHAS]:** NEVER reference GitHub Actions via mutable tags (`@v4`, `@v2`, `@stable`) -> ALWAYS pin exact dereferenced 40-char commit SHA (`<owner>/<repo>@<40-char-sha> # <tag>`).
+- **[WIN-PORTABLE-GUI]:** NEVER ship dynamic `VCRUNTIME140` or console-flashing Windows builds -> ALWAYS set `+crt-static` (unclobbered by `RUSTFLAGS`), `windows_subsystem = "windows"`, `AttachConsole` for CLI args, and `CREATE_NO_WINDOW` (`0x08000000`) on child spawns.
 
 ## [SEC-SECRET] Secrets, Permissions, & Isolation
 - **Private Data Perms:** NEVER leave `yali.db`, `-wal`/`-shm`, runtime, or exports group/world-readable -> ALWAYS `0700` dirs (`O_DIRECTORY|O_NOFOLLOW` `fchmod`), `0600`+`O_NOFOLLOW` files pre/post open, `PRAGMA secure_delete = ON`, `.validate()`, safe filenames.

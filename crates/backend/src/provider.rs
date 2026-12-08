@@ -303,6 +303,8 @@ async fn probe_llama_binary_version(resolved_bin: PathBuf) -> Result<(), CoreErr
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
     scrub_sensitive_env(&mut cmd);
     cmd.env_remove("LLAMA_API_KEY");
     if let Some((env_key, joined)) = lib_env {

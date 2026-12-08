@@ -10,6 +10,8 @@ const BYTES_PER_MIB: u64 = 1024 * 1024;
 const SUBPROCESS_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 const SUBPROCESS_POLL_INTERVAL: Duration = Duration::from_millis(15);
 const MAX_PROBE_STDOUT_BYTES: u64 = 1024 * 1024;
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 pub(crate) fn probe_nvidia_smi() -> Vec<GpuDevice> {
     let Some(stdout) = run_command_stdout(
@@ -182,13 +184,17 @@ pub(crate) fn run_command_stdout_with_timeout(
     args: &[&str],
     timeout: Duration,
 ) -> Option<String> {
-    let mut child = Command::new(program)
-        .args(args)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().ok()?;
     let stdout_pipe = child.stdout.take()?;
     // Drain stdout concurrently with a hard byte cap so a verbose child cannot deadlock on pipe fill.
     let reader = std::thread::spawn(move || {

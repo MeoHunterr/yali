@@ -135,18 +135,22 @@ pub(crate) async fn terminate_pid(pid: u32, expected_exe_name: Option<&str>, tim
     }
 }
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 #[cfg(not(unix))]
 pub(crate) async fn terminate_pid(pid: u32, _expected_exe_name: Option<&str>, timeout: Duration) {
     let _ = timeout;
     if pid == 0 {
         return;
     }
-    let _ = tokio::process::Command::new("taskkill")
-        .args(["/PID", &pid.to_string(), "/F"])
+    let mut cmd = tokio::process::Command::new("taskkill");
+    cmd.args(["/PID", &pid.to_string(), "/F"])
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .await;
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let _ = cmd.status().await;
 }
 
 #[cfg(unix)]
@@ -161,9 +165,14 @@ pub(crate) fn terminate_pid_now(pid: u32, _expected_exe_name: Option<&str>) {
     if pid == 0 {
         return;
     }
-    let _ = std::process::Command::new("taskkill")
-        .args(["/PID", &pid.to_string(), "/F"])
+    let mut cmd = std::process::Command::new("taskkill");
+    cmd.args(["/PID", &pid.to_string(), "/F"])
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+        .stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let _ = cmd.status();
 }

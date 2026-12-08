@@ -34,6 +34,8 @@ pub async fn verify_llama_server_binary(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
     for key in SCRUBBED_CHILD_ENV_VARS {
         cmd.env_remove(key);
     }

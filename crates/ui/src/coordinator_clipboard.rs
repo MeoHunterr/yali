@@ -119,6 +119,8 @@ async fn run_bounded_clipboard_cmd(
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    #[cfg(windows)]
+    cmd.creation_flags(0x0800_0000);
     let Ok(mut child) = cmd.spawn() else {
         return Ok(None);
     };

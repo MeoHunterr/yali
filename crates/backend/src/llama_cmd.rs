@@ -8,6 +8,9 @@ use yali_core::KvCacheQuant;
 use crate::llama_spec::{LlamaLaunchSpec, LlamaServerConfig};
 use crate::process_env::scrub_sensitive_env;
 
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_llama_command(
     config: &LlamaServerConfig,
@@ -52,6 +55,8 @@ pub(crate) fn build_llama_command(
     }
     #[cfg(unix)]
     cmd.process_group(0);
+    #[cfg(windows)]
+    cmd.creation_flags(CREATE_NO_WINDOW);
     #[cfg(target_os = "linux")]
     if bind_parent_death {
         configure_linux_pdeathsig(&mut cmd);
