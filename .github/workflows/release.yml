@@ -175,11 +175,17 @@ jobs:
           if (-not ($headers | Select-String -Pattern 'subsystem\s+\(Windows GUI\)')) {
             throw "Expected Windows GUI subsystem in target\dist\yali.exe"
           }
-          $verLines = & .\target\dist\yali.exe --version
-          $verExit = $LASTEXITCODE
-          $ver = ($verLines | Out-String).Trim()
-          if ($verExit -ne 0 -or -not ($ver -match '^yali\s+\d+\.\d+\.\d+')) {
-            throw "Expected 'yali <version>' from --version, got '$ver' (exit $verExit)"
+          $psi = [System.Diagnostics.ProcessStartInfo]::new((Resolve-Path target\dist\yali.exe))
+          $psi.Arguments = "--version"
+          $psi.RedirectStandardOutput = $true
+          $psi.RedirectStandardError = $true
+          $psi.UseShellExecute = $false
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          $ver = $proc.StandardOutput.ReadToEnd().Trim()
+          $err = $proc.StandardError.ReadToEnd().Trim()
+          $proc.WaitForExit()
+          if ($proc.ExitCode -ne 0 -or -not ($ver -match '^yali\s+\d+\.\d+\.\d+')) {
+            throw "Expected 'yali <version>' from --version, got stdout='$ver' stderr='$err' (exit $($proc.ExitCode))"
           }
           Write-Host "Verified portable static-CRT Windows GUI binary: $ver"
 

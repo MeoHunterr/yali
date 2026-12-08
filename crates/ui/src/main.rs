@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::io::Write;
 use std::process::ExitCode;
 
 #[cfg(windows)]
@@ -25,17 +26,17 @@ fn main() -> ExitCode {
     }
     match yali::parse_cli_args(std::env::args()) {
         yali::CliAction::PrintStdout(text) => {
-            println!("{text}");
+            let _ = writeln!(std::io::stdout(), "{text}");
             ExitCode::SUCCESS
         }
         yali::CliAction::ErrorExit(err) => {
-            eprintln!("{err}");
+            let _ = writeln!(std::io::stderr(), "{err}");
             ExitCode::from(2)
         }
         yali::CliAction::RunGui => match yali::run() {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
-                eprintln!("yali: {err:#}");
+                let _ = writeln!(std::io::stderr(), "yali: {err:#}");
                 ExitCode::FAILURE
             }
         },
