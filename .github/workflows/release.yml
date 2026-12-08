@@ -201,6 +201,13 @@ jobs:
           }
           Write-Host "Verified portable static-CRT Windows GUI binary: $ver"
 
+      - name: Ensure NSIS (makensis) is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis.install --version=3.11.0 --no-progress -y
+          }
+
       - name: Package portable .exe, NSIS Setup .exe, .zip & SHA-256
         shell: pwsh
         env:
