@@ -1,0 +1,48 @@
+name: Bug Report
+description: Report a crash, incorrect behavior, or regression in yali
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear and concise description of the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Launch yali
+        2. Open '...'
+        3. Click '...'
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: yali version & package format
+      placeholder: "e.g., v0.3.4 (AppImage / .deb / .rpm / Windows Setup / source)"
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: OS, GPU & driver
+      placeholder: "e.g., Ubuntu 24.04 Wayland, RTX 3070 8GB (driver 560), 32GB RAM"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or error output
+      description: Paste stderr or llama-server logs (redact any API keys or tokens).
+      render: text

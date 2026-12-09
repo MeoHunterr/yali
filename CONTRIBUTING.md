@@ -14,6 +14,16 @@ cargo test --workspace
 
 Follow the architectural boundaries in [ARCHITECTURE.md](ARCHITECTURE.md) and the engineering invariants in [RULES.md](RULES.md).
 
+## Automated Hygiene Gates
+
+`cargo clippy` and `cargo test --workspace` (`workspace_hygiene_gate`) automatically enforce the following rules on every PR:
+
+- **Size limits:** Max **400 lines** per `.rs` file, max **60 lines** per production function, and max **6 arguments** per function (no `#[allow(clippy::too_many_lines)]` or `#[allow(clippy::too_many_arguments)]` in production code).
+- **Zero panics in production:** `.unwrap()`, `.expect()`, `panic!()`, `todo!()`, `unimplemented!()`, and `dbg!()` are denied outside tests.
+- **Doc comments (`///`):** Allowed only in `crates/core/`; doc comments outside `crates/core/` fail the hygiene gate.
+- **UI isolation:** `crates/ui/src/views/` must remain presentation-only (no `std::fs`, `tokio::fs`, `reqwest`, `rusqlite`, `std::process`, or `std::net`).
+- **Rule & CI parity:** `RULES.md` must stay `<= 110` lines and match `.agent/rules/anti-regression.md` byte-for-byte; GitHub Actions in `.github/workflows/` must be pinned to 40-char commit SHAs.
+
 ## Contributor License Agreement (CLA)
 
 By submitting a pull request, patch, issue comment containing code, or other contribution to `yali`, you agree to the following terms:

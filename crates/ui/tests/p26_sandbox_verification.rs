@@ -139,12 +139,14 @@ async fn p26_multipage_pdf_and_vietnamese_code_bm25_rag_under_4k_ctx() -> anyhow
 }
 
 async fn verify_live_llama_answer(prompt_with_rag: &str) -> anyhow::Result<()> {
-    let llama_bin = PathBuf::from(
-        "/home/meohunter/.local/share/yali/engine/b13018-vulkan/llama-b13018/llama-server",
-    );
-    let model_path = PathBuf::from(
-        "/home/meohunter/.local/share/yali/models/ggml-org--gemma-3-1b-it-GGUF/gemma-3-1b-it-Q8_0.gguf",
-    );
+    let (Ok(llama_bin_raw), Ok(model_path_raw)) = (
+        std::env::var("YALI_P26_LLAMA_BIN"),
+        std::env::var("YALI_P26_MODEL_PATH"),
+    ) else {
+        return Ok(());
+    };
+    let llama_bin = PathBuf::from(llama_bin_raw);
+    let model_path = PathBuf::from(model_path_raw);
     if !llama_bin.is_file() || !model_path.is_file() {
         return Ok(());
     }

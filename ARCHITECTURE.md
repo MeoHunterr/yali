@@ -1,7 +1,7 @@
 # ARCHITECTURE.md
 
 ## 1. Non-Negotiable System Invariants
-- **Pure Rust Native:** GPU-accelerated native GUI with measured Linux Wayland/Vulkan footprint of ~31–48 MiB idle private heap (`RssAnon`), ~200–245 MiB total `VmRSS` including shared GPU Vulkan ICD & Wayland swapchain mappings, `0 MB` model VRAM and `0` `llama-server` processes at cold idle, instant cold start, and zero WebView/JS runtime.
+- **Pure Rust Native:** GPU-accelerated native GUI with measured Linux Wayland/Vulkan footprint of ~31–48 MiB idle private heap (`RssAnon`), ~200–255 MiB total `VmRSS` including shared GPU Vulkan ICD & Wayland swapchain mappings, `0 MB` model VRAM and `0` `llama-server` processes at cold idle, instant cold start, and zero WebView/JS runtime.
 - **Strict Unidirectional Dependencies:** Prevents circular coupling, isolates UI rendering at 120Hz from blocking I/O, and keeps incremental `cargo check` fast past 100k LOC.
 
 ## 2. Cargo Workspace Layout
@@ -12,7 +12,7 @@
 ├── ARCHITECTURE.md         # System boundaries, data flow, and crate contracts
 └── crates/
     ├── core/               # Pure domain types, events, commands, and Trait contracts (NO I/O)
-    ├── backend/            # Inference implementations (llama.cpp FFI, Ollama, OpenAI HTTP)
+    ├── backend/            # Inference implementations (llama-server subprocess, Ollama, OpenAI HTTP, local API server)
     ├── storage/            # SQLite persistence (chat history, settings, model registry, downloads)
     ├── hardware/           # System RAM / GPU VRAM probing & GGUF layer offload calculator
     ├── hub/                # Hugging Face GGUF discovery, quant fit inspector, & resumable downloader
@@ -35,6 +35,6 @@
 
 ## 5. Testing Strategy
 - `core`, `hardware`: Pure deterministic unit tests (zero mocks needed).
-- `backend`: Mock HTTP/SSE streams and mock FFI boundaries against `core` traits; never require downloading real multi-GB GGUF weights in standard `cargo test`.
+- `backend`: Mock HTTP/SSE streams and mock subprocess launchers against `core` traits; never require downloading real multi-GB GGUF weights in standard `cargo test`.
 - `hub`: Deterministic local `TcpListener` mock HTTP servers testing HF API JSON/README parsing, Range `206` resumable `.part` downloads, and SHA-256/GGUF verification.
 - `storage`: Use isolated in-memory SQLite (`:memory:`) per test case.

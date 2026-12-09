@@ -47,9 +47,21 @@ Download prebuilt packages and `SHA256SUMS` from [GitHub Releases (`v0.3.4`)](ht
 | **Windows Installer (Recommended)** | Run `Yali-Setup-0.3.4-x86_64.exe` (per-user, no Admin, shortcuts & Uninstall) |
 | **Windows Portable (Zero-Install)** | Run `yali-portable-0.3.4-x86_64.exe` directly (or extract `yali-windows-x86_64.zip`) |
 
+> **Platform support:** Prebuilt CI releases and automated verification currently cover **Linux (`x86_64`)** and **Windows (`x86_64`)**. **macOS (Metal)** is experimental and currently build-from-source only.
+
 ### Build from Source
 
-Requires **Rust 1.85+** (2024 Edition) plus Linux Wayland/X11/Vulkan dev headers or Windows MSVC Build Tools:
+Requires **Rust 1.88+** (2024 Edition) plus Linux `lld` + Wayland/X11/Vulkan dev headers or Windows MSVC Build Tools:
+
+```bash
+# Debian / Ubuntu build dependencies (lld is required by .cargo/config.toml)
+sudo apt-get install -y lld pkg-config libwayland-dev libxkbcommon-dev \
+  libx11-dev libxcursor-dev libxi-dev libxrandr-dev libvulkan-dev
+
+# Fedora / RHEL build dependencies
+sudo dnf install -y lld pkgconf-pkg-config wayland-devel libxkbcommon-devel \
+  libX11-devel libXcursor-devel libXi-devel libXrandr-devel vulkan-loader-devel
+```
 
 ```bash
 git clone https://github.com/MeoHunterr/yali.git && cd yali
@@ -76,8 +88,8 @@ cargo build --profile dist -p yali
 
 ---
 
-## License
+## License & Security
 
-`yali` is licensed under the [GNU General Public License v3.0 only (`GPL-3.0-only`)](LICENSE).
+`yali` is licensed under the [GNU General Public License v3.0 only (`GPL-3.0-only`)](LICENSE). See [CHANGELOG.md](CHANGELOG.md) for release history and [SECURITY.md](SECURITY.md) for vulnerability reporting.
 
 All pull requests require acceptance of the short [Contributor License Agreement (CLA)](CONTRIBUTING.md#contributor-license-agreement-cla) in [CONTRIBUTING.md](CONTRIBUTING.md).
