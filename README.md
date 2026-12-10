@@ -10,6 +10,8 @@
 
 *Your RAM and VRAM belong to model weights and KV caches—not a bundled Chromium browser burning 600 MB of memory to draw chat bubbles.*
 
+![yali — Native GPU-Rendered Local AI Studio](docs/screenshots/yali-chat-dark.png)
+
 ---
 
 ## How yali Compares
